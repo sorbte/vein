@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "vein": {
+      "command": "vein",
+      "args": ["mcp", "--vault", "<ABSOLUTE_VAULT_PATH>"]
+    }
+  }
+}

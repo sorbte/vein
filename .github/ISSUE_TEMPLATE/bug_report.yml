@@ -1,0 +1,74 @@
+name: 缺陷报告 / Bug report
+description: 报告可复现的问题或回归。安全问题请勿在此公开提交。
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。提交前请搜索现有 issue，并移除笔记内容、令牌、证书、个人路径等敏感信息。
+        安全漏洞请按 [SECURITY.md](../../SECURITY.md) 私下报告，不要创建公开 issue。
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: 提交前检查
+      options:
+        - label: 我已搜索现有 issue，并确认这是新的问题。
+          required: true
+        - label: 这不是安全漏洞报告。
+          required: true
+  - type: dropdown
+    id: channel
+    attributes:
+      label: 版本渠道
+      options:
+        - 公开体验版（0.1.0-preview.*）
+        - 从源码构建
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 设置页显示的应用版本；从源码构建请填写 commit SHA。
+      placeholder: "0.1.0-preview.7"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: 系统与架构
+      placeholder: "例如：Windows 11 x64、Ubuntu 24.04 x64、macOS 15 arm64"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请使用新的测试知识库，不要粘贴真实笔记内容。
+      placeholder: |
+        1. 新建测试知识库并写入占位内容
+        2. 打开……
+        3. 观察……
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 可附去敏后的截图或日志；不要包含令牌、私钥或真实笔记。
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 影响范围与补充信息
+      description: 是否影响 CLI、MCP、导入导出或数据文件？是否可稳定复现？

@@ -1,0 +1,80 @@
+/* React editor bridge rules. Layout and tokens come from the design CSS. */
+
+/* A <code> element is inline by default; the editing input must occupy the
+   highlight layer while staying in normal flow as a block. */
+.block-code-input {
+  display: block;
+  white-space: pre;
+  -webkit-user-modify: read-write-plaintext-only;
+}
+
+.block-code-input:focus-visible,
+.block-code-input:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.block-code:not(.is-wrap-off) .block-code-input {
+  white-space: pre-wrap;
+}
+
+/* Native table cells are contenteditable; remove the default focus outline. */
+.doc-table th[contenteditable="true"]:focus,
+.doc-table td[contenteditable="true"]:focus {
+  outline: none;
+}
+
+.block-code-gutter {
+  overflow: hidden;
+}
+
+/* Fallback for the in-place block handle menu when the portaled menu opens
+   over a scrolled document on WebView2. */
+.editor-context-menu,
+.block-heading-submenu.editor-context-submenu,
+.code-options-menu {
+  pointer-events: auto;
+}
+
+/* Empty hints must be driven by the editable's actual visible text, not by
+   structural :empty/:only-child selectors. A <p>text<br></p> can still have a
+   lone <br> element child; the design-only CSS heuristic then paints the hint
+   on top of real input. Editable.tsx keeps data-empty in sync with text. */
+.paper[data-mode="edit"] .block-p[data-placeholder]:not([data-empty="true"])::before,
+.paper[data-mode="edit"] .doc-lede[data-placeholder]:not([data-empty="true"])::before,
+.paper[data-mode="edit"] .block-callout[data-placeholder]:not([data-empty="true"])::before {
+  content: none !important;
+}
+
+.paper[data-mode="edit"] .block-p[data-placeholder][data-empty="true"]::before,
+.paper[data-mode="edit"] .doc-lede[data-placeholder][data-empty="true"]::before,
+.paper[data-mode="edit"] .block-callout[data-placeholder][data-empty="true"]::before {
+  position: absolute;
+  top: 0;
+  left: 2px;
+  white-space: nowrap;
+  content: attr(data-placeholder) !important;
+  color: var(--text-faint);
+  pointer-events: none;
+}
+
+/* The title hint follows the same rule and is hidden in reading mode. */
+.doc-title[data-placeholder]:not([data-empty="true"])::before,
+.paper[data-mode="read"] .doc-title[data-placeholder]::before {
+  content: none !important;
+}
+
+.paper[data-mode="edit"] .doc-title[data-placeholder][data-empty="true"]::before {
+  position: absolute;
+  top: 0;
+  left: 0;
+  white-space: nowrap;
+  content: attr(data-placeholder);
+  color: var(--text-faint);
+  pointer-events: none;
+}
+
+/* Reading mode keeps copy/collapse but hides edit-only language/more menus. */
+.paper[data-mode="read"] .block-code [data-code-more] {
+  display: none;
+}

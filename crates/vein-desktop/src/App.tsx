@@ -1,0 +1,2872 @@
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
+import { TitleBar } from "./components/TitleBar";
+import { Library } from "./components/Library";
+import { PaperEditor } from "./components/PaperEditor";
+import { EmptyWorkspace } from "./components/EmptyWorkspace";
+import { LoadErrorPage } from "./components/LoadErrorPage";
+import { LaunchScreen } from "./components/LaunchScreen";
+import { GraphView } from "./components/GraphView";
+import type { GraphPreferences } from "./graph/types";
+import { GRAPH_MAX_NODES_DEFAULT, isValidGraphMaxNodes, normalizeGraphMaxNodes } from "./graph/layout";
+import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
+import { NotificationsModal } from "./components/NotificationsModal";
+import { SearchOverlay } from "./components/SearchOverlay";
+import {
+  AiAccessModal,
+  ArchiveModal,
+  ConfirmDialog,
+  FilterPopover,
+  Toast,
+  type ConfirmRequest,
+  type ReviewCategory,
+} from "./components/Dialogs";
+import {
+  FolderDeleteModal,
+  MoveModal,
+  NoteInfoModal,
+  TrustReviewModal,
+} from "./components/DocumentModals";
+import {
+  cloneNoteForDraft,
+  initialFolders,
+  initialNotes,
+  initialNotifications,
+  initialTabs,
+  noteHeadings,
+  sanitizeInlineHtml,
+  type Block,
+  folderLabel,
+  type Folder,
+  type Note,
+  type NotificationItem,
+  type ThemePreference,
+} from "./data/workspace";
+import {
+  initialMetadata,
+  initialVerifications,
+  metadataForNewNote,
+  verificationForNewNote,
+} from "./data/documentSeed";
+import {
+  initialArchivedMetadata,
+  initialArchivedNotes,
+  initialArchivedVerifications,
+} from "./data/archivedSeed";
+import { buildManyLibrary } from "./data/manyLibrary";
+import {
+  WELCOME_FOLDER,
+  WELCOME_FOLDER_ID,
+  WELCOME_LIBRARY_SEED,
+  WELCOME_NOTE_ID,
+} from "./data/welcomeNote";
+import {
+  showcaseMetadata,
+  showcaseNotes,
+  showcaseVerifications,
+} from "./data/editorShowcase";
+import {
+  emptyMetadata,
+  emptyVerification,
+  formatLocalTimestamp,
+  type DocumentMetadata,
+  type VerificationRecord,
+} from "./types/documents";
+import { matchingNoteIds, reviewCounts } from "./lib/review";
+import {
+  applyStoredPresentation,
+  forgetNotePresentation,
+  forgetNoteStyleOverride,
+  readNoteStyleOverrides,
+  setPresentationScope,
+  storeNotePresentation,
+  storeNoteStyleOverride,
+} from "./lib/presentation";
+import {
+  DEFAULT_NOTE_STYLE,
+  hasNoteStylePatch,
+  noteStyleFromBackend,
+  noteStyleToBackend,
+  normalizeNoteStylePatch,
+  omitNoteStyleField,
+  resolveNoteStyle,
+  type NoteStyle,
+  type NoteStyleField,
+  type NoteStylePatch,
+} from "./lib/noteStyle";
+import {
+  backendBootstrap,
+  backendClearReadNotifications,
+  backendCreateNote,
+  backendDeleteNote,
+  backendMarkAllNotificationsRead,
+  backendMarkNotificationRead,
+  backendReadNote,
+  backendRebuildIndex,
+  backendRenameNote,
+  backendRunPatrol,
+  backendSaveNote,
+  backendSaveRuntimeSettings,
+  backendSetStatus,
+  backendSetStdio,
+  backendTakeOverLease,
+  backendRuntimeSnapshot,
+  backendTrustReview,
+  readShellCapabilities,
+  usesNativeBackend,
+  type BackendMetadata,
+  type BackendVerification,
+  type RuntimeDesktopSettings,
+  type RuntimeSnapshot,
+  type WireNote,
+} from "./lib/backend";
+import { blocksToMarkdown, markdownToBlocks } from "./editor/markdown";
+import {
+  closeWindow,
+  hideMainWindow,
+  inDesktopShell,
+  onNativeCloseRequested,
+  onTrayQuitRequested,
+  quitApplication,
+  readAppInfo,
+} from "./lib/desktop";
+
+const THEME_STORAGE_KEY = "vein.desktop.theme";
+const RIGHT_RAIL_WIDTH = { default: 260, min: 228, max: 360, hideBelow: 196, step: 16 } as const;
+const BLANK_PREFIX = "__blank__";
+const GRAPH_TAB = "__graph__";
+const blankPrefix = (id: string) => id.startsWith(BLANK_PREFIX);
+const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+type DemoState = "none" | "first-run" | "load-error" | "many" | "all-blocks" | "classic";
+type DocumentModal = "info" | "trustReview" | "move" | "folderDelete" | null;
+type BackendStatus = "demo" | "loading" | "ready" | "error";
+
+function errorMessage(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+}
+
+function backendMetadataFromUi(metadata: DocumentMetadata): BackendMetadata {
+  return {
+    summary: metadata.summary,
+    kind: metadata.kind,
+    status: metadata.status,
+    tags: metadata.tags,
+    appliesTo: metadata.appliesTo,
+    sources: metadata.sources,
+    reviewAfter: metadata.reviewAfter,
+    expiresAt: metadata.expiresAt,
+    supersededBy: metadata.supersededBy,
+  };
+}
+
+function backendVerificationFromUi(verification: VerificationRecord): BackendVerification {
+  return { ...verification };
+}
+
+function uiMetadataFromWire(metadata: BackendMetadata): DocumentMetadata {
+  return {
+    summary: metadata.summary,
+    kind: metadata.kind,
+    status: metadata.status,
+    tags: [...metadata.tags],
+    appliesTo: [...metadata.appliesTo],
+    sources: [...metadata.sources],
+    reviewAfter: metadata.reviewAfter,
+    expiresAt: metadata.expiresAt,
+    supersededBy: metadata.supersededBy,
+  };
+}
+
+function uiVerificationFromWire(verification: BackendVerification): VerificationRecord {
+  return { ...verification };
+}
+
+function folderForMetadata(metadata: Pick<DocumentMetadata, "tags">): string {
+  const tags = metadata.tags;
+  if (tags.includes("入门")) return WELCOME_FOLDER_ID;
+  if (tags.some((tag) => tag === "编辑器" || tag === "全功能对照" || tag === "全功能展示")) {
+    return "showcase";
+  }
+  if (tags.includes("设计原则")) return "principles";
+  if (tags.includes("工作方式")) return "craft";
+  if (tags.includes("项目") || tags.includes("记录")) return "projects";
+  return "drafts";
+}
+
+function foldersForMetadata(metadataList: DocumentMetadata[]): Folder[] {
+  const available = new Set(metadataList.map((metadata) => folderForMetadata(metadata)));
+  const result: Folder[] = [];
+  if (available.has(WELCOME_FOLDER_ID)) result.push({ ...WELCOME_FOLDER });
+  if (available.has("showcase")) result.push({ id: "showcase", label: "全功能展示" });
+  for (const folder of initialFolders) {
+    if (available.has(folder.id)) result.push(folder);
+  }
+  return result;
+}
+
+function folderForId(folderId: string): Folder {
+  if (folderId === WELCOME_FOLDER_ID) return { ...WELCOME_FOLDER };
+  if (folderId === "showcase") return { id: "showcase", label: "全功能展示" };
+  return initialFolders.find((folder) => folder.id === folderId) ?? { id: "drafts", label: "草稿" };
+}
+
+function noteFromWire(wire: WireNote): Note {
+  let blocks = markdownToBlocks(wire.markdown);
+  if (blocks.length === 0) {
+    blocks = [{ type: "p", id: `backend-empty-${wire.id}-${Date.now()}`, html: "" }];
+  }
+  blocks = applyStoredPresentation(wire.id, blocks);
+  const metadata = uiMetadataFromWire(wire.metadata);
+  const verification = uiVerificationFromWire(wire.verification);
+  return {
+    id: wire.id,
+    title: wire.title,
+    tag: metadata.tags.join(" · ") || "未分组",
+    folder: folderForMetadata(metadata),
+    updated: wire.updatedAt || "刚刚更新",
+    reviewRequired: verification.reviewRequired,
+    blocks,
+    backlinks: [],
+  };
+}
+
+function initialDemoState(): DemoState {
+  if (typeof window === "undefined") return "none";
+  try {
+    const state = new URLSearchParams(window.location.search).get("state");
+    if (
+      state === "first-run" ||
+      state === "load-error" ||
+      state === "many" ||
+      state === "all-blocks" ||
+      state === "classic"
+    ) {
+      return state;
+    }
+  } catch {
+    // Query strings are only used for isolated UI-state previews.
+  }
+  return "none";
+}
+
+const INITIAL_DEMO_STATE = initialDemoState();
+const INITIAL_MANY_LIBRARY = INITIAL_DEMO_STATE === "many" ? buildManyLibrary() : null;
+const INITIAL_WELCOME = INITIAL_DEMO_STATE === "first-run" ? WELCOME_LIBRARY_SEED : null;
+const SHOWCASE_FOLDER: Folder = { id: "showcase", label: "全功能展示" };
+const SHOWCASE_ONLY_SEED = {
+  notes: showcaseNotes,
+  metadata: showcaseMetadata,
+  verifications: showcaseVerifications,
+  folders: [SHOWCASE_FOLDER],
+};
+const FULL_DEFAULT_SEED =
+  INITIAL_DEMO_STATE === "none"
+    ? {
+        notes: { ...showcaseNotes, ...initialNotes },
+        metadata: { ...showcaseMetadata, ...initialMetadata },
+        verifications: { ...showcaseVerifications, ...initialVerifications },
+        folders: [SHOWCASE_FOLDER, ...initialFolders],
+      }
+    : null;
+const INITIAL_SHOWCASE =
+  INITIAL_DEMO_STATE === "all-blocks"
+    ? SHOWCASE_ONLY_SEED
+    : null;
+const INITIAL_LIBRARY_SEED = INITIAL_MANY_LIBRARY ?? INITIAL_SHOWCASE ?? INITIAL_WELCOME ?? FULL_DEFAULT_SEED;
+const INITIAL_ACTIVE_NOTE_ID =
+  INITIAL_WELCOME
+    ? WELCOME_NOTE_ID
+    : INITIAL_SHOWCASE || FULL_DEFAULT_SEED
+      ? "showcase"
+      : "knowledge-web";
+const INITIAL_TAB_IDS = INITIAL_SHOWCASE
+  ? ["showcase"]
+  : INITIAL_WELCOME
+    ? [WELCOME_NOTE_ID]
+    : FULL_DEFAULT_SEED
+      ? ["showcase", ...initialTabs]
+      : initialTabs;
+const INITIAL_ACTIVE_HEADING = INITIAL_WELCOME
+  ? ""
+  : INITIAL_ACTIVE_NOTE_ID === "showcase"
+    ? "sc-h1"
+    : "truth";
+
+function storedThemePreference(): ThemePreference {
+  try {
+    const value = localStorage.getItem(THEME_STORAGE_KEY);
+    if (value === "system" || value === "dark" || value === "light") return value;
+  } catch {
+    // WebView storage can be unavailable in locked-down preview contexts.
+  }
+  return "system";
+}
+
+export default function App() {
+  const [notes, setNotes] = useState<Record<string, Note>>(() => clone(INITIAL_LIBRARY_SEED?.notes ?? initialNotes));
+  const [metadata, setMetadata] = useState<Record<string, DocumentMetadata>>(() => clone(INITIAL_LIBRARY_SEED?.metadata ?? initialMetadata));
+  const [verifications, setVerifications] = useState<Record<string, VerificationRecord>>(() => clone(INITIAL_LIBRARY_SEED?.verifications ?? initialVerifications));
+  const [tabs, setTabs] = useState<string[]>(() => [...INITIAL_TAB_IDS]);
+  const [closedTabs, setClosedTabs] = useState<string[]>([]);
+  const [activeTabId, setActiveTabId] = useState(INITIAL_ACTIVE_NOTE_ID);
+  const [lastEditorNoteId, setLastEditorNoteId] = useState<string | null>(INITIAL_ACTIVE_NOTE_ID);
+  const [mode, setMode] = useState<"edit" | "read">("edit");
+  const [activeView, setActiveView] = useState<"editor" | "graph">("editor");
+  const [libraryVisible, setLibraryVisible] = useState(true);
+  const [libraryWidth, setLibraryWidth] = useState(220);
+  const [wouldHideLibrary, setWouldHideLibrary] = useState(false);
+  const [libraryResizeHint, setLibraryResizeHint] = useState<{ left: number; top: number } | null>(null);
+  const [resizingLibrary, setResizingLibrary] = useState(false);
+  const [contextOpen, setContextOpen] = useState(true);
+  const [utilityOpen, setUtilityOpen] = useState(false);
+  const [utilityRestoreContext, setUtilityRestoreContext] = useState(true);
+  const [rightRailWidth, setRightRailWidth] = useState<number>(RIGHT_RAIL_WIDTH.default);
+  const [rightRailLiveWidth, setRightRailLiveWidth] = useState<number | null>(null);
+  const [wouldHideRightRail, setWouldHideRightRail] = useState(false);
+  const [resizingRightRail, setResizingRightRail] = useState(false);
+  const [rightRailResizeHint, setRightRailResizeHint] = useState<{ left: number; top: number; text: string } | null>(null);
+  const [noteStyles, setNoteStyles] = useState<Record<string, NoteStylePatch>>(() => readNoteStyleOverrides());
+  const [globalNoteStyle, setGlobalNoteStyle] = useState<NoteStyle>(() => ({ ...DEFAULT_NOTE_STYLE }));
+  const [narrowContext, setNarrowContext] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia("(max-width: 1100px)").matches : false,
+  );
+  const [contextTab, setContextTab] = useState<"outline" | "links">("outline");
+  const [activeHeading, setActiveHeading] = useState(INITIAL_ACTIVE_HEADING);
+  const [themePreference, setThemePreference] = useState<ThemePreference>(storedThemePreference);
+  const [graphPreferences, setGraphPreferences] = useState<GraphPreferences>({
+    maxNodes: GRAPH_MAX_NODES_DEFAULT,
+    showIsolated: true,
+    showBroken: true,
+  });
+  const [systemDark, setSystemDark] = useState(() =>
+    typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches,
+  );
+  const [folderOpen, setFolderOpen] = useState<Record<string, boolean>>(() =>
+    INITIAL_MANY_LIBRARY
+      ? Object.fromEntries(INITIAL_MANY_LIBRARY.folders.map((folder) => [folder.id, true]))
+      : INITIAL_WELCOME
+        ? { [WELCOME_FOLDER_ID]: true }
+        : { showcase: true, principles: true, craft: true, projects: false, drafts: true },
+  );
+  const [folders, setFolders] = useState<Folder[]>(() => clone(INITIAL_LIBRARY_SEED?.folders ?? initialFolders));
+  const [reviewOnly, setReviewOnly] = useState(false);
+  const [reviewCategory, setReviewCategory] = useState<ReviewCategory | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterPosition, setFilterPosition] = useState({ left: 132, top: 90 });
+  const [aiOpen, setAiOpen] = useState(false);
+  const [modal, setModal] = useState<"settings" | "notifications" | "search" | "archive" | null>(null);
+  const [manageModal, setManageModal] = useState<DocumentModal>(null);
+  const [moveTargetId, setMoveTargetId] = useState<string | null>(null);
+  const [folderDeleteTargetId, setFolderDeleteTargetId] = useState<string | null>(null);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("mcp");
+  const [notifications, setNotifications] = useState<NotificationItem[]>(() => clone(initialNotifications));
+  const [notificationFilter, setNotificationFilter] = useState<"all" | "unread">("all");
+  const [archived, setArchived] = useState<Record<string, Note>>(() => clone(INITIAL_WELCOME ? {} : initialArchivedNotes));
+  const [archivedMetadata, setArchivedMetadata] = useState<Record<string, DocumentMetadata>>(() => clone(INITIAL_WELCOME ? {} : initialArchivedMetadata));
+  const [archivedVerifications, setArchivedVerifications] = useState<Record<string, VerificationRecord>>(() => clone(INITIAL_WELCOME ? {} : initialArchivedVerifications));
+  const [dirtyIds, setDirtyIds] = useState<Set<string>>(new Set());
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
+  const [toastMessage, setToastMessage] = useState("");
+  const [editorEpoch, setEditorEpoch] = useState(0);
+  const [demoState, setDemoState] = useState<DemoState>(initialDemoState);
+  const [loadErrorBusy, setLoadErrorBusy] = useState(false);
+  const [backendStatus, setBackendStatus] = useState<BackendStatus>(() =>
+    usesNativeBackend() ? "loading" : "demo",
+  );
+  const [backendError, setBackendError] = useState("");
+  const [runtimeInfo, setRuntimeInfo] = useState<RuntimeSnapshot | null>(null);
+  const [trayAvailable, setTrayAvailable] = useState(false);
+
+  const notesRef = useRef(notes);
+  const savedRef = useRef<Record<string, Note>>(clone(INITIAL_LIBRARY_SEED?.notes ?? initialNotes));
+  const metadataRef = useRef(metadata);
+  const savedMetadataRef = useRef<Record<string, DocumentMetadata>>(clone(INITIAL_LIBRARY_SEED?.metadata ?? initialMetadata));
+  const verificationsRef = useRef(verifications);
+  const savedVerificationsRef = useRef<Record<string, VerificationRecord>>(clone(INITIAL_LIBRARY_SEED?.verifications ?? initialVerifications));
+  const archivedRef = useRef(archived);
+  const archivedMetadataRef = useRef(archivedMetadata);
+  const archivedVerificationsRef = useRef(archivedVerifications);
+  const dirtyIdsRef = useRef(dirtyIds);
+  const requestCloseRef = useRef<() => void>(() => {});
+  const requestQuitRef = useRef<() => void>(() => {});
+  const allowNativeCloseRef = useRef(false);
+  const sequenceRef = useRef(0);
+  const pendingTitleFocusIdRef = useRef<string | null>(null);
+  const graphPreferenceSaveSeqRef = useRef(0);
+  const backendEnabledRef = useRef<boolean>(usesNativeBackend());
+  const backendReadyRef = useRef(false);
+  backendReadyRef.current = backendStatus === "ready";
+  const runtimeInfoRef = useRef<RuntimeSnapshot | null>(null);
+  const runtimeQueueRef = useRef<Promise<void>>(Promise.resolve());
+  /** Serialize every runtime snapshot mutation so a stale whole-settings
+   * snapshot cannot overwrite a newer save (e.g. theme/background vs graph). */
+  function enqueueRuntime<T>(operation: () => Promise<T>): Promise<T> {
+    const next = runtimeQueueRef.current.then(operation);
+    runtimeQueueRef.current = next.then(() => undefined, () => undefined);
+    return next;
+  }
+  const bootstrapStartedRef = useRef(false);
+  const revisionsRef = useRef<Record<string, string>>({});
+  const savePromisesRef = useRef<Map<string, Promise<void>>>(new Map());
+  const dirtyBodiesRef = useRef<Set<string>>(new Set());
+  const toastTimerRef = useRef<number | null>(null);
+  const libraryResizeCleanupRef = useRef<(() => void) | null>(null);
+  const rightRailResizeCleanupRef = useRef<(() => void) | null>(null);
+  const noteStyleSaveSeqRef = useRef(0);
+  const toast = (message: string) => {
+    setToastMessage(message);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastMessage(""), 2800);
+  };
+  const resolvedTheme: "light" | "dark" =
+    themePreference === "system" ? (systemDark ? "dark" : "light") : themePreference;
+  const activeNote = activeView === "editor" ? (notes[activeTabId] ?? null) : null;
+  const activeNoteId = activeNote?.id ?? null;
+  const effectiveContextOpen = activeView === "editor" && Boolean(activeNote) && contextOpen && !narrowContext;
+  const unreadCount = notifications.filter((item) => item.unread).length;
+
+  // The sidebar creation entry is a blank-note workflow: once the new note is
+  // on screen, put the caret in its title so the user can name it right away.
+  useEffect(() => {
+    const targetId = pendingTitleFocusIdRef.current;
+    if (!targetId || activeView !== "editor" || activeTabId !== targetId) return;
+    const frame = window.requestAnimationFrame(() => {
+      const title = document.querySelector<HTMLElement>("#paper .doc-title");
+      if (!title) return;
+      title.focus({ preventScroll: true });
+      pendingTitleFocusIdRef.current = null;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeTabId, activeView, editorEpoch]);
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 1100px)");
+    const sync = () => setNarrowContext(query.matches);
+    sync();
+    query.addEventListener("change", sync);
+    window.addEventListener("resize", sync);
+    return () => {
+      query.removeEventListener("change", sync);
+      window.removeEventListener("resize", sync);
+    };
+  }, []);
+
+  useEffect(() => {
+    notesRef.current = notes;
+  }, [notes]);
+  useEffect(() => {
+    metadataRef.current = metadata;
+  }, [metadata]);
+  useEffect(() => {
+    verificationsRef.current = verifications;
+  }, [verifications]);
+  useEffect(() => {
+    archivedRef.current = archived;
+  }, [archived]);
+  useEffect(() => {
+    archivedMetadataRef.current = archivedMetadata;
+  }, [archivedMetadata]);
+  useEffect(() => {
+    archivedVerificationsRef.current = archivedVerifications;
+  }, [archivedVerifications]);
+  useEffect(() => {
+    dirtyIdsRef.current = dirtyIds;
+  }, [dirtyIds]);
+  useEffect(() => {
+    document.documentElement.classList.toggle("tauri-desktop", inDesktopShell());
+    if (inDesktopShell()) {
+      void readAppInfo().then((info) => {
+        if (!info) return;
+        document.documentElement.dataset.shellVersion = info.version;
+        document.documentElement.dataset.releaseChannel = info.channel;
+      });
+    }
+  }, []);
+  useEffect(() => {
+    if (!backendEnabledRef.current || bootstrapStartedRef.current) return;
+    bootstrapStartedRef.current = true;
+    void bootstrapBackend();
+  }, []);
+  useEffect(() => {
+    document.documentElement.dataset.theme = resolvedTheme;
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    meta?.setAttribute("content", resolvedTheme);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, themePreference);
+    } catch {
+      // Theme still applies in memory when storage is blocked.
+    }
+  }, [resolvedTheme, themePreference]);
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const sync = (event: MediaQueryListEvent) => setSystemDark(event.matches);
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+
+  async function persistDirtyIds(ids: string[], manual = false): Promise<void> {
+    if (!backendEnabledRef.current || !backendReadyRef.current) return;
+    for (const id of ids) {
+      const running = savePromisesRef.current.get(id);
+      if (running) await running.catch(() => undefined);
+      if (!dirtyIdsRef.current.has(id)) continue;
+      const snapshotNote = notesRef.current[id];
+      if (!snapshotNote) continue;
+      const snapshotMeta = metadataRef.current[id] ?? emptyMetadata(snapshotNote.tag);
+      const snapshotVerification = verificationsRef.current[id] ?? emptyVerification();
+      const expectedRevision = revisionsRef.current[id];
+      if (!expectedRevision) {
+        toast("这篇笔记尚未从本地后端载入，暂时无法保存");
+        continue;
+      }
+      const job = (async () => {
+        try {
+          const bodyChanged = dirtyBodiesRef.current.has(id);
+          const saved = await backendSaveNote({
+            id,
+            expectedRevision,
+            title: snapshotNote.title.trim() || "未命名笔记",
+            markdown: bodyChanged ? blocksToMarkdown(snapshotNote.blocks) : undefined,
+            metadata: backendMetadataFromUi(snapshotMeta),
+            verification: backendVerificationFromUi(snapshotVerification),
+          });
+          storeNotePresentation(id, snapshotNote.blocks);
+          revisionsRef.current[id] = saved.revision;
+          savedRef.current = { ...savedRef.current, [id]: clone(snapshotNote) };
+          savedMetadataRef.current = { ...savedMetadataRef.current, [id]: clone(snapshotMeta) };
+          savedVerificationsRef.current = {
+            ...savedVerificationsRef.current,
+            [id]: clone(snapshotVerification),
+          };
+          const unchanged =
+            notesRef.current[id] === snapshotNote &&
+            metadataRef.current[id] === snapshotMeta &&
+            verificationsRef.current[id] === snapshotVerification;
+          if (unchanged) {
+            clearDirtyIds([id]);
+          }
+          if (!unchanged) {
+            // A keystroke arrived while the previous revision was in flight;
+            // schedule one more save against the new returned revision.
+            window.setTimeout(() => void persistDirtyIds([id]).catch(() => undefined), 120);
+          }
+          if (saved.warnings?.length) {
+            toast(saved.warnings[0]);
+          } else if (manual) {
+            toast("已保存到本地 Markdown");
+          }
+        } catch (error) {
+          const message = errorMessage(error);
+          if (message.includes("REVISION_CONFLICT")) {
+            toast("保存冲突：磁盘上的笔记已被其它程序更新，请从磁盘重新加载后再编辑");
+          } else {
+            toast(`保存失败：${message}`);
+          }
+          throw error;
+        }
+      })();
+      savePromisesRef.current.set(id, job);
+      try {
+        await job;
+      } finally {
+        savePromisesRef.current.delete(id);
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (dirtyIds.size === 0) return;
+    if (backendEnabledRef.current) {
+      if (!backendReadyRef.current) return;
+      const ids = Array.from(dirtyIds);
+      const timer = window.setTimeout(() => {
+        void persistDirtyIds(ids).catch(() => undefined);
+      }, 700);
+      return () => window.clearTimeout(timer);
+    }
+    const timer = window.setTimeout(() => {
+      const current = notesRef.current;
+      const nextSaved = { ...savedRef.current };
+      const nextSavedMetadata = { ...savedMetadataRef.current };
+      const nextSavedVerifications = { ...savedVerificationsRef.current };
+      for (const id of dirtyIds) {
+        if (current[id]) {
+          nextSaved[id] = clone(current[id]);
+          if (metadataRef.current[id]) nextSavedMetadata[id] = clone(metadataRef.current[id]);
+          if (verificationsRef.current[id]) nextSavedVerifications[id] = clone(verificationsRef.current[id]);
+        }
+      }
+      savedRef.current = nextSaved;
+      savedMetadataRef.current = nextSavedMetadata;
+      savedVerificationsRef.current = nextSavedVerifications;
+      setDirtyIds((previous) => {
+        const next = new Set(previous);
+        for (const id of dirtyIds) next.delete(id);
+        return next;
+      });
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [dirtyIds, backendStatus]);
+
+  const markDirty = (id: string, bodyChanged = true) => {
+    const next = new Set(dirtyIdsRef.current);
+    if (next.has(id)) {
+      if (bodyChanged && !dirtyBodiesRef.current.has(id)) {
+        const bodies = new Set(dirtyBodiesRef.current);
+        bodies.add(id);
+        dirtyBodiesRef.current = bodies;
+      }
+      setDirtyIds(new Set(next));
+      return;
+    }
+    next.add(id);
+    dirtyIdsRef.current = next;
+    if (bodyChanged) {
+      const bodies = new Set(dirtyBodiesRef.current);
+      bodies.add(id);
+      dirtyBodiesRef.current = bodies;
+    }
+    setDirtyIds(next);
+  };
+  const clearDirtyIds = (ids: string[]) => {
+    const next = new Set(dirtyIdsRef.current);
+    let changed = false;
+    for (const id of ids) {
+      if (next.delete(id)) changed = true;
+    }
+    if (!changed) return;
+    dirtyIdsRef.current = next;
+    for (const id of ids) dirtyBodiesRef.current.delete(id);
+    setDirtyIds(next);
+  };
+  const mutateNote = (
+    id: string,
+    updater: (note: Note) => Note,
+    mark = true,
+    bodyChanged = true,
+  ) => {
+    const current = notesRef.current[id];
+    if (!current) return;
+    const next = updater(current);
+    if (next === current) return;
+    const all = { ...notesRef.current, [id]: next };
+    notesRef.current = all;
+    setNotes(all);
+    if (mark) markDirty(id, bodyChanged);
+  };
+
+  const saveNow = () => {
+    const note = activeNote;
+    if (!note) return;
+    if (backendEnabledRef.current) {
+      if (!backendReadyRef.current) {
+        toast("本地知识库尚未就绪，请稍候重试");
+        return;
+      }
+      if (!dirtyIdsRef.current.has(note.id)) {
+        toast("已经是最新保存");
+        return;
+      }
+      void persistDirtyIds([note.id], true).catch(() => undefined);
+      return;
+    }
+    if (!dirtyIdsRef.current.has(note.id)) {
+      toast("已经是最新保存");
+      return;
+    }
+    const latest = notesRef.current[note.id];
+    if (!latest) return;
+    savedRef.current = { ...savedRef.current, [note.id]: clone(latest) };
+    if (metadataRef.current[note.id]) {
+      savedMetadataRef.current = { ...savedMetadataRef.current, [note.id]: clone(metadataRef.current[note.id]) };
+    }
+    if (verificationsRef.current[note.id]) {
+      savedVerificationsRef.current = {
+        ...savedVerificationsRef.current,
+        [note.id]: clone(verificationsRef.current[note.id]),
+      };
+    }
+    clearDirtyIds([note.id]);
+    toast("已保存到本地");
+  };
+
+  const sessionSavedToast = (message: string) => toast(message);
+
+  const removeTabsNow = (ids: string[], rememberClosed = true) => {
+    if (ids.length === 0) return;
+    const closing = new Set(ids);
+    const index = tabs.findIndex((tab) => closing.has(tab));
+    let remaining = tabs.filter((tab) => !closing.has(tab));
+    if (remaining.length === 0) {
+      remaining = [`${BLANK_PREFIX}${++sequenceRef.current}`];
+    }
+    if (rememberClosed) {
+      const remembered = ids.filter(
+        (id) => !blankPrefix(id) && id !== GRAPH_TAB && Boolean(notesRef.current[id]),
+      );
+      if (remembered.length > 0) {
+        setClosedTabs((previous) => [
+          ...previous.filter((id) => !remembered.includes(id)),
+          ...remembered,
+        ].slice(-24));
+      }
+    }
+    setTabs(remaining);
+    clearDirtyIds(ids);
+    if (closing.has(activeTabId)) {
+      const target = remaining[Math.min(Math.max(index, 0), remaining.length - 1)];
+      setActiveTabId(target);
+      setActiveView(target === GRAPH_TAB ? "graph" : "editor");
+      if (target !== GRAPH_TAB && !blankPrefix(target)) setLastEditorNoteId(target);
+      setModal(null);
+    }
+  };
+
+  const closeTabs = (ids: string[], single = false) => {
+    const unique = Array.from(new Set(ids)).filter((id) => tabs.includes(id));
+    if (unique.length === 0) return;
+    const dirty = unique.filter((id) => dirtyIdsRef.current.has(id));
+    if (dirty.length > 0) {
+      const first = notes[dirty[0]];
+      setConfirmRequest({
+        title: single ? "关闭这篇笔记的标签页？" : `关闭 ${unique.length} 个标签页？`,
+        description: single
+      ? `《${first?.title.trim() || "未命名笔记"}》有未保存的修改，关闭后将丢失。`
+      : `${dirty.length} 个标签页有未保存的修改，关闭后将丢失。`,
+        confirmLabel: single ? "关闭标签页" : "关闭标签页",
+        onConfirm: () => {
+          setConfirmRequest(null);
+          removeTabsNow(unique);
+        },
+      });
+      return;
+    }
+    removeTabsNow(unique);
+  };
+  const closeTab = (id: string) => closeTabs([id], true);
+
+  const openNote = (id: string) => {
+    const note = notesRef.current[id];
+    if (!note) return;
+    setTabs((previous) => {
+      if (previous.includes(id)) return previous;
+      const blank = previous.find((tab) => tab === activeTabId && blankPrefix(tab));
+      return blank ? previous.map((tab) => (tab === blank ? id : tab)) : [...previous, id];
+    });
+    setActiveTabId(id);
+    setLastEditorNoteId(id);
+    setActiveView("editor");
+    setActiveHeading(noteHeadings(note)[0]?.id ?? "");
+    setModal(null);
+    setFilterOpen(false);
+    setAiOpen(false);
+    setContextOpen(true);
+  };
+
+  const selectTab = (id: string) => {
+    setActiveTabId(id);
+    if (id !== GRAPH_TAB && !blankPrefix(id) && notesRef.current[id]) setLastEditorNoteId(id);
+    setActiveView(id === GRAPH_TAB ? "graph" : "editor");
+    setModal(null);
+    setFilterOpen(false);
+    setAiOpen(false);
+  };
+
+  const newBlankTab = () => {
+    const id = `${BLANK_PREFIX}${++sequenceRef.current}`;
+    setTabs((previous) => [...previous, id]);
+    setActiveTabId(id);
+    setActiveView("editor");
+    setModal(null);
+    setFilterOpen(false);
+  };
+
+  function applyBackendBootstrap(boot: Awaited<ReturnType<typeof backendBootstrap>>) {
+    setPresentationScope(boot.workspace.vault);
+    setNoteStyles(readNoteStyleOverrides());
+    const nextNotes: Record<string, Note> = {};
+    const nextMetadata: Record<string, DocumentMetadata> = {};
+    const nextVerifications: Record<string, VerificationRecord> = {};
+    const nextArchived: Record<string, Note> = {};
+    const nextArchivedMetadata: Record<string, DocumentMetadata> = {};
+    const nextArchivedVerifications: Record<string, VerificationRecord> = {};
+    const nextRevisions: Record<string, string> = {};
+    for (const wire of boot.workspace.notes) {
+      const note = noteFromWire(wire);
+      const metadata = uiMetadataFromWire(wire.metadata);
+      const verification = uiVerificationFromWire(wire.verification);
+      nextRevisions[wire.id] = wire.revision;
+      if (wire.metadata.status === "archived") {
+        nextArchived[wire.id] = note;
+        nextArchivedMetadata[wire.id] = metadata;
+        nextArchivedVerifications[wire.id] = verification;
+      } else {
+        nextNotes[wire.id] = note;
+        nextMetadata[wire.id] = metadata;
+        nextVerifications[wire.id] = verification;
+      }
+    }
+    revisionsRef.current = nextRevisions;
+    notesRef.current = nextNotes;
+    metadataRef.current = nextMetadata;
+    verificationsRef.current = nextVerifications;
+    archivedRef.current = nextArchived;
+    archivedMetadataRef.current = nextArchivedMetadata;
+    archivedVerificationsRef.current = nextArchivedVerifications;
+    savedRef.current = clone(nextNotes);
+    savedMetadataRef.current = clone(nextMetadata);
+    savedVerificationsRef.current = clone(nextVerifications);
+    setNotes(nextNotes);
+    setMetadata(nextMetadata);
+    setVerifications(nextVerifications);
+    setArchived(nextArchived);
+    setArchivedMetadata(nextArchivedMetadata);
+    setArchivedVerifications(nextArchivedVerifications);
+    const nextFolders = foldersForMetadata(Object.values(nextMetadata));
+    setFolders(nextFolders);
+    setFolderOpen({
+      showcase: true,
+      principles: true,
+      craft: true,
+      projects: false,
+      drafts: true,
+      ...(nextFolders.some((folder) => folder.id === WELCOME_FOLDER_ID) ? { [WELCOME_FOLDER_ID]: true } : {}),
+    });
+    const activeIds = Object.keys(nextNotes);
+    const blank = `${BLANK_PREFIX}${++sequenceRef.current}`;
+    setTabs(activeIds.length ? [activeIds[0]] : [blank]);
+    setClosedTabs([]);
+    setActiveTabId(activeIds[0] ?? blank);
+    setLastEditorNoteId(activeIds[0] ?? null);
+    setActiveView("editor");
+    setMode("edit");
+    setContextOpen(true);
+    setUtilityOpen(false);
+    setUtilityRestoreContext(true);
+    setActiveHeading(activeIds[0] ? noteHeadings(nextNotes[activeIds[0]])[0]?.id ?? "" : "");
+    dirtyIdsRef.current = new Set();
+    dirtyBodiesRef.current = new Set();
+    setDirtyIds(new Set());
+    setEditorEpoch((value) => value + 1);
+    setReviewOnly(false);
+    setReviewCategory(null);
+    setModal(null);
+    setManageModal(null);
+    setDemoState("none");
+    runtimeInfoRef.current = boot.runtime;
+    setRuntimeInfo(boot.runtime);
+    const bootGraph = boot.runtime.settings.ui;
+    const bootGraphPreferences: GraphPreferences = {
+      maxNodes: normalizeGraphMaxNodes(bootGraph.graph_max_nodes ?? GRAPH_MAX_NODES_DEFAULT),
+      showIsolated: bootGraph.graph_show_isolated !== false,
+      showBroken: bootGraph.graph_show_broken !== false,
+    };
+    setGraphPreferences(bootGraphPreferences);
+    if (!isValidGraphMaxNodes(bootGraph.graph_max_nodes)) {
+      // A hand-edited or legacy invalid value is clamped for display, then
+      // written back once so unrelated settings saves are not blocked by it.
+      void updateRuntimeSettingsFromUi((latest) => ({
+        ...latest,
+        ui: { ...latest.ui, graph_max_nodes: bootGraphPreferences.maxNodes },
+      })).catch((error) => {
+        console.error("Unable to repair invalid graph node limit", error);
+      });
+    }
+    const runtimeTheme = boot.runtime.settings.ui.theme;
+    if (runtimeTheme === "system" || runtimeTheme === "light" || runtimeTheme === "dark") {
+      setThemePreference(runtimeTheme);
+    }
+    setGlobalNoteStyle(noteStyleFromBackend(boot.runtime.settings.ui.note_style));
+    setNotifications(clone(boot.runtime.notifications));
+    setNotificationFilter("all");
+  }
+
+  async function bootstrapBackend() {
+    setBackendStatus("loading");
+    setBackendError("");
+    try {
+      const boot = await backendBootstrap();
+      const capabilities = await readShellCapabilities();
+      setTrayAvailable(capabilities.trayAvailable);
+      applyBackendBootstrap(boot);
+      setBackendStatus("ready");
+      if (boot.workspace.warnings.length > 0) {
+        toast(`已载入本地知识库；提示：${boot.workspace.warnings[0]}`);
+      }
+    } catch (error) {
+      const message = errorMessage(error);
+      console.error("Unable to load local vault", error);
+      setBackendError(message);
+      setBackendStatus("error");
+    }
+  }
+
+  async function createBackendNote(folderId: string, focusTitle = false) {
+    if (!backendReadyRef.current) {
+      toast("本地知识库尚未就绪，暂时无法新建笔记");
+      return;
+    }
+    const tag =
+      folderId === "principles"
+        ? "设计原则"
+        : folderId === "craft"
+          ? "工作方式"
+          : folderId === "projects"
+            ? "项目"
+            : folderId === "showcase"
+              ? "编辑器"
+              : "草稿";
+    const draftMeta = metadataForNewNote(tag);
+    const draftVerification = verificationForNewNote();
+    try {
+      const saved = await backendCreateNote({
+        title: "未命名笔记",
+        markdown: "",
+        metadata: backendMetadataFromUi(draftMeta),
+        verification: backendVerificationFromUi(draftVerification),
+      });
+      const note = noteFromWire(saved);
+      const metadata = uiMetadataFromWire(saved.metadata);
+      metadata.tags = draftMeta.tags;
+      note.title = "";
+      note.tag = tag;
+      note.folder = folderForMetadata(metadata);
+      note.updated = "刚刚更新";
+      const verification = uiVerificationFromWire(saved.verification);
+      revisionsRef.current[saved.id] = saved.revision;
+      const nextNotes = { ...notesRef.current, [saved.id]: note };
+      const nextMeta = { ...metadataRef.current, [saved.id]: metadata };
+      const nextVer = { ...verificationsRef.current, [saved.id]: verification };
+      metadataRef.current = nextMeta;
+      verificationsRef.current = nextVer;
+      savedRef.current = { ...savedRef.current, [saved.id]: clone(note) };
+      savedMetadataRef.current = { ...savedMetadataRef.current, [saved.id]: clone(metadata) };
+      savedVerificationsRef.current = { ...savedVerificationsRef.current, [saved.id]: clone(verification) };
+      setMetadata(nextMeta);
+      setVerifications(nextVer);
+      setFolders((previous) =>
+        previous.some((folder) => folder.id === note.folder)
+          ? previous
+          : [...previous, folderForId(note.folder)],
+      );
+      setFolderOpen((previous) => ({ ...previous, [note.folder]: true }));
+      setTabs((previous) => {
+        const blank = previous.find((tab) => tab === activeTabId && blankPrefix(tab));
+        return blank ? previous.map((tab) => (tab === blank ? saved.id : tab)) : [...previous, saved.id];
+      });
+      notesRef.current = nextNotes;
+      setNotes(nextNotes);
+      clearDirtyIds([saved.id]);
+      setActiveTabId(saved.id);
+      setLastEditorNoteId(saved.id);
+      setActiveView("editor");
+      setMode("edit");
+      setContextOpen(true);
+      setActiveHeading("");
+      setEditorEpoch((value) => value + 1);
+      if (focusTitle) pendingTitleFocusIdRef.current = saved.id;
+      setModal(null);
+      setReviewOnly(false);
+      setReviewCategory(null);
+      toast("已新建空白笔记并写入本地 Markdown");
+    } catch (error) {
+      console.error("Unable to create note", error);
+      toast(`新建笔记失败：${errorMessage(error)}`);
+    }
+  }
+
+  const createNote = (folderId = "drafts", focusTitle = false) => {
+    if (backendEnabledRef.current) {
+      void createBackendNote(folderId, focusTitle);
+      return;
+    }
+    const id = `new-${Date.now().toString(36)}-${++sequenceRef.current}`;
+    const note = cloneNoteForDraft(id);
+    note.folder = folderId;
+    note.tag =
+      folderId === "principles"
+        ? "设计原则"
+        : folderId === "craft"
+          ? "工作方式"
+          : folderId === "projects"
+            ? "项目"
+            : "草稿";
+    const nextNotes = { ...notesRef.current, [id]: note };
+    notesRef.current = nextNotes;
+    savedRef.current = { ...savedRef.current, [id]: clone(note) };
+    setNotes(nextNotes);
+    const nextMetadata = { ...metadataRef.current, [id]: metadataForNewNote(note.tag) };
+    const nextVerifications = { ...verificationsRef.current, [id]: verificationForNewNote() };
+    metadataRef.current = nextMetadata;
+    verificationsRef.current = nextVerifications;
+    savedMetadataRef.current = { ...savedMetadataRef.current, [id]: clone(nextMetadata[id]) };
+    savedVerificationsRef.current = { ...savedVerificationsRef.current, [id]: clone(nextVerifications[id]) };
+    setMetadata(nextMetadata);
+    setVerifications(nextVerifications);
+    setFolders((previous) =>
+      previous.some((folder) => folder.id === folderId)
+        ? previous
+        : [...previous, { id: folderId, label: folderLabel(folderId) }],
+    );
+    setFolderOpen((previous) => ({ ...previous, [folderId]: true }));
+    if (reviewOnly) {
+      setReviewOnly(false);
+      setReviewCategory(null);
+    }
+    setTabs((previous) => {
+      const blank = previous.find((tab) => tab === activeTabId && blankPrefix(tab));
+      return blank ? previous.map((tab) => (tab === blank ? id : tab)) : [...previous, id];
+    });
+    setActiveTabId(id);
+    setLastEditorNoteId(id);
+    setActiveView("editor");
+    setMode("edit");
+    setContextOpen(true);
+    setActiveHeading("");
+    setModal(null);
+    setEditorEpoch((value) => value + 1);
+    if (focusTitle) pendingTitleFocusIdRef.current = id;
+  };
+
+  const openGraph = () => {
+    setTabs((previous) => (previous.includes(GRAPH_TAB) ? previous : [...previous, GRAPH_TAB]));
+    setActiveTabId(GRAPH_TAB);
+    setActiveView("graph");
+    setModal(null);
+    setFilterOpen(false);
+    setAiOpen(false);
+  };
+
+  const resetNoteToSaved = (id: string, message = "已还原到上次保存") => {
+    const saved = savedRef.current[id];
+    if (!saved) return;
+    const restored = clone(saved);
+    const nextNotes = { ...notesRef.current, [id]: restored };
+    notesRef.current = nextNotes;
+    setNotes(nextNotes);
+    const restoredMeta = clone(
+      savedMetadataRef.current[id] ?? metadataRef.current[id] ?? emptyMetadata(restored.tag),
+    );
+    const restoredVerification = clone(
+      savedVerificationsRef.current[id] ?? verificationsRef.current[id] ?? emptyVerification(),
+    );
+    const nextMetadata = { ...metadataRef.current, [id]: restoredMeta };
+    const nextVerifications = { ...verificationsRef.current, [id]: restoredVerification };
+    metadataRef.current = nextMetadata;
+    verificationsRef.current = nextVerifications;
+    metadataRef.current[id] = restoredMeta;
+    verificationsRef.current[id] = restoredVerification;
+    setMetadata(nextMetadata);
+    setVerifications(nextVerifications);
+    clearDirtyIds([id]);
+    setEditorEpoch((value) => value + 1);
+    toast(message);
+  };
+
+  const requestReset = () => {
+    const note = activeNote;
+    if (!note) return;
+    if (!dirtyIds.has(note.id)) {
+      toast("已经是最新保存");
+      return;
+    }
+    setConfirmRequest({
+      title: "还原到上次保存？",
+      description: "未保存的修改将丢失，无法撤销。",
+      confirmLabel: "还原",
+      onConfirm: () => {
+        setConfirmRequest(null);
+        resetNoteToSaved(note.id);
+      },
+    });
+  };
+
+  const requestReloadFromDisk = () => {
+    const note = activeNote;
+    if (!note) return;
+    if (backendEnabledRef.current) {
+      setConfirmRequest({
+        title: "从磁盘重新加载？",
+      description: "将丢弃尚未保存的修改。",
+        confirmLabel: "重新加载",
+        danger: false,
+        onConfirm: () => {
+          setConfirmRequest(null);
+          void reloadNoteFromDisk(note.id);
+        },
+      });
+      return;
+    }
+    setConfirmRequest({
+      title: "从磁盘重新加载？",
+      description: "未保存的修改将丢失，无法撤销。",
+      confirmLabel: "重新加载",
+      danger: false,
+      onConfirm: () => {
+        setConfirmRequest(null);
+        resetNoteToSaved(note.id, "已从上次保存的快照重新加载");
+      },
+    });
+  };
+
+  async function reloadNoteFromDisk(id: string, quiet = false) {
+    try {
+      const running = savePromisesRef.current.get(id);
+      if (running) await running.catch(() => undefined);
+      const saved = await backendReadNote(id);
+      const note = noteFromWire(saved);
+      const metadata = uiMetadataFromWire(saved.metadata);
+      const verification = uiVerificationFromWire(saved.verification);
+      revisionsRef.current[id] = saved.revision;
+      const nextNotes = { ...notesRef.current, [id]: note };
+      const nextMetadata = { ...metadataRef.current, [id]: metadata };
+      const nextVerifications = { ...verificationsRef.current, [id]: verification };
+      notesRef.current = nextNotes;
+      metadataRef.current = nextMetadata;
+      verificationsRef.current = nextVerifications;
+      savedRef.current = { ...savedRef.current, [id]: clone(note) };
+      savedMetadataRef.current = { ...savedMetadataRef.current, [id]: clone(metadata) };
+      savedVerificationsRef.current = { ...savedVerificationsRef.current, [id]: clone(verification) };
+      setNotes(nextNotes);
+      setMetadata(nextMetadata);
+      setVerifications(nextVerifications);
+      clearDirtyIds([id]);
+      setEditorEpoch((value) => value + 1);
+      if (!quiet) toast("已从本地 Markdown 重新加载");
+    } catch (error) {
+      console.error("Unable to reload note from disk", error);
+      toast(`重新读取失败：${errorMessage(error)}`);
+    }
+  }
+
+  function moveNoteToArchivedUi(
+    id: string,
+    note: Note,
+    noteMeta: DocumentMetadata,
+    noteVerification: VerificationRecord,
+    message: string,
+  ) {
+    setArchived((previous) => ({ ...previous, [id]: clone(note) }));
+    setArchivedMetadata((previous) => ({ ...previous, [id]: clone(noteMeta) }));
+    setArchivedVerifications((previous) => ({ ...previous, [id]: clone(noteVerification) }));
+    archivedRef.current = { ...archivedRef.current, [id]: clone(note) };
+    archivedMetadataRef.current = { ...archivedMetadataRef.current, [id]: clone(noteMeta) };
+    archivedVerificationsRef.current = { ...archivedVerificationsRef.current, [id]: clone(noteVerification) };
+    const nextNotes = { ...notesRef.current };
+    delete nextNotes[id];
+    notesRef.current = nextNotes;
+    const nextSaved = { ...savedRef.current };
+    delete nextSaved[id];
+    savedRef.current = nextSaved;
+    const nextMetadata = { ...metadataRef.current };
+    delete nextMetadata[id];
+    metadataRef.current = nextMetadata;
+    setMetadata(nextMetadata);
+    const nextVerifications = { ...verificationsRef.current };
+    delete nextVerifications[id];
+    verificationsRef.current = nextVerifications;
+    setVerifications(nextVerifications);
+    const nextSavedMetadata = { ...savedMetadataRef.current };
+    delete nextSavedMetadata[id];
+    savedMetadataRef.current = nextSavedMetadata;
+    const nextSavedVerifications = { ...savedVerificationsRef.current };
+    delete nextSavedVerifications[id];
+    savedVerificationsRef.current = nextSavedVerifications;
+    const nextClosed = closedTabs.filter((tabId) => tabId !== id);
+    setClosedTabs(nextClosed);
+    setNotes(nextNotes);
+    if (
+      note.folder === WELCOME_FOLDER_ID &&
+      !Object.values(nextMetadata).some((entry) => folderForMetadata(entry) === WELCOME_FOLDER_ID)
+    ) {
+      setFolders((previous) => previous.filter((folder) => folder.id !== WELCOME_FOLDER_ID));
+      setFolderOpen((previous) => {
+        const next = { ...previous };
+        delete next[WELCOME_FOLDER_ID];
+        return next;
+      });
+    }
+    const remaining = tabs.filter((tab) => tab !== id);
+    const nextTabs = remaining.length ? remaining : [`${BLANK_PREFIX}${++sequenceRef.current}`];
+    setTabs(nextTabs);
+    clearDirtyIds([id]);
+    if (activeTabId === id) {
+      const index = tabs.indexOf(id);
+      const target = nextTabs[Math.min(Math.max(index, 0), nextTabs.length - 1)];
+      setActiveTabId(target);
+      setActiveView(target === GRAPH_TAB ? "graph" : "editor");
+    }
+    setEditorEpoch((value) => value + 1);
+    toast(message);
+  }
+
+  const archiveNote = (id: string) => {
+    const note = notesRef.current[id];
+    if (!note) return;
+    const noteMeta = metadataRef.current[id] ?? emptyMetadata(note.tag);
+    const noteVerification = verificationsRef.current[id] ?? emptyVerification();
+    if (backendEnabledRef.current) {
+      if (!backendReadyRef.current) {
+        toast("本地知识库尚未就绪，暂时无法归档");
+        return;
+      }
+      const job = (async () => {
+        try {
+          const running = savePromisesRef.current.get(id);
+          if (running) await running.catch(() => undefined);
+          const expectedRevision = revisionsRef.current[id];
+          if (!expectedRevision) throw new Error("缺少已载入的笔记 revision");
+          const latestNote = notesRef.current[id] ?? note;
+          const latestMeta = metadataRef.current[id] ?? noteMeta;
+          const latestVerification = verificationsRef.current[id] ?? noteVerification;
+          const archivedMeta: DocumentMetadata = { ...latestMeta, status: "archived" };
+          const saved = await backendSaveNote({
+            id,
+            expectedRevision,
+            title: latestNote.title.trim() || "未命名笔记",
+            markdown: dirtyBodiesRef.current.has(id)
+              ? blocksToMarkdown(latestNote.blocks)
+              : undefined,
+            metadata: backendMetadataFromUi(archivedMeta),
+            verification: backendVerificationFromUi(latestVerification),
+          });
+          revisionsRef.current[id] = saved.revision;
+          const finalMeta = uiMetadataFromWire(saved.metadata);
+          finalMeta.archiveReturnLabel = latestMeta.archiveReturnLabel;
+          const finalVerification = uiVerificationFromWire(saved.verification);
+          if (saved.warnings.length > 0) toast(saved.warnings[0]);
+          moveNoteToArchivedUi(
+            id,
+            latestNote,
+            finalMeta,
+            finalVerification,
+            "已归档并写入本地 Markdown；归档笔记只能取消归档或永久删除",
+          );
+        } catch (error) {
+          console.error("Unable to archive note", error);
+          toast(`归档失败：${errorMessage(error)}`);
+        }
+      })();
+      savePromisesRef.current.set(id, job);
+      void job.finally(() => {
+        if (savePromisesRef.current.get(id) === job) savePromisesRef.current.delete(id);
+      });
+      return;
+    }
+    moveNoteToArchivedUi(
+      id,
+      note,
+      noteMeta,
+      noteVerification,
+      "已归档并关闭对应标签；归档笔记只能取消归档或删除（当前界面状态，未写入真实 vault）",
+    );
+  };
+
+  const unarchiveNote = (id: string) => {
+    const note = archivedRef.current[id];
+    if (!note) return;
+    const archivedMeta = archivedMetadataRef.current[id] ?? emptyMetadata(note.tag);
+    const noteMeta: DocumentMetadata = archivedMeta.status === "archived" ? { ...archivedMeta, status: "active" } : archivedMeta;
+    const noteVerification = archivedVerificationsRef.current[id] ?? emptyVerification();
+    if (backendEnabledRef.current) {
+      if (!backendReadyRef.current) {
+        toast("本地知识库尚未就绪，暂时无法取消归档");
+        return;
+      }
+      void (async () => {
+        try {
+          const expectedRevision = revisionsRef.current[id];
+          if (!expectedRevision) throw new Error("缺少已载入的笔记 revision");
+          const saved = await backendSetStatus({ id, expectedRevision, status: "active" });
+          revisionsRef.current[id] = saved.revision;
+          const activeNote = noteFromWire(saved);
+          const activeMeta = uiMetadataFromWire(saved.metadata);
+          const activeVerification = uiVerificationFromWire(saved.verification);
+          const nextArchived = { ...archivedRef.current };
+          delete nextArchived[id];
+          archivedRef.current = nextArchived;
+          setArchived(nextArchived);
+          const nextArchivedMetadata = { ...archivedMetadataRef.current };
+          delete nextArchivedMetadata[id];
+          archivedMetadataRef.current = nextArchivedMetadata;
+          setArchivedMetadata(nextArchivedMetadata);
+          const nextArchivedVerifications = { ...archivedVerificationsRef.current };
+          delete nextArchivedVerifications[id];
+          archivedVerificationsRef.current = nextArchivedVerifications;
+          setArchivedVerifications(nextArchivedVerifications);
+          const nextNotes = { ...notesRef.current, [id]: activeNote };
+          notesRef.current = nextNotes;
+          savedRef.current = { ...savedRef.current, [id]: clone(activeNote) };
+          const nextMetadata = { ...metadataRef.current, [id]: activeMeta };
+          const nextVerifications = { ...verificationsRef.current, [id]: activeVerification };
+          metadataRef.current = nextMetadata;
+          verificationsRef.current = nextVerifications;
+          savedMetadataRef.current = { ...savedMetadataRef.current, [id]: clone(activeMeta) };
+          savedVerificationsRef.current = { ...savedVerificationsRef.current, [id]: clone(activeVerification) };
+          setMetadata(nextMetadata);
+          setVerifications(nextVerifications);
+          setNotes(nextNotes);
+          setFolders((previous) =>
+            previous.some((folder) => folder.id === activeNote.folder)
+              ? previous
+              : [...previous, folderForId(activeNote.folder)],
+          );
+          setFolderOpen((previous) => ({ ...previous, [activeNote.folder]: true }));
+          setClosedTabs((previous) => previous.filter((tabId) => tabId !== id));
+          toast(`已取消归档《${activeNote.title.trim() || "未命名笔记"}》，已恢复为活动笔记（不自动打开标签）`);
+        } catch (error) {
+          console.error("Unable to unarchive note", error);
+          toast(`取消归档失败：${errorMessage(error)}`);
+        }
+      })();
+      return;
+    }
+    const nextArchived = { ...archivedRef.current };
+    delete nextArchived[id];
+    archivedRef.current = nextArchived;
+    setArchived(nextArchived);
+    const nextArchivedMetadata = { ...archivedMetadataRef.current };
+    delete nextArchivedMetadata[id];
+    archivedMetadataRef.current = nextArchivedMetadata;
+    setArchivedMetadata(nextArchivedMetadata);
+    const nextArchivedVerifications = { ...archivedVerificationsRef.current };
+    delete nextArchivedVerifications[id];
+    archivedVerificationsRef.current = nextArchivedVerifications;
+    setArchivedVerifications(nextArchivedVerifications);
+    const nextNotes = { ...notesRef.current, [id]: note };
+    notesRef.current = nextNotes;
+    savedRef.current = { ...savedRef.current, [id]: clone(note) };
+    const nextMetadata = { ...metadataRef.current, [id]: noteMeta };
+    const nextVerifications = { ...verificationsRef.current, [id]: noteVerification };
+    metadataRef.current = nextMetadata;
+    verificationsRef.current = nextVerifications;
+    savedMetadataRef.current = { ...savedMetadataRef.current, [id]: clone(noteMeta) };
+    savedVerificationsRef.current = { ...savedVerificationsRef.current, [id]: clone(noteVerification) };
+    setMetadata(nextMetadata);
+    setVerifications(nextVerifications);
+    setNotes(nextNotes);
+    setFolders((previous) =>
+      previous.some((folder) => folder.id === note.folder)
+        ? previous
+        : [...previous, folderForId(note.folder)],
+    );
+    setFolderOpen((previous) => ({ ...previous, [note.folder]: true }));
+    setClosedTabs((previous) => previous.filter((tabId) => tabId !== id));
+    toast(`已取消归档《${note.title.trim() || "未命名笔记"}》，已恢复树目录（不自动打开标签）`);
+  };
+
+  const requestAppClose = (explicitQuit = false) => {
+    if (!inDesktopShell()) return;
+    const trayResident =
+      Boolean(runtimeInfo?.settings.background.tray_resident) && trayAvailable;
+    if (explicitQuit) {
+      if (dirtyIdsRef.current.size > 0) {
+        setConfirmRequest({
+          title: "退出知脉？",
+          description: "尚有未保存的笔记修改，退出后这些修改将丢失。",
+          confirmLabel: "退出应用",
+          onConfirm: () => {
+            setConfirmRequest(null);
+            void quitApplication().catch((error) => {
+              console.error("Unable to quit desktop application", error);
+              toast("退出应用失败，请重试");
+            });
+          },
+        });
+        return;
+      }
+      void quitApplication().catch((error) => {
+        console.error("Unable to quit desktop application", error);
+        toast("退出应用失败，请重试");
+      });
+      return;
+    }
+    if (trayResident) {
+      const hideNow = () => {
+        setConfirmRequest(null);
+        void hideMainWindow().catch((error) => {
+          console.error("Unable to hide window to tray", error);
+          toast("隐藏到托盘失败，请重试");
+        });
+      };
+      if (dirtyIdsRef.current.size > 0) {
+        setConfirmRequest({
+          title: "隐藏到系统托盘？",
+          description: "尚未保存的修改会保留在应用内；隐藏后自动保存与后台巡检仍会继续运行。可从托盘菜单重新打开或退出。",
+          confirmLabel: "隐藏到托盘",
+          onConfirm: hideNow,
+        });
+      } else {
+        hideNow();
+      }
+      return;
+    }
+    if (dirtyIdsRef.current.size > 0) {
+      setConfirmRequest({
+        title: "退出知脉？",
+        description: "尚有未保存的笔记修改，退出后这些修改将丢失。",
+        confirmLabel: "退出应用",
+        onConfirm: () => {
+          setConfirmRequest(null);
+          allowNativeCloseRef.current = true;
+          void closeWindow().catch((error) => {
+            allowNativeCloseRef.current = false;
+            console.error("Unable to close desktop window", error);
+            toast("关闭窗口失败，请重试");
+          });
+        },
+      });
+      return;
+    }
+    allowNativeCloseRef.current = true;
+    void closeWindow().catch((error) => {
+      allowNativeCloseRef.current = false;
+      console.error("Unable to close desktop window", error);
+      toast("关闭窗口失败，请重试");
+    });
+  };
+  requestCloseRef.current = () => requestAppClose(false);
+  requestQuitRef.current = () => requestAppClose(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    onNativeCloseRequested((event) => {
+      if (allowNativeCloseRef.current) return;
+      event.preventDefault();
+      requestCloseRef.current();
+    })
+      .then((dispose) => {
+        if (cancelled) dispose();
+        else unlisten = dispose;
+      })
+      .catch((error) => console.error("Unable to observe native close requests", error));
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    onTrayQuitRequested(() => requestQuitRef.current())
+      .then((dispose) => {
+        if (cancelled) dispose();
+        else unlisten = dispose;
+      })
+      .catch((error) => console.error("Unable to observe tray quit requests", error));
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const close = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Element && (target.closest("#workspaceFilterPop") || target.closest("#workspaceFilterBtn"))) return;
+      setFilterOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [filterOpen]);
+
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => {
+      const command = event.ctrlKey || event.metaKey;
+      if (command && event.key.toLocaleLowerCase() === "k") {
+        event.preventDefault();
+        setModal("search");
+      } else if (command && event.key === "\\") {
+        event.preventDefault();
+        setLibraryVisible((value) => !value);
+      } else if (command && event.key.toLocaleLowerCase() === "s") {
+        event.preventDefault();
+        saveNow();
+      } else if (event.key === "Escape") {
+        if (confirmRequest) setConfirmRequest(null);
+        else if (manageModal) {
+          setManageModal(null);
+          setMoveTargetId(null);
+          setFolderDeleteTargetId(null);
+        }
+        else if (modal) setModal(null);
+        else if (filterOpen) setFilterOpen(false);
+        else if (aiOpen) setAiOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  });
+
+  useEffect(() => () => {
+    libraryResizeCleanupRef.current?.();
+    rightRailResizeCleanupRef.current?.();
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    const library = document.querySelector<HTMLElement>(".library");
+    if (!library) return;
+    const active = document.activeElement;
+    if (libraryVisible) {
+      library.inert = false;
+      library.removeAttribute("aria-hidden");
+      return;
+    }
+    library.inert = true;
+    library.setAttribute("aria-hidden", "true");
+    const focusWasInside = Boolean(active && (library.contains(active) || active.classList.contains("library-resizer")));
+    if (focusWasInside) {
+      window.requestAnimationFrame(() => {
+        document.querySelector<HTMLButtonElement>('button[aria-label="展开书库"]')?.focus({ preventScroll: true });
+      });
+    }
+  }, [libraryVisible]);
+
+  const startLibraryResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    libraryResizeCleanupRef.current?.();
+    event.preventDefault();
+    const pointerId = event.pointerId;
+    const capture = event.currentTarget;
+    const startX = event.clientX;
+    const startWidth = libraryWidth;
+    let rawWidth = startWidth;
+    let wantsHide = false;
+    try {
+      capture.setPointerCapture(pointerId);
+    } catch {
+      // Synthetic pointer events may not support capture; window listeners still track the drag.
+    }
+    setResizingLibrary(true);
+    setWouldHideLibrary(false);
+    setLibraryResizeHint(null);
+    const move = (nextEvent: PointerEvent) => {
+      if (nextEvent.pointerId !== pointerId) return;
+      nextEvent.preventDefault();
+      rawWidth = startWidth + nextEvent.clientX - startX;
+      const live = Math.min(340, Math.max(180, Math.round(rawWidth)));
+      setLibraryWidth(live);
+      wantsHide = rawWidth < 156;
+      setWouldHideLibrary(wantsHide);
+      setLibraryResizeHint(
+        wantsHide
+          ? {
+              left: Math.min(window.innerWidth - 112 - 8, Math.max(12, Math.round(nextEvent.clientX + 14))),
+              top: Math.max(52, Math.min(window.innerHeight - 24, Math.round(nextEvent.clientY))),
+            }
+          : null,
+      );
+    };
+    const stop = (cancelled: boolean) => {
+      libraryResizeCleanupRef.current = null;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      try {
+        capture.releasePointerCapture(pointerId);
+      } catch {
+        // Capture may already be released by the browser.
+      }
+      setResizingLibrary(false);
+      setWouldHideLibrary(false);
+      setLibraryResizeHint(null);
+      if (cancelled) {
+        setLibraryWidth(startWidth);
+        return;
+      }
+      if (wantsHide) {
+        setLibraryVisible(false);
+        setLibraryWidth(startWidth);
+        toast("已隐藏左栏 · Ctrl+\\ 可再次打开");
+        window.requestAnimationFrame(() => {
+          document.querySelector<HTMLButtonElement>('button[aria-label="展开书库"]')?.focus({ preventScroll: true });
+        });
+        return;
+      }
+      setLibraryWidth(Math.min(340, Math.max(180, Math.round(rawWidth))));
+    };
+    const onPointerUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return;
+      stop(false);
+    };
+    const onPointerCancel = (cancelEvent: PointerEvent) => {
+      if (cancelEvent.pointerId !== pointerId) return;
+      stop(true);
+    };
+    window.addEventListener("pointermove", move, { passive: false });
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    libraryResizeCleanupRef.current = () => stop(true);
+  };
+
+  const handleLibraryResizeKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      setLibraryVisible((value) => !value);
+      return;
+    }
+    let next = libraryWidth;
+    if (event.key === "ArrowLeft") next = libraryWidth - 16;
+    else if (event.key === "ArrowRight") next = libraryWidth + 16;
+    else if (event.key === "Home") next = 180;
+    else if (event.key === "End") next = 340;
+    else return;
+    event.preventDefault();
+    setLibraryVisible(true);
+    setLibraryWidth(Math.min(340, Math.max(180, next)));
+  };
+
+  /* ── Shared right rail (脉络 + 附加功能): one remembered width, one separator ── */
+
+  const clampRightRailWidth = (width: number) =>
+    Math.min(RIGHT_RAIL_WIDTH.max, Math.max(RIGHT_RAIL_WIDTH.min, Math.round(width)));
+
+  const rightRailToastFor = (wasUtility: boolean) =>
+    wasUtility
+      ? "已隐藏附加功能 · 点击附加功能按钮可再次打开"
+      : "已隐藏脉络 · 点击脉络按钮可再次打开";
+
+  const hideRightRailByGesture = (wasUtility: boolean) => {
+    setUtilityOpen(false);
+    setContextOpen(false);
+    setUtilityRestoreContext(false);
+    setRightRailLiveWidth(null);
+    setResizingRightRail(false);
+    setWouldHideRightRail(false);
+    setRightRailResizeHint(null);
+    toast(rightRailToastFor(wasUtility));
+    window.requestAnimationFrame(() => {
+      const target = document.getElementById(wasUtility ? "utilityToggle" : "contextToggle");
+      if (target instanceof HTMLButtonElement && !target.disabled) target.focus({ preventScroll: true });
+      else document.getElementById("docScroller")?.focus({ preventScroll: true });
+    });
+  };
+
+  const startRightRailResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || !event.isPrimary || !effectiveContextOpen || narrowContext) return;
+    rightRailResizeCleanupRef.current?.();
+    event.preventDefault();
+    const pointerId = event.pointerId;
+    const capture = event.currentTarget;
+    const startX = event.clientX;
+    const startWidth = rightRailWidth;
+    const wasUtility = utilityOpen;
+    let rawWidth = startWidth;
+    let liveWidth = startWidth;
+    let wantsHide = false;
+    try {
+      capture.setPointerCapture(pointerId);
+    } catch {
+      // Synthetic pointer events may not support capture; window listeners still track the drag.
+    }
+    setResizingRightRail(true);
+    setWouldHideRightRail(false);
+    setRightRailResizeHint(null);
+    const move = (nextEvent: PointerEvent) => {
+      if (nextEvent.pointerId !== pointerId) return;
+      nextEvent.preventDefault();
+      // The separator sits on the left edge of the right rail: dragging left
+      // widens the rail, dragging right narrows it.
+      rawWidth = startWidth + (startX - nextEvent.clientX);
+      liveWidth = clampRightRailWidth(rawWidth);
+      setRightRailLiveWidth(liveWidth);
+      wantsHide = rawWidth < RIGHT_RAIL_WIDTH.hideBelow;
+      setWouldHideRightRail(wantsHide);
+      setRightRailResizeHint(
+        wantsHide
+          ? {
+              left: Math.min(window.innerWidth - 176 - 8, Math.max(12, Math.round(nextEvent.clientX + 14))),
+              top: Math.max(52, Math.min(window.innerHeight - 24, Math.round(nextEvent.clientY))),
+              text: wasUtility ? "松开以隐藏附加功能" : "松开以隐藏脉络",
+            }
+          : null,
+      );
+    };
+    const stop = (cancelled: boolean) => {
+      rightRailResizeCleanupRef.current = null;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      try {
+        capture.releasePointerCapture(pointerId);
+      } catch {
+        // Capture may already be released by the browser.
+      }
+      setRightRailLiveWidth(null);
+      setResizingRightRail(false);
+      setWouldHideRightRail(false);
+      setRightRailResizeHint(null);
+      if (cancelled) return;
+      if (wantsHide) {
+        hideRightRailByGesture(wasUtility);
+        return;
+      }
+      setRightRailWidth(liveWidth);
+    };
+    const onPointerUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return;
+      stop(false);
+    };
+    const onPointerCancel = (cancelEvent: PointerEvent) => {
+      if (cancelEvent.pointerId !== pointerId) return;
+      stop(true);
+    };
+    window.addEventListener("pointermove", move, { passive: false });
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    rightRailResizeCleanupRef.current = () => stop(true);
+  };
+
+  const handleRightRailResizeKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      hideRightRailByGesture(utilityOpen);
+      return;
+    }
+    let next = rightRailWidth;
+    // Arrow keys move the separator itself: left widens the right rail.
+    if (event.key === "ArrowLeft") next += RIGHT_RAIL_WIDTH.step;
+    else if (event.key === "ArrowRight") next -= RIGHT_RAIL_WIDTH.step;
+    else if (event.key === "Home") next = RIGHT_RAIL_WIDTH.min;
+    else if (event.key === "End") next = RIGHT_RAIL_WIDTH.max;
+    else return;
+    event.preventDefault();
+    setRightRailWidth(clampRightRailWidth(next));
+  };
+
+  const toggleUtilityRail = () => {
+    if (utilityOpen) {
+      setUtilityOpen(false);
+      setContextOpen(utilityRestoreContext);
+      return;
+    }
+    if (activeView !== "editor" || !activeNote || narrowContext) return;
+    setUtilityRestoreContext(contextOpen);
+    setUtilityOpen(true);
+    setContextOpen(true);
+  };
+
+  const toggleContextRail = () => {
+    if (narrowContext) return;
+    if (utilityOpen) {
+      // 脉络 button while 附加功能 is open returns to the same rail / width.
+      setUtilityOpen(false);
+      setContextOpen(true);
+      setUtilityRestoreContext(true);
+      return;
+    }
+    setContextOpen((value) => !value);
+  };
+
+  const tabTitle = (id: string) => {
+    if (blankPrefix(id)) return "新标签页";
+    if (id === GRAPH_TAB) return "图谱";
+    return notes[id]?.title.trim() || "未命名笔记";
+  };
+
+  const changeTitle = (title: string) => {
+    const id = activeNote?.id;
+    if (!id) return;
+    mutateNote(id, (note) => ({ ...note, title }), true, false);
+  };
+  const invalidateVerification = (id: string) => {
+    const current = verificationsRef.current[id];
+    if (!current || (current.bodyChanged && current.trust === "review")) return;
+    const next: VerificationRecord = {
+      ...current,
+      trust: current.trust === "trusted" ? "review" : current.trust,
+      bodyChanged: true,
+      reviewRequired: true,
+      staleReason: "正文在上次评审后发生变化，旧评审已失效，需要重新确认依据。",
+    };
+    const all = { ...verificationsRef.current, [id]: next };
+    verificationsRef.current = all;
+    setVerifications(all);
+  };
+  const changeInlineHtml = (blockId: string, html: string) => {
+    const id = activeNote?.id;
+    if (!id) return;
+    mutateNote(id, (note) => ({
+      ...note,
+      blocks: note.blocks.map((block) =>
+        block.id !== blockId ||
+        !(block.type === "p" || block.type === "lead" || block.type === "quote" || block.type === "callout" || block.type === "list")
+          ? block
+          : { ...block, html: sanitizeInlineHtml(html) },
+      ),
+    }));
+    invalidateVerification(id);
+  };
+  const changeHeadingText = (blockId: string, text: string) => {
+    const id = activeNote?.id;
+    if (!id) return;
+    mutateNote(id, (note) => ({
+      ...note,
+      blocks: note.blocks.map((block) =>
+        block.id === blockId && block.type === "heading" ? { ...block, text } : block,
+      ),
+    }));
+    invalidateVerification(id);
+  };
+  const changeTaskHtml = (blockId: string, itemId: string, html: string) => {
+    const id = activeNote?.id;
+    if (!id) return;
+    mutateNote(id, (note) => ({
+      ...note,
+      blocks: note.blocks.map((block) =>
+        block.id === blockId && block.type === "tasks"
+          ? { ...block, items: block.items.map((item) => (item.id === itemId ? { ...item, html } : item)) }
+          : block,
+      ),
+    }));
+    invalidateVerification(id);
+  };
+  const toggleTask = (blockId: string, itemId: string) => {
+    const id = activeNote?.id;
+    if (!id) return;
+    mutateNote(id, (note) => ({
+      ...note,
+      blocks: note.blocks.map((block) =>
+        block.id === blockId && block.type === "tasks"
+          ? { ...block, items: block.items.map((item) => (item.id === itemId ? { ...item, done: !item.done } : item)) }
+          : block,
+      ),
+    }));
+    invalidateVerification(id);
+  };
+  const changeCode = (
+    blockId: string,
+    patch: {
+      text?: string;
+      language?: string;
+      wrap?: boolean;
+      lineNumbers?: boolean;
+      collapsed?: boolean;
+      title?: string;
+      autoIndent?: boolean;
+      showTitle?: boolean;
+      fontSize?: 12 | 13 | 14 | 15;
+    },
+  ) => {
+    const id = activeNote?.id;
+    if (!id) return;
+    mutateNote(id, (note) => ({
+      ...note,
+      blocks: note.blocks.map((block) => {
+        if (block.id !== blockId || block.type !== "code") return block;
+        const text = patch.text !== undefined ? patch.text.replace(/\u200b/g, "") : block.text;
+        return {
+          ...block,
+          ...patch,
+          text,
+          language: patch.language ?? block.language,
+          html: text.replace(/\r\n?/g, "\n").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("\n", "<br>"),
+        };
+      }),
+    }));
+    if (patch.text !== undefined || patch.language !== undefined) invalidateVerification(id);
+  };
+  const changeTableCell = (blockId: string, row: number, col: number, text: string) => {
+    const id = activeNote?.id;
+    if (!id) return;
+    mutateNote(id, (note) => ({
+      ...note,
+      blocks: note.blocks.map((block) => {
+        if (block.id !== blockId || block.type !== "table") return block;
+        const columns = Math.max(1, ...block.rows.map((line) => line.length));
+        const rows = block.rows.map((line) => Array.from({ length: columns }, (_, index) => String(line[index] ?? "")));
+        while (rows.length <= row) rows.push(Array.from({ length: columns }, () => ""));
+        rows[row][Math.min(Math.max(col, 0), columns - 1)] = text;
+        return { ...block, rows, html: rows.map((line) => line.map((cell) => cell.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")).join(" ")).join("<br>") };
+      }),
+    }));
+    invalidateVerification(id);
+  };
+  const replaceActiveBlocks = (blocks: Block[]) => {
+    const id = activeNote?.id;
+    if (!id) return;
+    mutateNote(id, (note) => ({ ...note, blocks }));
+    invalidateVerification(id);
+  };
+  const applyEditorSnapshot = (snapshot: { title: string; blocks: Block[] }) => {
+    const id = activeNote?.id;
+    if (!id) return;
+    mutateNote(id, (note) => ({ ...note, title: snapshot.title, blocks: snapshot.blocks }));
+    invalidateVerification(id);
+  };
+  const openBacklink = (sourceTitle: string) => {
+    const match = Object.values(notesRef.current).find(
+      (note) => (note.title.trim() || "未命名笔记") === sourceTitle,
+    );
+    if (match) openNote(match.id);
+    else {
+      const archivedMatch = Object.values(archived).find((note) => note.title === sourceTitle);
+      if (archivedMatch) toast(`《${sourceTitle}》当前在归档中，取消归档后可打开`);
+      else toast(`示例库中没有来源《${sourceTitle}》`);
+    }
+  };
+
+  const openNotificationItem = (item: NotificationItem) => {
+    setNotifications((previous) => previous.map((entry) => (entry.id === item.id ? { ...entry, unread: false } : entry)));
+    if (backendEnabledRef.current && backendReadyRef.current) {
+      void enqueueRuntime(() => backendMarkNotificationRead(item.id))
+        .then((snapshot) => applyRuntimeSnapshot(snapshot))
+        .catch((error) => {
+          console.error("Unable to mark notification as read", error);
+        });
+    }
+    if (item.target === "filter:review") {
+      setModal(null);
+      setReviewOnly(true);
+      setReviewCategory(null);
+      setLibraryVisible(true);
+    } else if (item.target.startsWith("note:")) {
+      const id = item.target.slice("note:".length);
+      if (notesRef.current[id]) openNote(id);
+    } else if (item.target.startsWith("settings:")) {
+      const target = item.target.slice("settings:".length);
+      if (target === "inspect" || target === "mcp" || target === "data" || target === "appearance") {
+        setSettingsTab(target);
+      }
+      setModal("settings");
+    } else {
+      setModal(null);
+    }
+  };
+
+  const storeMetadata = (id: string, value: DocumentMetadata) => {
+    const all = { ...metadataRef.current, [id]: value };
+    metadataRef.current = all;
+    setMetadata(all);
+  };
+  const storeVerification = (id: string, value: VerificationRecord) => {
+    const all = { ...verificationsRef.current, [id]: value };
+    verificationsRef.current = all;
+    setVerifications(all);
+  };
+  const metadataOf = (id: string, note: Note): DocumentMetadata =>
+    metadataRef.current[id] ?? emptyMetadata(note.tag);
+  const verificationOf = (id: string): VerificationRecord =>
+    verificationsRef.current[id] ?? emptyVerification();
+
+  const openActiveInfo = () => {
+    if (!activeNote) return;
+    setManageModal("info");
+  };
+  const openActiveTrustReview = () => {
+    if (!activeNote) return;
+    setManageModal("trustReview");
+  };
+  const requestMoveNote = (noteId?: string) => {
+    const target = noteId ?? activeNote?.id;
+    if (!target || !notesRef.current[target]) return;
+    setMoveTargetId(target);
+    setManageModal("move");
+  };
+  const commitMoveNote = (nextTitle: string) => {
+    const target = moveTargetId ?? activeNote?.id;
+    if (!target) return;
+    if (backendEnabledRef.current) {
+      if (!backendReadyRef.current) {
+        toast("本地知识库尚未就绪，暂时无法重命名");
+        return;
+      }
+      const current = notesRef.current[target];
+      if (!current) return;
+      const oldTitle = current.title;
+      const cleanTitle = nextTitle.trim() || "未命名笔记";
+      mutateNote(target, (note) => ({ ...note, title: cleanTitle, updated: "刚刚更新" }), true, false);
+      setMoveTargetId(null);
+      setManageModal(null);
+      const job = (async () => {
+        try {
+          const expectedRevision = revisionsRef.current[target];
+          if (!expectedRevision) throw new Error("缺少已载入的笔记 revision");
+          const saved = await backendRenameNote({ id: target, expectedRevision, title: cleanTitle });
+          revisionsRef.current[target] = saved.revision;
+          const latest = notesRef.current[target];
+          if (latest) {
+            const nextNotes = {
+              ...notesRef.current,
+              [target]: { ...latest, title: saved.title, updated: saved.updatedAt || "刚刚更新" },
+            };
+            notesRef.current = nextNotes;
+            setNotes(nextNotes);
+          }
+          toast(`已重命名《${saved.title}》并同步本地 Markdown 文件`);
+        } catch (error) {
+          console.error("Unable to rename note", error);
+          const latest = notesRef.current[target];
+          if (latest) {
+            const restored = { ...notesRef.current, [target]: { ...latest, title: oldTitle } };
+            notesRef.current = restored;
+            setNotes(restored);
+          }
+          toast(`重命名失败：${errorMessage(error)}`);
+        }
+      })();
+      savePromisesRef.current.set(target, job.finally(() => undefined));
+      void job.finally(() => savePromisesRef.current.delete(target));
+      return;
+    }
+    mutateNote(target, (note) => ({ ...note, title: nextTitle, updated: "刚刚更新" }), true, false);
+    setMoveTargetId(null);
+    setManageModal(null);
+    toast(`已在当前界面重命名《${nextTitle}》（未写入磁盘）`);
+  };
+
+  const commitNoteInfo = (draft: DocumentMetadata) => {
+    if (!activeNote) return;
+    const id = activeNote.id;
+    const previousMeta = metadataOf(id, activeNote);
+    const nextMeta: DocumentMetadata = { ...draft, archiveReturnLabel: previousMeta.archiveReturnLabel };
+    storeMetadata(id, nextMeta);
+    mutateNote(
+      id,
+      (note) => ({
+        ...note,
+        tag: draft.tags.join(" · ") || "未分组",
+        updated: "刚刚更新",
+      }),
+      true,
+      false,
+    );
+    const previousVerification = verificationOf(id);
+    storeVerification(id, {
+      ...previousVerification,
+      nextReview: draft.reviewAfter || previousVerification.nextReview,
+    });
+    setManageModal(null);
+    if (draft.status === "archived" && previousMeta.status !== "archived") {
+      archiveNote(id);
+      return;
+    }
+    toast(
+      backendEnabledRef.current
+        ? "已更新笔记信息并保存到本地 Markdown"
+        : "已保存笔记信息（当前界面元数据，未触碰正文或真实磁盘）",
+    );
+  };
+
+  const commitTrustReview = (input: { trusted: boolean }) => {
+    if (!activeNote) return;
+    const id = activeNote.id;
+    const current = verificationOf(id);
+    const now = formatLocalTimestamp();
+    storeVerification(id, {
+      ...current,
+      trust: input.trusted ? "trusted" : "untrusted",
+      reviewRequired: !input.trusted,
+      reviewedBy: "human",
+      reviewedAt: now,
+      reviewBasis: "",
+      bodyChanged: false,
+      staleReason: input.trusted ? "" : "已设为未信任。",
+    });
+    const submittedMeta = metadataRef.current[id];
+    const submittedVerification = verificationsRef.current[id];
+    const submittedNote = notesRef.current[id];
+    markDirty(id, false);
+    setManageModal(null);
+    if (backendEnabledRef.current) {
+      if (backendReadyRef.current) {
+        void (async () => {
+          try {
+            await persistDirtyIds([id]);
+            const expectedRevision = revisionsRef.current[id];
+            if (!expectedRevision) throw new Error("缺少已载入的笔记 revision");
+            const saved = await backendTrustReview({
+              id,
+              expectedRevision,
+              trusted: input.trusted,
+              basis: "",
+            });
+            revisionsRef.current[id] = saved.revision;
+            const unchanged =
+              notesRef.current[id] === submittedNote &&
+              metadataRef.current[id] === submittedMeta &&
+              verificationsRef.current[id] === submittedVerification;
+            if (!unchanged) {
+              toast("信任状态已保存；继续自动保存最新内容");
+              return;
+            }
+            const finalMeta = uiMetadataFromWire(saved.metadata);
+            const finalVerification = uiVerificationFromWire(saved.verification);
+            storeMetadata(id, finalMeta);
+            storeVerification(id, finalVerification);
+            savedMetadataRef.current = { ...savedMetadataRef.current, [id]: clone(finalMeta) };
+            savedVerificationsRef.current = { ...savedVerificationsRef.current, [id]: clone(finalVerification) };
+            const currentNote = notesRef.current[id];
+            if (currentNote) {
+              const nextNotes = {
+                ...notesRef.current,
+                [id]: { ...currentNote, reviewRequired: finalVerification.reviewRequired, updated: saved.updatedAt || "刚刚更新" },
+              };
+              notesRef.current = nextNotes;
+              setNotes(nextNotes);
+              savedRef.current = { ...savedRef.current, [id]: clone(nextNotes[id]) };
+            }
+            clearDirtyIds([id]);
+            toast(input.trusted ? "已设为可信" : "已设为未信任");
+          } catch (error) {
+            console.error("Unable to persist trust state", error);
+            const message = errorMessage(error);
+            if (!dirtyIdsRef.current.has(id)) {
+              void reloadNoteFromDisk(id, true);
+              toast(`信任状态未保存，已同步磁盘状态：${message}`);
+            } else {
+              toast(`信任状态未保存：${message}`);
+            }
+          }
+        })();
+      } else {
+        toast("本地知识库尚未就绪，信任状态未保存");
+      }
+      return;
+    }
+    toast(input.trusted ? "已设为可信（界面演示）" : "已设为未信任（界面演示）");
+  };
+
+  const deleteArchivedNotes = (ids: string[]) => {
+    if (ids.length === 0) return;
+    if (backendEnabledRef.current) {
+      setConfirmRequest({
+        title: `永久删除所选 ${ids.length} 篇归档笔记？`,
+        description:
+          "将直接从本地 vault 删除对应的 Markdown 文件，不可恢复，也没有回收站。",
+        confirmLabel: "删除所选",
+        onConfirm: () => {
+          setConfirmRequest(null);
+          void (async () => {
+            const removed: string[] = [];
+            const failed: string[] = [];
+            for (const id of ids) {
+              try {
+                const running = savePromisesRef.current.get(id);
+                if (running) await running.catch(() => undefined);
+                const expectedRevision = revisionsRef.current[id];
+                if (!expectedRevision) throw new Error("缺少已载入的笔记 revision");
+                await backendDeleteNote({
+                  id,
+                  expectedRevision,
+                  idempotencyKey: `desktop-delete-${id}-${expectedRevision}`,
+                });
+                forgetNotePresentation(id);
+                forgetNoteStyleOverride(id);
+                delete revisionsRef.current[id];
+                removed.push(id);
+              } catch (error) {
+                console.error("Unable to delete archived note", id, error);
+                failed.push(id);
+              }
+            }
+            if (removed.length > 0) {
+              const nextArchived = { ...archivedRef.current };
+              const nextArchivedMetadata = { ...archivedMetadataRef.current };
+              const nextArchivedVerifications = { ...archivedVerificationsRef.current };
+              for (const id of removed) {
+                delete nextArchived[id];
+                delete nextArchivedMetadata[id];
+                delete nextArchivedVerifications[id];
+              }
+              archivedRef.current = nextArchived;
+              archivedMetadataRef.current = nextArchivedMetadata;
+              archivedVerificationsRef.current = nextArchivedVerifications;
+              setArchived(nextArchived);
+              setArchivedMetadata(nextArchivedMetadata);
+              setArchivedVerifications(nextArchivedVerifications);
+              setNoteStyles((previous) => {
+                const next = { ...previous };
+                for (const id of removed) delete next[id];
+                return next;
+              });
+            }
+            if (failed.length > 0) {
+              toast(`已永久删除 ${removed.length} 篇；${failed.length} 篇删除失败，已保留`);
+            } else {
+              toast(`已从本地 vault 永久删除 ${removed.length} 篇笔记`);
+            }
+          })();
+        },
+      });
+      return;
+    }
+    setConfirmRequest({
+      title: `删除所选 ${ids.length} 篇归档笔记？`,
+      description:
+        "删除不可恢复。当前 Tauri 版本尚未接入真实 vault；此操作只会从当前界面移除所选归档笔记，不会删除磁盘上的 Markdown 文件。",
+      confirmLabel: "删除所选",
+      onConfirm: () => {
+        const nextArchived = { ...archivedRef.current };
+        const nextArchivedMetadata = { ...archivedMetadataRef.current };
+        const nextArchivedVerifications = { ...archivedVerificationsRef.current };
+        for (const id of ids) {
+          delete nextArchived[id];
+          delete nextArchivedMetadata[id];
+          delete nextArchivedVerifications[id];
+          forgetNoteStyleOverride(id);
+        }
+        archivedRef.current = nextArchived;
+        archivedMetadataRef.current = nextArchivedMetadata;
+        archivedVerificationsRef.current = nextArchivedVerifications;
+        setArchived(nextArchived);
+        setArchivedMetadata(nextArchivedMetadata);
+        setArchivedVerifications(nextArchivedVerifications);
+        setNoteStyles((previous) => {
+          const next = { ...previous };
+          for (const id of ids) delete next[id];
+          return next;
+        });
+        setConfirmRequest(null);
+        toast(`已从界面移除 ${ids.length} 篇归档笔记（未触碰磁盘文件）`);
+      },
+    });
+  };
+
+  const deleteFolderFromMemory = (folderId: string) => {
+    const folder = folders.find((item) => item.id === folderId);
+    if (!folder) return;
+    const nextFolders = folders.filter((item) => item.id !== folderId);
+    const affected: string[] = [];
+    let nextNotes = { ...notesRef.current };
+    const nextMetadata = { ...metadataRef.current };
+    for (const note of Object.values(notesRef.current)) {
+      if (note.folder !== folderId) continue;
+      affected.push(note.id);
+      const currentMeta = metadataOf(note.id, note);
+      const tags = currentMeta.tags.filter((tag, index) => !(index === 0 && (tag === folder.label || tag === folderLabel(folderId))));
+      const remaining = tags.length ? tags : [];
+      const nextFolder = remaining.some((tag) => tag === "项目")
+        ? "projects"
+        : remaining.some((tag) => tag === "工作方式")
+          ? "craft"
+          : remaining.some((tag) => tag === "设计原则") && nextFolders.some((item) => item.id === "principles")
+            ? "principles"
+            : "drafts";
+      const nextTag = remaining.join(" · ") || "未分组";
+      nextNotes = {
+        ...nextNotes,
+        [note.id]: { ...note, folder: nextFolder, tag: nextTag, updated: "刚刚更新" },
+      };
+      nextMetadata[note.id] = { ...currentMeta, tags: remaining };
+      markDirty(note.id, false);
+    }
+    notesRef.current = nextNotes;
+    metadataRef.current = nextMetadata;
+    setNotes(nextNotes);
+    setMetadata(nextMetadata);
+    setFolders(nextFolders);
+    setFolderDeleteTargetId(null);
+    setManageModal(null);
+    if (affected.length) {
+      setFolderOpen((previous) => ({ ...previous, drafts: true }));
+      toast(`已移除文件夹「${folder.label}」并重新归组 ${affected.length} 篇笔记；正文与路径未改（界面状态）`);
+    } else {
+      toast(`已移除空文件夹「${folder.label}」（界面状态）`);
+    }
+  };
+
+  const retryLoadError = () => {
+    if (loadErrorBusy) return;
+    if (backendEnabledRef.current) {
+      setLoadErrorBusy(true);
+      void bootstrapBackend().finally(() => setLoadErrorBusy(false));
+      return;
+    }
+    setLoadErrorBusy(true);
+    window.setTimeout(() => {
+      setLoadErrorBusy(false);
+      setDemoState("none");
+      toast("已重新读取当前笔记（界面演示）");
+    }, 620);
+  };
+
+  function applyRuntimeSnapshot(snapshot: RuntimeSnapshot) {
+    runtimeInfoRef.current = snapshot;
+    setRuntimeInfo(snapshot);
+    setNotifications(clone(snapshot.notifications));
+  }
+
+  useEffect(() => {
+    if (!backendEnabledRef.current || backendStatus !== "ready") return;
+    let cancelled = false;
+    const refresh = () => {
+      void enqueueRuntime(() => backendRuntimeSnapshot())
+        .then((snapshot) => {
+          if (!cancelled) applyRuntimeSnapshot(snapshot);
+        })
+        .catch((error) => {
+          if (!cancelled) console.error("Unable to poll runtime snapshot", error);
+        });
+    };
+    const timer = window.setInterval(refresh, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [backendStatus]);
+
+  useEffect(() => {
+    if (!backendEnabledRef.current || backendStatus !== "ready") return;
+    if (modal !== "settings" && modal !== "notifications") return;
+    let cancelled = false;
+    void enqueueRuntime(() => backendRuntimeSnapshot())
+      .then((snapshot) => {
+        if (!cancelled) applyRuntimeSnapshot(snapshot);
+      })
+      .catch((error) => {
+        console.error("Unable to refresh runtime state", error);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [modal, backendStatus]);
+
+  const markAllNotificationsRead = () => {
+    setNotifications((previous) => previous.map((item) => ({ ...item, unread: false })));
+    if (backendEnabledRef.current && backendReadyRef.current) {
+      void enqueueRuntime(() => backendMarkAllNotificationsRead())
+        .then((snapshot) => applyRuntimeSnapshot(snapshot))
+        .catch((error) => toast(`标记已读失败：${errorMessage(error)}`));
+    }
+  };
+
+  const clearReadNotifications = () => {
+    setNotifications((previous) => previous.filter((item) => item.unread));
+    if (backendEnabledRef.current && backendReadyRef.current) {
+      void enqueueRuntime(() => backendClearReadNotifications())
+        .then((snapshot) => applyRuntimeSnapshot(snapshot))
+        .catch((error) => toast(`清除已读通知失败：${errorMessage(error)}`));
+    }
+  };
+
+  const updateRuntimeSettingsFromUi = async (
+    update: (latest: RuntimeDesktopSettings) => RuntimeDesktopSettings,
+  ): Promise<RuntimeSnapshot> => {
+    const snapshot = await enqueueRuntime(async () => {
+      const latest = runtimeInfoRef.current;
+      if (!latest) throw new Error("runtime is not ready");
+      return backendSaveRuntimeSettings(update(latest.settings));
+    });
+    applyRuntimeSnapshot(snapshot);
+    return snapshot;
+  };
+
+  const getLatestRuntimeFromUi = async (): Promise<RuntimeSnapshot | null> => {
+    await runtimeQueueRef.current;
+    return runtimeInfoRef.current;
+  };
+
+  const changeGraphPreferences = (next: GraphPreferences) => {
+    const previous = graphPreferences;
+    setGraphPreferences(next);
+    if (!backendEnabledRef.current || !backendReadyRef.current || !runtimeInfoRef.current) return;
+    const saveSeq = ++graphPreferenceSaveSeqRef.current;
+    const normalizedMax = normalizeGraphMaxNodes(next.maxNodes);
+    // Built against the latest snapshot only after earlier saves settle, so
+    // this preference update never overwrites background/theme changes.
+    void updateRuntimeSettingsFromUi((latest) => ({
+      ...latest,
+      ui: {
+        ...latest.ui,
+        // Layout is fixed free-chain; normalise the legacy persisted key.
+        graph_layout: "circle",
+        graph_show_isolated: next.showIsolated,
+        graph_show_broken: next.showBroken,
+        graph_max_nodes: normalizedMax,
+      },
+    })).catch((error) => {
+      console.error("Unable to persist graph preferences", error);
+      if (saveSeq === graphPreferenceSaveSeqRef.current) {
+        const latestUi = runtimeInfoRef.current?.settings.ui;
+        if (latestUi) {
+          setGraphPreferences({
+            maxNodes: normalizeGraphMaxNodes(latestUi.graph_max_nodes ?? GRAPH_MAX_NODES_DEFAULT),
+            showIsolated: latestUi.graph_show_isolated !== false,
+            showBroken: latestUi.graph_show_broken !== false,
+          });
+        } else {
+          setGraphPreferences(previous);
+        }
+      }
+      toast(`图谱视图设置未保存：${errorMessage(error)}`);
+    });
+  };
+
+  const persistThemePreference = (preference: ThemePreference, previous: ThemePreference) => {
+    if (!backendEnabledRef.current || !backendReadyRef.current || !runtimeInfoRef.current) return;
+    void updateRuntimeSettingsFromUi((latest) => ({
+      ...latest,
+      ui: { ...latest.ui, theme: preference },
+    })).catch((error) => {
+      console.error("Unable to persist theme preference in runtime settings", error);
+      setThemePreference(previous);
+      toast(`外观偏好未保存，已恢复为${previous === "system" ? "跟随系统" : previous === "dark" ? "暗色" : "亮色"}：${errorMessage(error)}`);
+    });
+  };
+
+  /** Settings → 外观 全局阅读样式: applies immediately and persists in runtime settings. */
+  const changeGlobalNoteStyle = (patch: NoteStylePatch) => {
+    const normalizedPatch = normalizeNoteStylePatch(patch);
+    if (!hasNoteStylePatch(normalizedPatch)) return;
+    const previous = globalNoteStyle;
+    const next = resolveNoteStyle(previous, normalizedPatch);
+    setGlobalNoteStyle(next);
+    if (!backendEnabledRef.current || !backendReadyRef.current || !runtimeInfoRef.current) return;
+    const saveSeq = ++noteStyleSaveSeqRef.current;
+    void updateRuntimeSettingsFromUi((latest) => ({
+      ...latest,
+      ui: { ...latest.ui, note_style: noteStyleToBackend(next) },
+    })).catch((error) => {
+      console.error("Unable to persist global reading style", error);
+      if (saveSeq === noteStyleSaveSeqRef.current) {
+        setGlobalNoteStyle(previous);
+        toast(`全局阅读样式未保存，已恢复：${errorMessage(error)}`);
+      }
+    });
+  };
+
+  /** 附加功能: only the fields explicitly changed for this note become local overrides. */
+  const changeActiveNoteStyle = (patch: NoteStylePatch) => {
+    const noteId = activeNote?.id;
+    if (!noteId) return;
+    const currentPatch = noteStyles[noteId] ?? {};
+    const nextPatch = normalizeNoteStylePatch({ ...currentPatch, ...normalizeNoteStylePatch(patch) });
+    if (hasNoteStylePatch(nextPatch)) {
+      setNoteStyles((previous) => ({ ...previous, [noteId]: nextPatch }));
+      storeNoteStyleOverride(noteId, nextPatch);
+    } else {
+      setNoteStyles((previous) => {
+        const next = { ...previous };
+        delete next[noteId];
+        return next;
+      });
+      storeNoteStyleOverride(noteId, {});
+    }
+  };
+
+  /** Clear one local field so it follows the global default again; other local fields stay. */
+  const resetActiveNoteStyleField = (field: NoteStyleField) => {
+    const noteId = activeNote?.id;
+    if (!noteId) return;
+    const currentPatch = noteStyles[noteId];
+    if (!currentPatch || currentPatch[field] === undefined) return;
+    const nextPatch = omitNoteStyleField(currentPatch, field);
+    if (hasNoteStylePatch(nextPatch)) {
+      setNoteStyles((previous) => ({ ...previous, [noteId]: nextPatch }));
+      storeNoteStyleOverride(noteId, nextPatch);
+    } else {
+      setNoteStyles((previous) => {
+        const next = { ...previous };
+        delete next[noteId];
+        return next;
+      });
+      storeNoteStyleOverride(noteId, {});
+    }
+  };
+
+  const saveStdioFromUi = async (
+    enabled: boolean,
+    mode: "read-only" | "create-only" | "read-write",
+  ): Promise<RuntimeSnapshot> => {
+    const snapshot = await enqueueRuntime(() => backendSetStdio(enabled, mode));
+    applyRuntimeSnapshot(snapshot);
+    return snapshot;
+  };
+
+  const runPatrolNowFromUi = async (): Promise<RuntimeSnapshot> => {
+    const snapshot = await enqueueRuntime(() => backendRunPatrol());
+    applyRuntimeSnapshot(snapshot);
+    return snapshot;
+  };
+
+  const rebuildIndexFromUi = async (): Promise<RuntimeSnapshot> => {
+    const snapshot = await enqueueRuntime(() => backendRebuildIndex());
+    applyRuntimeSnapshot(snapshot);
+    return snapshot;
+  };
+
+  const viewReviewCounts = reviewCounts(notes, metadata, verifications);
+  const allReviewMatchIds = matchingNoteIds(notes, metadata, verifications, null);
+  const viewReviewCount = allReviewMatchIds.size;
+  const reviewMatchIds = reviewCategory
+    ? matchingNoteIds(notes, metadata, verifications, reviewCategory)
+    : allReviewMatchIds;
+  const activeMetadata = activeNote ? metadataOf(activeNote.id, activeNote) : null;
+  const activeVerification = activeNote ? verificationOf(activeNote.id) : null;
+  const graphActiveNoteId =
+    lastEditorNoteId && notes[lastEditorNoteId] ? lastEditorNoteId : activeNoteId;
+  const activeNoteStyleOverrides = activeNote ? noteStyles[activeNote.id] : undefined;
+  const resolvedActiveNoteStyle = resolveNoteStyle(
+    globalNoteStyle,
+    activeNoteStyleOverrides,
+  );
+  const rightRailValue = rightRailLiveWidth ?? rightRailWidth;
+  const rightRailResizerLabel = utilityOpen ? "调整附加功能宽度" : "调整脉络宽度";
+  const rightRailResizerTitle = `拖拽${rightRailResizerLabel}；继续向右拖可隐藏，双击恢复默认宽度`;
+  const appStyle = {
+    "--left-w": `${libraryWidth}px`,
+    "--right-w": `${rightRailValue}px`,
+  } as CSSProperties;
+  if (backendStatus === "loading") return <LaunchScreen />;
+  if (backendStatus === "error") {
+    return (
+      <div className="app" id="app" style={appStyle}>
+        <LoadErrorPage busy={loadErrorBusy} onRetry={retryLoadError} message={backendError} />
+      </div>
+    );
+  }
+  return (
+    <div
+      className={`app${libraryVisible ? "" : " library-hidden"}${wouldHideLibrary ? " would-hide-library" : ""}${resizingLibrary ? " is-resizing-library" : ""}${wouldHideRightRail ? " would-hide-utility" : ""}${resizingRightRail ? " is-resizing-utility" : ""}${effectiveContextOpen ? "" : " context-hidden"}`}
+      id="app"
+      style={appStyle}
+    >
+      <TitleBar
+        tabs={tabs}
+        activeTabId={activeTabId}
+        tabTitle={tabTitle}
+        unreadCount={unreadCount}
+        libraryVisible={libraryVisible}
+        modal={modal === "settings" || modal === "notifications" ? modal : null}
+        onToggleLibrary={() => setLibraryVisible((value) => !value)}
+        onOpenSettings={() =>
+          setModal((current) => {
+            if (current === "settings") return null;
+            return "settings";
+          })
+        }
+        onOpenNotifications={() =>
+          setModal((current) => (current === "notifications" ? null : "notifications"))
+        }
+        onSelectTab={selectTab}
+        onCloseTab={closeTab}
+        onNewTab={newBlankTab}
+        onRequestClose={() => requestAppClose(false)}
+        closedTabs={closedTabs}
+        onReopenClosedTab={() => {
+          const id = closedTabs[closedTabs.length - 1];
+          if (!id || !notesRef.current[id]) return;
+          setTabs((previous) => (previous.includes(id) ? previous : [...previous, id]));
+          setClosedTabs((previous) => previous.slice(0, -1));
+          selectTab(id);
+        }}
+        onNewNote={() => createNote("drafts")}
+        onCloseTabs={(ids) => closeTabs(ids)}
+        onReorderTabs={(nextTabs) => setTabs(nextTabs)}
+      />
+
+      <div className="workspace">
+        <Library
+          notes={notes}
+          folders={folders}
+          activeNoteId={activeNoteId}
+          folderOpen={folderOpen}
+          reviewOnly={reviewOnly}
+          reviewMatchIds={reviewMatchIds}
+          largeLibrary={demoState === "many"}
+          activeView={activeView}
+          aiOpen={aiOpen}
+          onToggleFolder={(folderId) =>
+            setFolderOpen((previous) => ({ ...previous, [folderId]: !previous[folderId] }))
+          }
+          onOpenNote={openNote}
+          onOpenGraph={openGraph}
+          onCreateNewNote={() => createNote("drafts", true)}
+          onOpenSearch={() => setModal("search")}
+          onOpenArchive={() => setModal("archive")}
+          onToggleFilter={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            setFilterPosition({
+              left: Math.max(8, Math.round(rect.right - 216)),
+              top: Math.round(rect.bottom + 6),
+            });
+            setFilterOpen((open) => !open);
+            setAiOpen(false);
+          }}
+          filterOpen={filterOpen}
+          onToggleAi={() => {
+            setAiOpen((open) => !open);
+            setFilterOpen(false);
+          }}
+          onNewNote={createNote}
+          onArchiveNote={archiveNote}
+          onRequestMove={(noteId) => requestMoveNote(noteId)}
+          onRequestDeleteFolder={(folderId) => {
+            setFolderDeleteTargetId(folderId);
+            setManageModal("folderDelete");
+          }}
+          onToast={toast}
+        />
+
+        {demoState === "load-error" && activeNote ? (
+          <LoadErrorPage busy={loadErrorBusy} onRetry={retryLoadError} />
+        ) : activeView === "graph" ? (
+          <GraphView
+            notes={notes}
+            archivedNotes={archived}
+            activeNoteId={graphActiveNoteId}
+            onOpenNote={openNote}
+            preferences={graphPreferences}
+            onPreferencesChange={changeGraphPreferences}
+          />
+        ) : activeNote ? (
+          <PaperEditor
+            key={`${activeNote.id}-${editorEpoch}`}
+            note={activeNote}
+            allNotes={notes}
+            mode={mode}
+            dirty={dirtyIds.has(activeNote.id)}
+            persistedToDisk={backendEnabledRef.current}
+            contextOpen={contextOpen}
+            utilityOpen={utilityOpen}
+            contextDisabled={narrowContext}
+            contextTab={contextTab}
+            activeHeading={activeHeading}
+            onModeChange={setMode}
+            onToggleContext={toggleContextRail}
+            onToggleUtility={toggleUtilityRail}
+            noteStyle={resolvedActiveNoteStyle}
+            noteStyleOverrides={activeNoteStyleOverrides}
+            onNoteStyleChange={changeActiveNoteStyle}
+            onNoteStyleReset={resetActiveNoteStyleField}
+            onContextTabChange={setContextTab}
+            onActiveHeadingChange={setActiveHeading}
+            onOpenBacklink={openBacklink}
+            onToast={toast}
+            onReloadFromDisk={requestReloadFromDisk}
+            onUpdateTitle={changeTitle}
+            onUpdateInlineHtml={changeInlineHtml}
+            onUpdateHeadingText={changeHeadingText}
+            onUpdateTaskHtml={changeTaskHtml}
+            onToggleTask={toggleTask}
+            onUpdateCode={changeCode}
+            onUpdateTableCell={changeTableCell}
+            onReplaceBlocks={replaceActiveBlocks}
+            onApplySnapshot={applyEditorSnapshot}
+            onSaveNow={saveNow}
+            onResetNote={requestReset}
+            onArchiveNote={() => archiveNote(activeNote.id)}
+            onRequestConfirm={setConfirmRequest}
+            onOpenNoteInfo={openActiveInfo}
+            onOpenTrustReview={openActiveTrustReview}
+            onOpenMove={() => requestMoveNote()}
+            onAdoptNote={() => toast("这篇示例笔记已处于纳管状态；真实 vault 的纳管尚未接入")}
+            onTakeOverLease={() => {
+              if (!backendEnabledRef.current) {
+                toast("当前笔记没有 AI 任务租约");
+                return;
+              }
+              void backendTakeOverLease(activeNote.id)
+                .then((message) => toast(message))
+                .catch((error) => toast(`接管 AI 租约失败：${errorMessage(error)}`));
+            }}
+          />
+        ) : (
+          <EmptyWorkspace
+            onCreate={() => createNote("drafts")}
+            hasActiveNotes={Object.keys(notes).length > 0}
+          />
+        )}
+
+        <div
+          className="library-resizer"
+          role="separator"
+          tabIndex={0}
+          aria-orientation="vertical"
+          aria-label="调整书库宽度"
+          aria-valuemin={180}
+          aria-valuemax={340}
+          aria-valuenow={libraryWidth}
+          title="拖拽调整左栏宽度；继续向左拖可隐藏左栏，双击恢复默认宽度"
+          onPointerDown={startLibraryResize}
+          onKeyDown={handleLibraryResizeKey}
+          onDoubleClick={() => {
+            setLibraryVisible(true);
+            setLibraryWidth(220);
+          }}
+        />
+        <div
+          className="utility-resizer"
+          id="utilityResizer"
+          role="separator"
+          tabIndex={effectiveContextOpen ? 0 : -1}
+          aria-orientation="vertical"
+          aria-label={rightRailResizerLabel}
+          aria-controls={utilityOpen ? "utilityPane" : "contextCard"}
+          aria-valuemin={RIGHT_RAIL_WIDTH.min}
+          aria-valuemax={RIGHT_RAIL_WIDTH.max}
+          aria-valuenow={rightRailValue}
+          aria-valuetext={`${rightRailValue} 像素`}
+          title={rightRailResizerTitle}
+          hidden={!effectiveContextOpen}
+          onPointerDown={startRightRailResize}
+          onKeyDown={handleRightRailResizeKey}
+          onDoubleClick={() => setRightRailWidth(RIGHT_RAIL_WIDTH.default)}
+        />
+        {libraryResizeHint || rightRailResizeHint
+          ? createPortal(
+              <div
+                className="sidebar-resize-hint"
+                id="sidebarResizeHint"
+                role="status"
+                aria-live="polite"
+                style={{
+                  left: `${(rightRailResizeHint ?? libraryResizeHint)!.left}px`,
+                  top: `${(rightRailResizeHint ?? libraryResizeHint)!.top}px`,
+                }}
+              >
+                {rightRailResizeHint?.text ?? "松开以隐藏左栏"}
+              </div>,
+              document.body,
+            )
+          : null}
+      </div>
+
+      <FilterPopover
+        open={filterOpen}
+        reviewOnly={reviewOnly}
+        reviewCategory={reviewCategory}
+        reviewCounts={viewReviewCounts}
+        position={filterPosition}
+        reviewCount={viewReviewCount}
+        onChange={(value, category = null) => {
+          setReviewOnly(value);
+          setReviewCategory(value ? category ?? null : null);
+          setFilterOpen(false);
+        }}
+      />
+      <AiAccessModal open={aiOpen} onClose={() => setAiOpen(false)} />
+
+      {modal === "notifications" ? (
+        <NotificationsModal
+          items={notifications}
+          filter={notificationFilter}
+          onFilterChange={setNotificationFilter}
+          onReadAll={markAllNotificationsRead}
+          onClearRead={clearReadNotifications}
+          onOpenItem={openNotificationItem}
+          onClose={() => setModal(null)}
+        />
+      ) : null}
+
+      {modal === "settings" ? (
+        <SettingsModal
+          tab={settingsTab}
+          themePreference={themePreference}
+          resolvedTheme={resolvedTheme}
+          globalNoteStyle={globalNoteStyle}
+          onGlobalNoteStyleChange={changeGlobalNoteStyle}
+          onTabChange={setSettingsTab}
+          onThemePreference={(preference) => {
+            const previousTheme = themePreference;
+            setThemePreference(preference);
+            persistThemePreference(preference, previousTheme);
+            toast(
+              preference === "system"
+                ? `外观已设为跟随系统，当前为${resolvedTheme === "dark" ? "墨台（暗色）" : "纸白（亮色）"}`
+                : `外观已设为${preference === "dark" ? "暗色" : "亮色"} · ${preference === "dark" ? "墨台" : "纸白"}`,
+            );
+          }}
+          onClose={() => setModal(null)}
+          onToast={sessionSavedToast}
+          onAddNotification={(item) => setNotifications((previous) => [item, ...previous])}
+          runtime={runtimeInfo}
+          onUpdateRuntimeSettings={updateRuntimeSettingsFromUi}
+          onGetLatestRuntime={getLatestRuntimeFromUi}
+          onSaveStdio={saveStdioFromUi}
+          onRunPatrolNow={runPatrolNowFromUi}
+          onRebuildIndex={rebuildIndexFromUi}
+          graphPreferences={graphPreferences}
+          onGraphPreferencesChange={changeGraphPreferences}
+          trayAvailable={trayAvailable}
+        />
+      ) : null}
+
+      {modal === "search" ? (
+        <SearchOverlay notes={notes} onClose={() => setModal(null)} onOpen={(id) => openNote(id)} />
+      ) : null}
+
+      {modal === "archive" ? (
+        <ArchiveModal
+          notes={Object.values(archived)}
+          onClose={() => setModal(null)}
+          onUnarchive={unarchiveNote}
+          onDelete={deleteArchivedNotes}
+        />
+      ) : null}
+
+      {manageModal === "info" && activeNote && activeMetadata ? (
+        <NoteInfoModal
+          key={`info-${activeNote.id}`}
+          currentNoteId={activeNote.id}
+          noteTitle={activeNote.title}
+          metadata={activeMetadata}
+          noteChoices={Object.values(notes).map((note) => ({ id: note.id, title: note.title.trim() || "未命名笔记" }))}
+          onClose={() => setManageModal(null)}
+          onSubmit={commitNoteInfo}
+        />
+      ) : null}
+
+      {manageModal === "trustReview" && activeNote && activeVerification ? (
+        <TrustReviewModal
+          key={`trust-${activeNote.id}`}
+          verification={activeVerification}
+          onClose={() => setManageModal(null)}
+          onSubmit={commitTrustReview}
+        />
+      ) : null}
+
+      {manageModal === "move" && (() => {
+        const targetId = moveTargetId ?? activeNote?.id;
+        const target = targetId ? notes[targetId] : null;
+        if (!target) return null;
+        return (
+          <MoveModal
+            key={`move-${target.id}`}
+            currentTitle={target.title}
+            onClose={() => {
+              setManageModal(null);
+              setMoveTargetId(null);
+            }}
+            onSubmit={commitMoveNote}
+            onToast={toast}
+          />
+        );
+      })()}
+
+      {manageModal === "folderDelete" && (() => {
+        const folder = folders.find((item) => item.id === folderDeleteTargetId);
+        if (!folder) return null;
+        const noteCount = Object.values(notes).filter((note) => note.folder === folder.id).length;
+        return (
+          <FolderDeleteModal
+            key={`folder-${folder.id}`}
+            folderLabel={folder.label}
+            noteCount={noteCount}
+            onClose={() => {
+              setManageModal(null);
+              setFolderDeleteTargetId(null);
+            }}
+            onConfirm={() => deleteFolderFromMemory(folder.id)}
+          />
+        );
+      })()}
+
+      {confirmRequest ? (
+        <ConfirmDialog request={confirmRequest} onCancel={() => setConfirmRequest(null)} />
+      ) : null}
+
+      <Toast message={toastMessage} />
+    </div>
+  );
+}

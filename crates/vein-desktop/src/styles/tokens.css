@@ -1,0 +1,600 @@
+/* 知脉 Vein design · 双底色 + 两色墨色
+   App chrome paints the first base: light #F7F9FC / dark #181C25.
+   Editor paper and its control surfaces use the second base:
+   light #FEFFFF / dark #17181A.
+   Text and icons use only the two ink colors #17181A / #FEFFFF, never a
+   half-tone gray. Primary buttons and selected fills are the contrast color
+   of the editor paper (dark paper → light button; light paper → dark button).
+   Hierarchy comes from surface tone, weight, spacing and hairlines; shadows stay sparse. */
+/* dsh-fonts: noto-serif-sc | 设计台字体库（SIL OFL 1.1，免费可商用），文件在 dsh-fonts/。这段由设计台管，别手改 */
+@font-face { font-family: "Noto Serif SC"; src: url("dsh-fonts/noto-serif-sc.woff2") format("woff2"); font-weight: 200 900; font-display: swap; }
+/* /dsh-fonts */
+
+:root {
+  color-scheme: dark;
+
+  /* Two inks only: both are used as text/icon colors, swapping by theme. */
+  --ink: #FEFFFF;
+  --ink-contrast: #17181A;
+
+  /* First base — program chrome / canvas (dark #181C25). */
+  --canvas: #181C25;
+  --rail: #181C25;
+  --tab-strip: #181C25;
+
+  /* Second base — editor paper (dark #17181A) and paper-derived surfaces.
+     No blue-tinted gray belongs to these control surfaces. */
+  --tab-active-bg: #17181A;
+  --paper: #17181A;
+  --paper-surface: #17181A;
+  --surface-hover: #222327;
+  --surface-active: #2A2B2F;
+
+  /* Type & ink: never dimmed into an intermediate gray. */
+  --text: var(--ink);
+  --text-soft: var(--ink);
+  --text-muted: var(--ink);
+  --text-faint: var(--ink);
+
+  /* Primary actions are the contrast of the editor paper: light on dark. */
+  --accent: var(--ink);
+  --accent-strong: #FFFFFF;
+  --accent-ink: var(--ink-contrast);
+  --accent-soft: rgba(254, 255, 255, 0.08);
+  --status-idle: var(--ink);
+  --info: #7aaaff;
+  --info-soft: rgba(86, 134, 254, 0.16);
+  --drag-selection-bg: rgba(122, 170, 255, 0.28);
+  /* Code stays legible with two inks; weight and italics carry token roles. */
+  --syn-comment: var(--ink);
+  --syn-string: var(--ink);
+  --syn-keyword: var(--ink);
+  --syn-number: var(--ink);
+  --syn-function: var(--ink);
+  --syn-property: var(--ink);
+  --syn-literal: var(--ink);
+  --syn-operator: var(--ink);
+  --success: #4ed17e;
+  --warning: #f5a623;
+  --error: #f25a5a;
+  --error-soft: rgba(242, 90, 90, 0.14);
+  /* Destructive action: tinted fill instead of an outline border. */
+  --danger-action-ink: var(--ink);
+  --danger-action-bg: rgba(242, 90, 90, 0.14);
+  --danger-action-bg-hover: rgba(242, 90, 90, 0.24);
+  --success-soft: rgba(78, 209, 126, 0.12);
+  --line-soft: rgba(254, 255, 255, 0.12);
+  /* 语雀式干净的代码块/表格：清晰的 1px 外框、较淡的内部网格、低饱和表头底与
+     轻量焦点线。只用于编辑器内的代码块/表格，不影响弹窗、按钮等其它组件。 */
+  --editor-frame-line: #3F4248;
+  --editor-grid-line: #2B2D32;
+  --editor-head-bg: #1D1E21;
+  --editor-focus-line: var(--ink);
+  --table-picker-selection-bg: rgba(254, 255, 255, 0.16);
+
+  /* Trim, restrained geometry */
+  --page-gutter: 10px;
+  --edge-gutter: 5px;
+  --radius-card: 14px;
+  --radius-rail: 12px;
+  --radius-md: 10px;
+  --radius-sm: 8px;
+  --radius-xs: 6px;
+
+  /* Modal footer rhythm: consistent breathing room from the last form/content
+     line to the action row, plus shared action-row insets and gap. */
+  --modal-footer-gap: 24px;
+  --modal-footer-inset-x: 24px;
+  --modal-footer-inset-bottom: 16px;
+  --modal-footer-scroll-inset: 8px;
+  --modal-actions-gap: 8px;
+
+  /* Shared floating-popup rhythm: AI access, More/folder/tab menus, the
+     workspace filter (+ submenu) and graph options use the same outer inset,
+     item inset, row height, gap, caption and separator spacing. */
+  --popup-pad: 8px;
+  --popup-gap: 2px;
+  --popup-radius: 12px;
+  --popup-item-height: 32px;
+  --popup-item-radius: 6px;
+  --popup-item-px: 10px;
+  --popup-caption-pad: 4px 10px;
+  --popup-separator-margin: 4px 2px;
+
+  /* DSH uses flat panels and one larger shadow only for floating layers. */
+  --shadow-rail: none;
+  --shadow-paper: none;
+  --shadow-pop: 0 0 0 0.5px rgba(255, 255, 255, 0.2), 0 4px 12px rgba(0, 0, 0, 0.2), 0 0 24px rgba(0, 0, 0, 0.16);
+  /* Secondary submenu sits beside an already-shadowed parent: add its own
+     hairline ring so the rounded left edge stays legible over that shadow. */
+  --shadow-subpop: 0 0 0 1px var(--line-soft), 0 4px 14px rgba(0, 0, 0, 0.32), 0 18px 44px -10px rgba(0, 0, 0, 0.48);
+  /* Keyboard focus stays functional without the former blue outline. */
+  --ring: 0 0 0 0 transparent;
+  /* Graph canvas + floating surfaces (DSH dark neutral ramp) */
+  --graph-label-halo: rgba(23, 24, 26, 0.94);
+  --graph-float-bg: rgba(32, 33, 36, 0.92);
+  /* Toast flips with the paper contrast: light on dark paper. */
+  --toast-bg: var(--ink);
+  --toast-label: var(--ink-contrast);
+  --toast-action: var(--ink-contrast);
+  --toast-radius: 16px;
+  --toast-shadow: 0 4px 12px rgba(0, 0, 0, 0.28), 0 18px 40px -8px rgba(0, 0, 0, 0.42);
+  /* Borderless-first settings language: the grouped card is a slightly deeper
+     surface than the dialog; idle controls are one tone brighter than the card.
+     Selected choices switch to a solid inverse-ink fill instead of an outline. */
+  --settings-card-bg: #242629;
+  --settings-card-radius: 12px;
+  --settings-divider: rgba(255, 255, 255, 0.1);
+  --settings-control-bg: rgba(254, 255, 255, 0.08);
+  --settings-control-hover: rgba(254, 255, 255, 0.12);
+  --settings-input-bg: rgba(254, 255, 255, 0.08);
+  --settings-input-hover: rgba(254, 255, 255, 0.12);
+  /* DSH Switch (primitives/Switch.module.css): 36×20 track, 16×16 round
+     thumb inset 2px, 16px travel over 120ms ease. Track off is border-l3,
+     on is brand-primary; the thumb flips ink in each theme. */
+  --switch-track-off: rgba(254, 255, 255, 0.18);
+  --switch-track-on: var(--ink);
+  --switch-thumb-off: #C3C6CA;
+  --switch-thumb-on: var(--ink-contrast);
+  /* 附加功能 · 正文大小滑杆：白纸滑块 + 纸面反差（装饰线不承载文字色） */
+  --range-line: rgba(254, 255, 255, 0.16);
+  --range-dot: rgba(254, 255, 255, 0.32);
+  --range-thumb-bg: #FEFFFF;
+  --range-thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  /* DSH SegmentedControl (primitives/SegmentedControl.module.css): a
+     translucent track carries a sliding raised pill; selected/unselected
+     labels use the DSH primary/secondary alias colors. Dark values mirror
+     interactive-bg-hover, bg-layer-1, border-l4 and elevation-soft. */
+  --segment-track: rgba(254, 255, 255, 0.08);
+  --segment-thumb-bg: #2A2B2F;
+  --segment-thumb-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.2), 0 4px 16px 0 rgba(0, 0, 0, 0.03), 0 0 24px 0 rgba(0, 0, 0, 0.03);
+  --segment-label: var(--ink);
+  --segment-label-active: var(--ink);
+  /* Time wheel: one tonal lens glides behind both columns; selected values
+     stay transparent text on top so no individual filled bars compete. */
+  --time-wheel-lens: #34363B;
+
+  /* DSH font roles: interface text, display (same sans), and code stack.
+     Code stack deliberately omits bare monospace so Windows CJK does not fall back to SimSun. */
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-serif: var(--font-ui);
+  --font-mono: "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei";
+
+  /* One compact scale: 11 / 12 / 13 / 14 / 17 / 20 / 26 */
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 17px;
+  --text-xl: 20px;
+  --text-display: 26px;
+
+  /* Motion */
+  --dur-fast: 120ms;
+  --dur: 200ms;
+  --dur-sheet: 280ms;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* 纸白 · light theme
+   Program chrome is #F7F9FC; editor paper and surfaces are #FEFFFF.
+   Text and icons use only #17181A. Controls keep the contrast of the paper
+   (light paper → dark button). */
+html[data-theme="light"] {
+  color-scheme: light;
+  --ink: #17181A;
+  --ink-contrast: #FEFFFF;
+
+  /* First base — program chrome / canvas. */
+  --canvas: #F7F9FC;
+  --rail: #F7F9FC;
+  --tab-strip: #F7F9FC;
+
+  /* Second base — editor paper and paper-derived control surfaces. */
+  --tab-active-bg: #FEFFFF;
+  --paper: #FEFFFF;
+  --paper-surface: #FEFFFF;
+  --surface-hover: #F2F4F4;
+  --surface-active: #E8EBEB;
+
+  /* Two inks only. */
+  --text: var(--ink);
+  --text-soft: var(--ink);
+  --text-muted: var(--ink);
+  --text-faint: var(--ink);
+
+  /* Primary actions use the paper's contrast: dark on light. */
+  --accent: var(--ink);
+  --accent-strong: #0E0F11;
+  --accent-ink: var(--ink-contrast);
+  --accent-soft: rgba(23, 24, 26, 0.06);
+  --status-idle: var(--ink);
+  --info: #4176e6;
+  --info-soft: #edf3fe;
+  --drag-selection-bg: rgba(65, 118, 230, 0.22);
+  --syn-comment: var(--ink);
+  --syn-string: var(--ink);
+  --syn-keyword: var(--ink);
+  --syn-number: var(--ink);
+  --syn-function: var(--ink);
+  --syn-property: var(--ink);
+  --syn-literal: var(--ink);
+  --syn-operator: var(--ink);
+  --success: #1f9d55;
+  --warning: #c27803;
+  --error: #dc2626;
+  --error-soft: #fef2f2;
+  --danger-action-ink: var(--ink);
+  --danger-action-bg: #fef2f2;
+  --danger-action-bg-hover: #fee4e4;
+  --success-soft: #ecfdf3;
+  --line-soft: rgba(23, 24, 26, 0.11);
+  --editor-frame-line: #CDD1D5;
+  --editor-grid-line: #E4E6E8;
+  --editor-head-bg: #F6F7F7;
+  --editor-focus-line: var(--ink);
+  --table-picker-selection-bg: rgba(23, 24, 26, 0.10);
+  --shadow-rail: none;
+  --shadow-paper: none;
+  --shadow-pop: 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 3px 8px rgba(0, 0, 0, 0.04), 0 0 20px rgba(0, 0, 0, 0.05);
+  --shadow-subpop: 0 0 0 1px var(--line-soft), 0 4px 12px rgba(0, 0, 0, 0.08), 0 20px 44px -10px rgba(0, 0, 0, 0.18);
+  /* Keyboard focus stays functional without the former blue outline. */
+  --ring: 0 0 0 0 transparent;
+  /* Graph canvas + floating surfaces (DSH light neutral ramp) */
+  --graph-label-halo: rgba(254, 255, 255, 0.94);
+  --graph-float-bg: rgba(254, 255, 255, 0.94);
+  --toast-bg: var(--ink);
+  --toast-label: var(--ink-contrast);
+  --toast-action: var(--ink-contrast);
+  --toast-radius: 16px;
+  --toast-shadow: 0 4px 12px rgba(0, 0, 0, 0.12), 0 18px 40px -8px rgba(0, 0, 0, 0.22);
+  --settings-card-bg: #F3F4F5;
+  --settings-card-radius: 12px;
+  --settings-divider: rgba(23, 24, 26, 0.11);
+  --settings-control-bg: rgba(23, 24, 26, 0.07);
+  --settings-control-hover: rgba(23, 24, 26, 0.11);
+  --settings-input-bg: rgba(23, 24, 26, 0.07);
+  --settings-input-hover: rgba(23, 24, 26, 0.11);
+  --switch-track-off: rgba(23, 24, 26, 0.18);
+  --switch-track-on: var(--ink);
+  --switch-thumb-off: #FEFFFF;
+  --switch-thumb-on: #FEFFFF;
+  --range-line: rgba(23, 24, 26, 0.14);
+  --range-dot: rgba(23, 24, 26, 0.24);
+  --range-thumb-bg: #FEFFFF;
+  --range-thumb-shadow: 0 0 0 1px rgba(23, 24, 26, 0.07), 0 1px 4px rgba(23, 24, 26, 0.18);
+  --segment-track: rgba(23, 24, 26, 0.07);
+  --segment-thumb-bg: #FEFFFF;
+  --segment-thumb-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 4px 16px 0 rgba(0, 0, 0, 0.03), 0 0 24px 0 rgba(0, 0, 0, 0.03);
+  --segment-label: var(--ink);
+  --segment-label-active: var(--ink);
+  --time-wheel-lens: #EAECED;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur: 0ms;
+    --dur-sheet: 0ms;
+  }
+}
+
+/* ── Generated literal palette mirrors ──
+   Literal colors used by app.css / pages.css, remapped from the original 墨台
+   greys into the DeepSeek Harness light/dark neutral ramps (--dsw-alias-*). */
+:root {
+  --c-0c0c0c: #17181A;
+  --c-111111: #1D1E21;
+  --c-121212: #1D1E21;
+  --c-131313: #1D1E21;
+  --c-141414: #222327;
+  --c-151515: #222327;
+  --c-161616: #222327;
+  --c-181818: #17181A;
+  --c-1c1c1c: #1D1E21;
+  --c-202020: #202124;
+  --c-212121: #202124;
+  --c-242424: #202124;
+  --c-252525: #202124;
+  --c-292929: #2A2B2F;
+  --c-2a2a2a: #2A2B2F;
+  --c-2c2c2c: #202124;
+  --c-2d2d2d: #36383C;
+  --c-2e2e2e: #2A2B2F;
+  --c-2f2f2f: #2A2B2F;
+  --c-323232: #36383C;
+  --c-333333: #36383C;
+  --c-343434: #36383C;
+  --c-373737: #36383C;
+  --c-383838: #36383C;
+  --c-3a3a3a: #43464B;
+  --c-3b3b3b: #43464B;
+  --c-3d3d3d: #43464B;
+  --c-3f3f3f: #36383C;
+  --c-414141: #43464B;
+  --c-464646: #43464B;
+  --c-4a4a4a: #4B4D52;
+  --c-4b4b4b: #4B4D52;
+  --c-525252: #666A70;
+  --c-666666: #8A8E94;
+  --c-6f6f6f: #8A8E94;
+  --c-7e7e7e: #8A8E94;
+  --c-8c8c8c: #A3A7AC;
+  --c-8f8f8f: #A3A7AC;
+  --c-9c9c9c: #A3A7AC;
+  --c-a5a5a5: #A3A7AC;
+  --c-a7a7a7: #A3A7AC;
+  --c-a9a9a9: #A3A7AC;
+  --c-adadad: #C3C6CA;
+  --c-afafaf: #C3C6CA;
+  --c-b0b0b0: #C3C6CA;
+  --c-b4b4b4: #C3C6CA;
+  --c-b5b5b5: #C3C6CA;
+  --c-b8b8b8: #C3C6CA;
+  --c-b9b9b9: #C3C6CA;
+  --c-bdbdbd: #C3C6CA;
+  --c-c3c3c3: #C3C6CA;
+  --c-c4c4c4: #C3C6CA;
+  --c-cfcfcf: #DDDFE1;
+  --c-d4d4d4: #DDDFE1;
+  --c-d8d8d8: #DDDFE1;
+  --c-d9d9d9: #DDDFE1;
+  --c-dcdcdc: #DDDFE1;
+  --c-e2e2e2: #DDDFE1;
+  --c-e4e4e4: #EEF0F1;
+  --c-e5e5e5: #EEF0F1;
+  --c-e6e6e6: #EEF0F1;
+  --c-e8e8e8: #EEF0F1;
+  --c-ececec: #EEF0F1;
+  --c-ededed: #EEF0F1;
+  --c-eeeeee: #EEF0F1;
+  --c-f0f0f0: #EEF0F1;
+  --c-f1f1f1: #EEF0F1;
+  --c-f2f2f2: #EEF0F1;
+  --c-f3f3f3: #FEFFFF;
+  --c-f4f4f4: #FEFFFF;
+  --c-f5f5f5: #FEFFFF;
+  --c-f6f6f6: #FEFFFF;
+  --c-ffffff: #FEFFFF;
+  --a-001: rgba(254, 255, 255, 0.16);
+  --a-002: rgba(254, 255, 255, 0.055);
+  --a-003: rgba(254, 255, 255, 0.03);
+  --a-004: rgba(254, 255, 255, 0.05);
+  --a-005: rgba(254, 255, 255, 0.1);
+  --a-006: rgba(254, 255, 255, 0.075);
+  --a-007: rgba(0, 0, 0, 0.35);
+  --a-008: rgba(0, 0, 0, 0.45);
+  --a-009: rgba(254, 255, 255, 0.07);
+  --a-010: rgba(254, 255, 255, 0.035);
+  --a-011: rgba(0, 0, 0, 0.48);
+  --a-012: rgba(0, 0, 0, 0.62);
+  --a-013: rgba(0, 0, 0, 0.32);
+  --a-014: rgba(254, 255, 255, 0.03);
+  --a-015: rgba(254, 255, 255, 0.19);
+  --a-016: rgba(254, 255, 255, 0.08);
+  --a-017: rgba(254, 255, 255, 0.11);
+  --a-018: rgba(254, 255, 255, 0.045);
+  --a-019: rgba(254, 255, 255, 0.14);
+  --a-020: rgba(254, 255, 255, 0.065);
+  --a-021: rgba(254, 255, 255, 0.12);
+  --a-022: rgba(254, 255, 255, 0.032);
+  --a-023: rgba(254, 255, 255, 0.06);
+  --a-024: rgba(0, 0, 0, 0.28);
+  --a-025: rgba(254, 255, 255, 0.04);
+  --a-026: rgba(254, 255, 255, 0.09);
+  --a-027: rgba(0, 0, 0, 0.22);
+  --a-028: rgba(254, 255, 255, 0.55);
+  --a-029: rgba(0, 0, 0, 0.3);
+  --a-030: rgba(254, 255, 255, 0.015);
+  --a-031: rgba(254, 255, 255, 0.026);
+  --a-032: rgba(254, 255, 255, 0.32);
+  --a-033: rgba(0, 0, 0, 0.24);
+  --a-034: rgba(0, 0, 0, 0.25);
+  --a-035: rgba(254, 255, 255, 0.22);
+  --a-036: rgba(254, 255, 255, 0.4);
+  --a-037: rgba(254, 255, 255, 0.35);
+  --a-038: rgba(0, 0, 0, 0.23);
+  --a-039: rgba(0, 0, 0, 0.26);
+  --a-040: rgba(0, 0, 0, 0.64);
+  --a-041: rgba(254, 255, 255, 0.085);
+  --a-042: rgba(254, 255, 255, 0);
+  --a-043: rgba(254, 255, 255, 0.3);
+  --a-044: rgba(0, 0, 0, 0.18);
+  --a-045: rgba(254, 255, 255, 0.56);
+  --a-046: rgba(254, 255, 255, 0.7);
+  --a-047: rgba(254, 255, 255, 0.105);
+  --a-048: rgba(254, 255, 255, 0.13);
+  --a-049: rgba(254, 255, 255, 0.016);
+  --a-050: rgba(0, 0, 0, 0.38);
+  --a-051: rgba(0, 0, 0, 0.95);
+  --a-052: rgba(0, 0, 0, 0.85);
+  --a-053: rgba(254, 255, 255, 0.6);
+  --a-054: rgba(254, 255, 255, 0);
+  --a-055: rgba(254, 255, 255, 0.115);
+  --a-056: rgba(0, 0, 0, 0.9);
+  --a-057: rgba(254, 255, 255, 0.58);
+  --a-058: rgba(254, 255, 255, 0.78);
+  --a-059: rgba(0, 0, 0, 0.46);
+  --a-060: rgba(254, 255, 255, 0.025);
+  --a-061: rgba(254, 255, 255, 0.052);
+  --a-062: rgba(254, 255, 255, 0.028);
+  --a-063: rgba(254, 255, 255, 0.02);
+  --a-064: rgba(0, 0, 0, 0.58);
+  --a-065: rgba(0, 0, 0, 0.14);
+  --a-066: rgba(254, 255, 255, 0.18);
+  --a-067: rgba(254, 255, 255, 0.24);
+  --a-068: rgba(254, 255, 255, 0.38);
+  --a-069: rgba(254, 255, 255, 0.095);
+}
+
+html[data-theme="light"] {
+  --c-0c0c0c: #FEFFFF;
+  --c-111111: #F5F6F6;
+  --c-121212: #F5F6F6;
+  --c-131313: #F5F6F6;
+  --c-141414: #F2F4F4;
+  --c-151515: #F2F4F4;
+  --c-161616: #F2F4F4;
+  --c-181818: #FEFFFF;
+  --c-1c1c1c: #FEFFFF;
+  --c-202020: #FEFFFF;
+  --c-212121: #FEFFFF;
+  --c-242424: #FEFFFF;
+  --c-252525: #F5F6F6;
+  --c-292929: #F0F2F2;
+  --c-2a2a2a: #F0F2F2;
+  --c-2c2c2c: #F5F6F6;
+  --c-2d2d2d: #F2F4F4;
+  --c-2e2e2e: #F3F4F5;
+  --c-2f2f2f: #F2F4F4;
+  --c-323232: #F0F2F2;
+  --c-333333: #F0F2F2;
+  --c-343434: #F0F2F2;
+  --c-373737: #EAECEC;
+  --c-383838: #EAECEC;
+  --c-3a3a3a: #F5F6F6;
+  --c-3b3b3b: #F0F2F2;
+  --c-3d3d3d: #E8EAEA;
+  --c-3f3f3f: #E8EAEA;
+  --c-414141: #E1E3E4;
+  --c-464646: #E1E3E4;
+  --c-4a4a4a: #DFE2E3;
+  --c-4b4b4b: #DDE0E1;
+  --c-525252: #DDE0E1;
+  --c-666666: #A0A3A6;
+  --c-6f6f6f: #A0A3A6;
+  --c-7e7e7e: #A0A3A6;
+  --c-8c8c8c: #62666A;
+  --c-8f8f8f: #62666A;
+  --c-9c9c9c: #62666A;
+  --c-a5a5a5: #62666A;
+  --c-a7a7a7: #62666A;
+  --c-a9a9a9: #62666A;
+  --c-adadad: #5D6165;
+  --c-afafaf: #5D6165;
+  --c-b0b0b0: #5D6165;
+  --c-b4b4b4: #5D6165;
+  --c-b5b5b5: #5D6165;
+  --c-b8b8b8: #5D6165;
+  --c-b9b9b9: #5D6165;
+  --c-bdbdbd: #5D6165;
+  --c-c3c3c3: #5D6165;
+  --c-c4c4c4: #5D6165;
+  --c-cfcfcf: #34373A;
+  --c-d4d4d4: #34373A;
+  --c-d8d8d8: #34373A;
+  --c-d9d9d9: #34373A;
+  --c-dcdcdc: #34373A;
+  --c-e2e2e2: #34373A;
+  --c-e4e4e4: #1C1E20;
+  --c-e5e5e5: #1C1E20;
+  --c-e6e6e6: #1C1E20;
+  --c-e8e8e8: #1C1E20;
+  --c-ececec: #1C1E20;
+  --c-ededed: #1C1E20;
+  --c-eeeeee: #1C1E20;
+  --c-f0f0f0: #1C1E20;
+  --c-f1f1f1: #17181A;
+  --c-f2f2f2: #17181A;
+  --c-f3f3f3: #17181A;
+  --c-f4f4f4: #17181A;
+  --c-f5f5f5: #17181A;
+  --c-f6f6f6: #17181A;
+  --c-ffffff: #17181A;
+  --a-001: rgba(23, 24, 26, 0.16);
+  --a-002: rgba(23, 24, 26, 0.055);
+  --a-003: rgba(23, 24, 26, 0.03);
+  --a-004: rgba(23, 24, 26, 0.05);
+  --a-005: rgba(23, 24, 26, 0.1);
+  --a-006: rgba(23, 24, 26, 0.075);
+  --a-007: rgba(0, 0, 0, 0.35);
+  --a-008: rgba(0, 0, 0, 0.45);
+  --a-009: rgba(23, 24, 26, 0.07);
+  --a-010: rgba(23, 24, 26, 0.035);
+  --a-011: rgba(0, 0, 0, 0.48);
+  --a-012: rgba(0, 0, 0, 0.62);
+  --a-013: rgba(0, 0, 0, 0.32);
+  --a-014: rgba(23, 24, 26, 0.03);
+  --a-015: rgba(23, 24, 26, 0.19);
+  --a-016: rgba(23, 24, 26, 0.08);
+  --a-017: rgba(23, 24, 26, 0.11);
+  --a-018: rgba(23, 24, 26, 0.045);
+  --a-019: rgba(23, 24, 26, 0.14);
+  --a-020: rgba(23, 24, 26, 0.065);
+  --a-021: rgba(23, 24, 26, 0.12);
+  --a-022: rgba(23, 24, 26, 0.032);
+  --a-023: rgba(23, 24, 26, 0.06);
+  --a-024: rgba(0, 0, 0, 0.28);
+  --a-025: rgba(23, 24, 26, 0.04);
+  --a-026: rgba(23, 24, 26, 0.09);
+  --a-027: rgba(0, 0, 0, 0.22);
+  --a-028: rgba(23, 24, 26, 0.55);
+  --a-029: rgba(0, 0, 0, 0.3);
+  --a-030: rgba(23, 24, 26, 0.015);
+  --a-031: rgba(23, 24, 26, 0.026);
+  --a-032: rgba(23, 24, 26, 0.32);
+  --a-033: rgba(0, 0, 0, 0.24);
+  --a-034: rgba(0, 0, 0, 0.25);
+  --a-035: rgba(23, 24, 26, 0.22);
+  --a-036: rgba(23, 24, 26, 0.4);
+  --a-037: rgba(23, 24, 26, 0.35);
+  --a-038: rgba(0, 0, 0, 0.23);
+  --a-039: rgba(0, 0, 0, 0.26);
+  --a-040: rgba(0, 0, 0, 0.64);
+  --a-041: rgba(23, 24, 26, 0.085);
+  --a-042: rgba(23, 24, 26, 0);
+  --a-043: rgba(23, 24, 26, 0.3);
+  --a-044: rgba(0, 0, 0, 0.18);
+  --a-045: rgba(23, 24, 26, 0.56);
+  --a-046: rgba(23, 24, 26, 0.7);
+  --a-047: rgba(23, 24, 26, 0.105);
+  --a-048: rgba(23, 24, 26, 0.13);
+  --a-049: rgba(23, 24, 26, 0.016);
+  --a-050: rgba(0, 0, 0, 0.38);
+  --a-051: rgba(0, 0, 0, 0.95);
+  --a-052: rgba(0, 0, 0, 0.85);
+  --a-053: rgba(23, 24, 26, 0.6);
+  --a-054: rgba(23, 24, 26, 0);
+  --a-055: rgba(23, 24, 26, 0.115);
+  --a-056: rgba(0, 0, 0, 0.9);
+  --a-057: rgba(23, 24, 26, 0.58);
+  --a-058: rgba(23, 24, 26, 0.78);
+  --a-059: rgba(0, 0, 0, 0.46);
+  --a-060: rgba(23, 24, 26, 0.025);
+  --a-061: rgba(23, 24, 26, 0.052);
+  --a-062: rgba(23, 24, 26, 0.028);
+  --a-063: rgba(23, 24, 26, 0.02);
+  --a-064: rgba(0, 0, 0, 0.58);
+  --a-065: rgba(0, 0, 0, 0.14);
+  --a-066: rgba(23, 24, 26, 0.18);
+  --a-067: rgba(23, 24, 26, 0.24);
+  --a-068: rgba(23, 24, 26, 0.38);
+  --a-069: rgba(23, 24, 26, 0.095);
+}
+/* ── end generated literal palette mirrors */
+
+/* ── Vein brand mark ─────────────────────────────────────────────
+   In-app brand marks are monochrome: ink black on light surfaces, the
+   supplied white reversed cut on dark surfaces. The color artwork is kept
+   only as a brand asset; the client icon is the black mark on a white plate. */
+.vein-logo {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  line-height: 0;
+}
+
+.vein-logo > img {
+  display: block;
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+.vein-logo > .vein-logo-on-dark { display: none; }
+html[data-theme="dark"] .vein-logo > .vein-logo-on-light { display: none; }
+html[data-theme="dark"] .vein-logo > .vein-logo-on-dark { display: block; }

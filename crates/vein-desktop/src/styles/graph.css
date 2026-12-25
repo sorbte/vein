@@ -1,0 +1,35 @@
+/* React-hosted supplements for the shared graph rules in pages.css.
+   Graph chrome already comes from the design system (pages.css / tokens.css);
+   this file only adds the visually-hidden helper used by the graph's live
+   status and reduced-motion degradation for the floating chrome. */
+
+.graph-page .graph-canvas .graph-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .graph-page .graph-canvas .graph-search,
+  .graph-page .graph-canvas .graph-search-toggle,
+  .graph-page .graph-canvas .graph-search-input,
+  .graph-page .graph-canvas .graph-options-btn,
+  .graph-page .graph-canvas .graph-zoom-btn {
+    transition: none;
+  }
+
+  .graph-page .graph-canvas .graph-options-menu,
+  .graph-page .graph-canvas .graph-inspector {
+    animation: none;
+  }
+
+  .graph-page .graph-canvas .graph-menu-switch > span {
+    transition: none;
+  }
+}

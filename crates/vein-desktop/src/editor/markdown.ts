@@ -1,0 +1,733 @@
+import {
+  sanitizeInlineHtml,
+  stripMarkup,
+  type Block,
+  type CodeLanguage,
+  type HeadingLevel,
+} from "../data/workspace";
+import { listItemsOf } from "./listModel";
+
+/** Placeholder shown by empty paragraph-like blocks in edit mode. */
+export const EMPTY_BLOCK_PLACEHOLDER = "输入 / 唤起更多";
+
+export interface CodeLanguageOption {
+  id: CodeLanguage;
+  label: string;
+  keywords: string;
+}
+
+export const CODE_LANGUAGES: readonly CodeLanguageOption[] = [
+  { id: "text", label: "纯文本", keywords: "plain text txt 纯文本 文本 普通" },
+  { id: "powershell", label: "PowerShell", keywords: "ps pwsh powershell 脚本 终端" },
+  { id: "javascript", label: "JavaScript", keywords: "js jsx ts 脚本 前端" },
+  { id: "rust", label: "Rust", keywords: "rs 语言 系统" },
+  { id: "markdown", label: "Markdown", keywords: "md 文档 标记" },
+  { id: "json", label: "JSON", keywords: "数据 配置" },
+  { id: "shell", label: "Shell", keywords: "sh bash zsh 终端 命令行" },
+];
+
+export const DEFAULT_CODE_LANGUAGE: CodeLanguage = "text";
+
+export interface SlashCommand {
+  id: "p" | "h1" | "h2" | "h3" | "tasks" | "ul" | "ol" | "quote" | "callout" | "code" | "hr" | "table";
+  label: string;
+  icon: string;
+  keywords: string;
+}
+
+export const SLASH_COMMANDS: readonly SlashCommand[] = [
+  { id: "p", label: "正文", icon: "ic-tabler-pilcrow-outline", keywords: "paragraph text 文本 段落" },
+  { id: "h1", label: "标题 1", icon: "ic-tabler-heading-outline", keywords: "heading h1 一级标题" },
+  { id: "h2", label: "标题 2", icon: "ic-tabler-heading-outline", keywords: "heading h2 二级标题" },
+  { id: "h3", label: "标题 3", icon: "ic-tabler-heading-outline", keywords: "heading h3 三级标题" },
+  { id: "tasks", label: "待办列表", icon: "ic-tabler-list-check-outline", keywords: "todo task checklist 任务" },
+  { id: "ul", label: "无序列表", icon: "ic-tabler-list-outline", keywords: "list bullet ul 列表" },
+  { id: "ol", label: "有序列表", icon: "ic-tabler-list-numbers-outline", keywords: "list ordered ol 编号" },
+  { id: "quote", label: "引用", icon: "ic-tabler-blockquote-outline", keywords: "quote blockquote 引用块" },
+  { id: "callout", label: "提示块", icon: "ic-tabler-info-circle-outline", keywords: "callout note tip warning 提示 提示块 标注 重点 结论" },
+  { id: "code", label: "代码块", icon: "ic-tabler-code-outline", keywords: "code fence 代码" },
+  { id: "hr", label: "分割线", icon: "ic-tabler-separator-outline", keywords: "divider hr rule 分隔线" },
+  { id: "table", label: "表格", icon: "ic-tabler-table-outline", keywords: "table grid 表格" },
+];
+
+export function escapeHtml(value: string): string {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+export function normalizeCodeLanguage(value: string | undefined | null): string {
+  const raw = String(value ?? "").trim().toLowerCase();
+  return raw || DEFAULT_CODE_LANGUAGE;
+}
+
+export function codeLanguageLabel(value: string | undefined | null): string {
+  const id = normalizeCodeLanguage(value);
+  return CODE_LANGUAGES.find((language) => language.id === id)?.label ?? id;
+}
+
+/** Derived searchable projection stored on code blocks (consumed by search). */
+export function codeSearchHtml(text: string): string {
+  return escapeHtml(String(text ?? "").replace(/\r\n?/g, "\n")).replaceAll("\n", "<br>");
+}
+
+/** Derived searchable projection stored on table blocks. */
+export function tableSearchHtml(rows: string[][]): string {
+  return rows.map((row) => row.map((cell) => escapeHtml(String(cell ?? ""))).join(" ")).join("<br>");
+}
+
+export function hasDom(): boolean {
+  return typeof document !== "undefined" && typeof document.createElement === "function";
+}
+
+/**
+ * A sanitising inline-HTML reader/writer shared by editing, paste and export.
+ * The block model never stores scripts, styles, event handlers or unknown tags.
+ */
+export function normalizeEmptyHtml(html: string): string {
+  if (!html) return "";
+  if (!hasDom()) return html;
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const text = (template.content.textContent ?? "").replace(/[\s\u00a0\u200b]+/g, "");
+  if (text) return html;
+  // An anchor with no text is meaningless in this model.
+  if (template.content.querySelector("a")) return html;
+  return "";
+}
+
+export function inlineHtmlToMarkdown(html: string): string {
+  if (!hasDom()) return stripMarkup(html ?? "");
+  const template = document.createElement("template");
+  template.innerHTML = html || "";
+  const walk = (node: Node): string => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return (node.nodeValue || "").replace(/\u00a0/g, " ");
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return "";
+    const el = node as HTMLElement;
+    const tag = el.tagName.toLowerCase();
+    const inner = Array.from(el.childNodes).map(walk).join("");
+    switch (tag) {
+      case "br":
+        return "\n";
+      case "strong":
+      case "b":
+        return inner.trim() ? `**${inner}**` : inner;
+      case "em":
+      case "i":
+        return inner.trim() ? `*${inner}*` : inner;
+      case "s":
+      case "strike":
+      case "del":
+        return inner.trim() ? `~~${inner}~~` : inner;
+      case "code":
+        return "`" + inner.replace(/`/g, "'") + "`";
+      case "a": {
+        const target = el.dataset.link || el.textContent || inner;
+        const label = inner.trim();
+        return label && label !== target ? `[[${target}|${label}]]` : `[[${target}]]`;
+      }
+      case "div":
+      case "p":
+        return `\n${inner}`;
+      default:
+        return inner;
+    }
+  };
+  return Array.from(template.content.childNodes)
+    .map(walk)
+    .join("")
+    .replace(/\u00a0/g, " ")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export function inlineMarkdownToHtml(text: string): string {
+  const codeSpans: string[] = [];
+  let value = escapeHtml(text).replace(/`([^`]+)`/g, (_match, code: string) => {
+    const token = `\uE000CODE${codeSpans.length}\uE001`;
+    codeSpans.push(`<code class="inline-code">${code}</code>`);
+    return token;
+  });
+  value = value.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  value = value.replace(/~~([^~]+)~~/g, "<s>$1</s>");
+  value = value.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+  value = value.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_match, target: string, label?: string) => {
+    const shown = label || target;
+    return `<a class="wikilink" href="#" contenteditable="false" data-link="${target}">${shown}</a>`;
+  });
+  value = value.replace(/\uE000CODE(\d+)\uE001/g, (_match, index: string) => codeSpans[Number(index)] ?? "");
+  return sanitizeInlineHtml(value);
+}
+
+function splitMarkdownTableRow(line: string): string[] {
+  let value = String(line || "").trim();
+  if (value.startsWith("|")) value = value.slice(1);
+  if (value.endsWith("|") && !value.endsWith("\\|")) value = value.slice(0, -1);
+  const cells: string[] = [];
+  let current = "";
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index];
+    if (char === "\\" && value[index + 1] === "|") {
+      current += "|";
+      index += 1;
+    } else if (char === "|") {
+      cells.push(current.trim());
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function isMarkdownTableDivider(line: string): boolean {
+  if (!line || !line.includes("|")) return false;
+  const cells = splitMarkdownTableRow(line);
+  return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell.trim()));
+}
+
+function looksLikeMarkdownTable(lines: string[], index: number): boolean {
+  return Boolean(
+    lines[index] && lines[index].includes("|") && index + 1 < lines.length && isMarkdownTableDivider(lines[index + 1]),
+  );
+}
+
+function looksLikeMarkdownRule(line: string): boolean {
+  return /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(String(line || ""));
+}
+
+export function blocksToMarkdown(blocks: Block[]): string {
+  let markdown = "";
+  let previousKind = "";
+  let nextOrdered = 1;
+  for (const block of blocks) {
+    const listKind = block.type === "list" ? `list:${block.ordered ? "ol" : "ul"}` : "";
+    let part = "";
+    if (block.type === "list") {
+      const items = listItemsOf(block);
+      // Older notes keep one list block per item: consecutive ordered lists
+      // continue numbering unless a split block carries an explicit `start`.
+      const explicit = Number((block as { start?: number }).start);
+      const start = block.ordered
+        ? Number.isInteger(explicit) && explicit >= 1
+          ? explicit
+          : previousKind === listKind
+            ? nextOrdered
+            : 1
+        : 1;
+      if (block.ordered) nextOrdered = start + Math.max(1, items.length);
+      part = items
+        .map((item, index) => {
+          const text = inlineHtmlToMarkdown(item.html || "")
+            .replace(/\n+/g, " ")
+            .trim();
+          if (!text) return "";
+          return `${block.ordered ? `${start + index}.` : "-"} ${text}`;
+        })
+        .filter(Boolean)
+        .join("\n");
+    } else {
+      nextOrdered = 1;
+      switch (block.type) {
+        case "heading":
+          part = block.text.trim()
+            ? `${"#".repeat(block.level)} ${block.text.trim().replace(/\n+/g, " ")}`
+            : "";
+          break;
+        case "lead":
+        case "p":
+          part = inlineHtmlToMarkdown(block.html);
+          break;
+        case "code": {
+          const language = normalizeCodeLanguage(block.language);
+          const fence = language === DEFAULT_CODE_LANGUAGE ? "```" : `\`\`\`${language}`;
+          part = `${fence}\n${String(block.text || "").replace(/\r\n?/g, "\n").replace(/\n+$/g, "")}\n\`\`\``;
+          break;
+        }
+        case "hr":
+          part = "---";
+          break;
+        case "table": {
+          const rows = (block.rows || []).map((row) =>
+            row.map((cell) => String(cell ?? "").replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim()),
+          );
+          if (!rows.length) {
+            part = "";
+            break;
+          }
+          const columns = Math.max(1, ...rows.map((row) => row.length));
+          const pad = (row: string[]) => Array.from({ length: columns }, (_unused, index) => row[index] || "");
+          const header = pad(rows[0]);
+          const divider = header.map(() => "---");
+          const body = rows.slice(1).map((row) => `| ${pad(row).join(" | ")} |`);
+          part = [`| ${header.join(" | ")} |`, `| ${divider.join(" | ")} |`, ...body].join("\n");
+          break;
+        }
+        case "tasks":
+          part = block.items
+            .map((item) => `- [${item.done ? "x" : " "}] ${inlineHtmlToMarkdown(item.html).replace(/\n+/g, " ")}`.trimEnd())
+            .join("\n");
+          break;
+        case "quote": {
+          const text = inlineHtmlToMarkdown(block.html);
+          part = text
+            .split("\n")
+            .map((line) => `> ${line}`.trimEnd())
+            .join("\n");
+          break;
+        }
+        case "callout": {
+          const text = inlineHtmlToMarkdown(block.html);
+          part = ["> [!NOTE]", ...text.split("\n").map((line) => `> ${line}`.trimEnd())].join("\n");
+          break;
+        }
+        default:
+          part = "";
+      }
+    }
+    if (!part.trim()) continue;
+    const joiner = listKind && previousKind === listKind ? "\n" : "\n\n";
+    markdown += (markdown ? joiner : "") + part;
+    previousKind = listKind || `block:${block.type}`;
+  }
+  return markdown.trim();
+}
+
+let markdownIdSequence = 0;
+
+export function markdownToBlocks(markdown: string): Block[] {
+  const lines = String(markdown || "").replace(/\r\n?/g, "\n").split("\n");
+  const stamp = Date.now().toString(36);
+  let seq = 0;
+  const nextId = (prefix: string) => `${prefix}-${stamp}-${++seq}-${markdownIdSequence++}`;
+  const blocks: Block[] = [];
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (!line.trim()) {
+      index += 1;
+      continue;
+    }
+    const fenceMatch = /^```([\w+-]*)\s*$/.exec(line);
+    if (fenceMatch) {
+      const code: string[] = [];
+      index += 1;
+      while (index < lines.length && !/^```\s*$/.test(lines[index])) {
+        code.push(lines[index]);
+        index += 1;
+      }
+      if (index < lines.length) index += 1;
+      const text = code.join("\n").replace(/\n+$/g, "");
+      blocks.push({
+        type: "code",
+        id: nextId("src-code"),
+        language: normalizeCodeLanguage(fenceMatch[1]),
+        text,
+        html: codeSearchHtml(text),
+      });
+      continue;
+    }
+    if (looksLikeMarkdownTable(lines, index)) {
+      const rows = [splitMarkdownTableRow(line)];
+      index += 2;
+      while (index < lines.length && lines[index].trim() && lines[index].includes("|")) {
+        rows.push(splitMarkdownTableRow(lines[index]));
+        index += 1;
+      }
+      const columns = Math.max(1, ...rows.map((row) => row.length));
+      rows.forEach((row) => {
+        while (row.length < columns) row.push("");
+      });
+      blocks.push({ type: "table", id: nextId("src-table"), rows, html: tableSearchHtml(rows) });
+      continue;
+    }
+    const headingMatch = /^(#{1,3})[ \t]+(.*)$/.exec(line);
+    if (headingMatch) {
+      blocks.push({
+        type: "heading",
+        id: nextId("src-h"),
+        level: headingMatch[1].length as HeadingLevel,
+        text: headingMatch[2].trim(),
+      });
+      index += 1;
+      continue;
+    }
+    if (looksLikeMarkdownRule(line)) {
+      blocks.push({ type: "hr", id: nextId("src-hr"), html: "" });
+      index += 1;
+      continue;
+    }
+    if (/^>\s?\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i.test(line)) {
+      index += 1;
+      const callout: string[] = [];
+      while (index < lines.length && /^>\s?/.test(lines[index])) {
+        callout.push(lines[index].replace(/^>\s?/, ""));
+        index += 1;
+      }
+      blocks.push({
+        type: "callout",
+        id: nextId("src-callout"),
+        html: callout.map(inlineMarkdownToHtml).join("<br>"),
+      });
+      continue;
+    }
+    if (/^>\s?/.test(line)) {
+      const quote: string[] = [];
+      while (index < lines.length && /^>\s?/.test(lines[index])) {
+        quote.push(lines[index].replace(/^>\s?/, ""));
+        index += 1;
+      }
+      blocks.push({ type: "quote", id: nextId("src-q"), html: quote.map(inlineMarkdownToHtml).join("<br>") });
+      continue;
+    }
+    if (/^-\s\[[ xX]\]\s/.test(line)) {
+      const items: Array<{ id: string; done: boolean; html: string }> = [];
+      while (index < lines.length && /^-\s\[[ xX]\]\s/.test(lines[index])) {
+        const match = /^-\s\[([ xX])\]\s(.*)$/.exec(lines[index])!;
+        items.push({ id: nextId("src-task"), done: match[1].toLowerCase() === "x", html: inlineMarkdownToHtml(match[2]) });
+        index += 1;
+      }
+      blocks.push({ type: "tasks", id: nextId("src-tasks"), items });
+      continue;
+    }
+    const bulletMatch = /^\s*[-*+]\s+(.*)$/.exec(line);
+    if (bulletMatch) {
+      blocks.push({
+        type: "list",
+        id: nextId("src-li"),
+        ordered: false,
+        html: inlineMarkdownToHtml(bulletMatch[1]),
+      });
+      index += 1;
+      continue;
+    }
+    const orderedMatch = /^\s*\d+[.)]\s+(.*)$/.exec(line);
+    if (orderedMatch) {
+      blocks.push({
+        type: "list",
+        id: nextId("src-li"),
+        ordered: true,
+        html: inlineMarkdownToHtml(orderedMatch[1]),
+      });
+      index += 1;
+      continue;
+    }
+    const paragraph = [line];
+    index += 1;
+    while (
+      index < lines.length &&
+      lines[index].trim() &&
+      !looksLikeMarkdownTable(lines, index) &&
+      !looksLikeMarkdownRule(lines[index]) &&
+      !/^(#{1,3}\s|```|>\s?|-\s\[[ xX]\]\s|\s*[-*+]\s+|\s*\d+[.)]\s+)/.test(lines[index])
+    ) {
+      paragraph.push(lines[index]);
+      index += 1;
+    }
+    const html = paragraph.map(inlineMarkdownToHtml).join("<br>");
+    blocks.push({ type: blocks.length === 0 ? "lead" : "p", id: nextId("src-p"), html });
+  }
+  return blocks;
+}
+
+/** True when the text looks like Markdown with more than inline emphasis. */
+export function looksLikeBlockMarkdown(text: string): boolean {
+  const normalized = String(text || "").replace(/\r\n?/g, "\n");
+  if (normalized.trim().includes("\n")) return true;
+  return /^(#{1,3})[ \t]+|^```|^>\s?|^-\s\[[ xX]\]\s|^\s*[-*+]\s+|^\s*\d+[.)]\s+|^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(
+    normalized.trim(),
+  ) || looksLikeMarkdownTable(normalized.split("\n"), 0);
+}
+
+export function htmlToPlainText(html: string, keepBreaks = false): string {
+  if (!html) return "";
+  if (!hasDom()) {
+    return stripMarkup(html).replace(/\u00a0/g, " ");
+  }
+  const template = document.createElement("template");
+  template.innerHTML = keepBreaks ? html.replace(/<br\s*\/?>/gi, "\n") : html;
+  return (template.content.textContent ?? "")
+    .replace(/\u00a0/g, " ")
+    .replace(/\u200b/g, "");
+}
+
+/* ───────────────────────── Lightweight syntax highlighting ───────────────────────── */
+
+function codeGutterMarkup(text: string): string {
+  const count = Math.max(1, String(text || "").replace(/\r\n?/g, "\n").split("\n").length);
+  return Array.from({ length: count }, (_unused, index) => `<span class="block-code-line">${index + 1}</span>`).join("");
+}
+
+export function codeGutterLines(text: string): number[] {
+  const count = Math.max(1, String(text || "").replace(/\r\n?/g, "\n").split("\n").length);
+  return Array.from({ length: count }, (_unused, index) => index + 1);
+}
+
+export function codeGutterHtml(text: string): string {
+  return codeGutterMarkup(text);
+}
+
+function codeTokenize(text: string, rules: Array<{ cls: string; re: RegExp }>): string {
+  let index = 0;
+  let html = "";
+  while (index < text.length) {
+    let best: { match: RegExpExecArray; cls: string } | null = null;
+    for (const rule of rules) {
+      rule.re.lastIndex = index;
+      const match = rule.re.exec(text);
+      if (match && match[0] && (!best || match[0].length > best.match[0].length)) {
+        best = { match, cls: rule.cls };
+      }
+    }
+    if (best) {
+      html += `<span class="${best.cls}">${escapeHtml(best.match[0])}</span>`;
+      index += best.match[0].length;
+    } else {
+      html += escapeHtml(text[index]);
+      index += 1;
+    }
+  }
+  return html;
+}
+
+/**
+ * Heuristic, dependency-free highlighting for the mirrored <pre> layer. The
+ * editable <code> stays plain text, so the caret and IME never touch spans.
+ */
+export function codeHighlightHtml(text: string, language: string | undefined): string {
+  const lang = normalizeCodeLanguage(language);
+  const source = String(text || "").replace(/\r\n?/g, "\n");
+  if (!source) return "";
+  if (lang === "text") return escapeHtml(source);
+  if (lang === "markdown") {
+    return source
+      .split("\n")
+      .map((line) => {
+        const heading = /^(\s{0,3})(#{1,6})[ \t]+(.*)$/.exec(line);
+        if (heading) {
+          return (
+            escapeHtml(heading[1]) +
+            `<span class="tok-keyword">${escapeHtml(heading[2])}</span>` +
+            escapeHtml(line.slice(heading[1].length + heading[2].length))
+          );
+        }
+        const quoted = /^(\s*>\s?)(.*)$/.exec(line);
+        if (quoted) return escapeHtml(quoted[1]) + `<span class="tok-comment">${escapeHtml(quoted[2])}</span>`;
+        const list = /^(\s*(?:[-*+]|\d+[.)])\s+)(.*)$/.exec(line);
+        if (list) return `<span class="tok-operator">${escapeHtml(list[1])}</span>${escapeHtml(list[2])}`;
+        return escapeHtml(line);
+      })
+      .join("\n")
+      .replace(/`([^`\n]+)`/g, '<span class="tok-string">`$1`</span>')
+      .replace(/\*\*([^*\n]+)\*\*/g, '<span class="tok-keyword">**$1**</span>');
+  }
+  const rules: Array<{ cls: string; re: RegExp }> = [];
+  const add = (cls: string, re: RegExp) => rules.push({ cls, re });
+  if (lang === "json") {
+    add("tok-property", /"(?:\\.|[^"\\])*"(?=\s*:)/y);
+    add("tok-string", /"(?:\\.|[^"\\])*"/y);
+    add("tok-literal", /\b(?:true|false|null)\b/y);
+    add("tok-number", /-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b/y);
+    add("tok-operator", /[{}[\],:]/y);
+  } else if (lang === "javascript") {
+    add("tok-comment", /\/\/[^\n]*/y);
+    add("tok-comment", /\/\*[\s\S]*?\*\//y);
+    add("tok-string", /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`/y);
+    add(
+      "tok-keyword",
+      /\b(?:const|let|var|function|return|if|else|for|while|do|switch|case|break|continue|class|extends|new|this|import|export|from|default|async|await|try|catch|finally|throw|typeof|instanceof|in|of|delete|void|yield|static)\b/y,
+    );
+    add("tok-literal", /\b(?:true|false|null|undefined|NaN|Infinity)\b/y);
+    add("tok-function", /\b[A-Za-z_$][\w$]*(?=\s*\()/y);
+    add("tok-property", /\b[A-Za-z_$][\w$]*(?=\s*:)/y);
+    add("tok-number", /\b(?:0[xob][\da-f]+|\d+(?:\.\d+)?(?:e[+-]?\d+)?)\b/iy);
+    add("tok-operator", /[+\-*/%=!<>&|^~?:]+/y);
+    add("tok-operator", /[{}()[\];,.]+/y);
+  } else if (lang === "rust") {
+    add("tok-comment", /\/\/[^\n]*/y);
+    add("tok-comment", /\/\*[\s\S]*?\*\//y);
+    add("tok-string", /r#*"[\s\S]*?"#*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n]){1,6}'/y);
+    add(
+      "tok-keyword",
+      /\b(?:fn|let|mut|pub|use|mod|struct|enum|impl|trait|for|in|while|loop|if|else|match|return|break|continue|const|static|type|where|as|ref|move|unsafe|async|await|dyn|Self|self|crate|super|extern)\b/y,
+    );
+    add("tok-literal", /\b(?:true|false)\b/y);
+    add("tok-function", /[A-Za-z_][\w]*(?=!)/y);
+    add("tok-function", /[A-Za-z_][\w]*(?=\s*\()/y);
+    add("tok-number", /\b(?:0x[\da-f]+|\d+(?:\.\d+)?)\b/iy);
+    add("tok-operator", /[+\-*/%=!<>&|^~?:]+/y);
+    add("tok-operator", /[{}()[\];,.]+/y);
+  } else if (lang === "powershell") {
+    add("tok-comment", /#[^\n]*/y);
+    add("tok-string", /`[^\n]*?`|"(?:`[\s\S]|[^"])*"|'(?:''|[^'])*'/y);
+    add("tok-variable", /\$(?:[A-Za-z_][\w]*|\{[^}\n]+\})/y);
+    add(
+      "tok-keyword",
+      /\b(?:param|begin|process|end|if|elseif|else|switch|foreach|for|while|do|until|function|return|throw|try|catch|finally|filter|class|enum|using|break|continue|exit|not|and|or)\b/iy,
+    );
+    add("tok-literal", /\b(?:true|false|null)\b/iy);
+    add("tok-parameter", /-[A-Za-z][A-Za-z0-9-]*/y);
+    add("tok-function", /\b[A-Za-z]+-[A-Za-z]+\b/y);
+    add("tok-number", /\b\d+(?:\.\d+)?\b/y);
+    add("tok-operator", /[|+*/%=!<>?:&.]+/y);
+    add("tok-operator", /[{}()[\];,]+/y);
+  } else if (lang === "shell") {
+    add("tok-comment", /#[^\n]*/y);
+    add("tok-string", /"(?:\\.|[^"\\])*"|'[^']*'/y);
+    add("tok-variable", /\$\{?[A-Za-z_][\w]*\}?/y);
+    add(
+      "tok-keyword",
+      /\b(?:if|then|else|elif|fi|for|in|do|done|while|until|case|esac|function|return|exit|local|export|readonly|set|unset|source|alias|echo|printf|test)\b/y,
+    );
+    add("tok-function", /\b[A-Za-z_][\w-]*(?=\s*\()/y);
+    add("tok-number", /\b\d+\b/y);
+    add("tok-operator", /[|&;<>(){}[\]=+\-*/%!]+/y);
+  } else {
+    return escapeHtml(source);
+  }
+  return codeTokenize(source, rules);
+}
+
+/* ───────────────────────── Clipboard + export helpers ───────────────────────── */
+
+export async function writeClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // WebView clipboard can be blocked without user activation; fall through.
+  }
+  if (!hasDom()) return false;
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.left = "-9999px";
+    area.style.top = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export function downloadTextFile(filename: string, content: string, mime: string): void {
+  if (!hasDom()) return;
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportBlockHtml(block: Block, orderedStart = 1): string {
+  switch (block.type) {
+    case "heading":
+      return `<h${block.level}>${escapeHtml(block.text)}</h${block.level}>`;
+    case "lead":
+    case "p":
+      return `<p>${block.html || ""}</p>`;
+    case "quote":
+      return `<blockquote>${block.html || ""}</blockquote>`;
+    case "callout":
+      return `<aside class="callout">${block.html || ""}</aside>`;
+    case "list": {
+      const tag = block.ordered ? "ol" : "ul";
+      const start = block.ordered && orderedStart !== 1 ? ` start="${orderedStart}"` : "";
+      return `<${tag}${start}>${listItemsOf(block)
+        .map((item) => `<li>${item.html || ""}</li>`)
+        .join("")}</${tag}>`;
+    }
+    case "tasks":
+      return `<ul class="tasks">${block.items
+        .map(
+          (item) =>
+            `<li><input type="checkbox" disabled${item.done ? " checked" : ""}> ${item.html || ""}</li>`,
+        )
+        .join("")}</ul>`;
+    case "code":
+      return `<pre><code class="language-${escapeHtml(normalizeCodeLanguage(block.language))}">${escapeHtml(block.text || "")}</code></pre>`;
+    case "table":
+      return `<table><thead><tr>${(block.rows[0] ?? []).map((cell) => `<th>${escapeHtml(cell)}</th>`).join("")}</tr></thead><tbody>${block.rows
+        .slice(1)
+        .map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`)
+        .join("")}</tbody></table>`;
+    case "hr":
+      return "<hr>";
+    default:
+      return "";
+  }
+}
+
+/** A self-contained HTML document built from the current in-memory note. */
+export function buildExportHtml(title: string, blocks: Block[]): string {
+  let previousKind = "";
+  let nextOrdered = 1;
+  const body = blocks
+    .map((block) => {
+      if (block.type !== "list") {
+        previousKind = "";
+        nextOrdered = 1;
+        return exportBlockHtml(block);
+      }
+      const kind = block.ordered ? "ol" : "ul";
+      const explicit = Number((block as { start?: number }).start);
+      const hasExplicit = Number.isInteger(explicit) && explicit >= 1;
+      const start = block.ordered ? (hasExplicit ? explicit : previousKind === kind ? nextOrdered : 1) : 1;
+      if (block.ordered) nextOrdered = start + listItemsOf(block).length;
+      previousKind = kind;
+      return exportBlockHtml(block, start);
+    })
+    .join("\n");
+  return [
+    "<!doctype html>",
+    '<html lang="zh-CN">',
+    "<head>",
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${escapeHtml(title.trim() || "未命名笔记")}</title>`,
+    "<style>",
+    ":root{color-scheme:dark}",
+    "body{max-width:680px;margin:0 auto;padding:48px 28px 64px;background:#17181A;color:#FEFFFF;font:14px/1.82 'Segoe UI','Microsoft YaHei UI',sans-serif}",
+    "h1{font:650 26px/1.35 'Noto Serif SC','Songti SC',serif;color:#FEFFFF;margin:0 0 14px;letter-spacing:.01em}",
+    "h2{font:650 17px/1.5 'Noto Serif SC','Songti SC',serif;color:#FEFFFF;margin:20px 0 6px;letter-spacing:.01em}",
+    "h3,h4{font-family:'Noto Serif SC','Songti SC',serif;color:#FEFFFF;letter-spacing:.01em}h3{font-size:15px;line-height:1.55;margin:18px 0 6px}h4{font-size:14px;line-height:1.6;margin:16px 0 5px}",
+    "p{margin:0 0 8px;white-space:pre-wrap}.lead{font-weight:400}",
+    "strong{color:#FEFFFF}a,.wikilink{color:#FEFFFF;text-decoration:underline;text-underline-offset:3px}",
+    ".inline-code{font-family:Consolas,monospace;font-size:13px;padding:1px 5px;border-radius:4px;background:#2A2B2F;color:#FEFFFF}",
+    "pre{margin:14px 0 16px;padding:12px 14px;overflow:auto;border:1px solid #3F4248;border-radius:8px;background:#222327;color:#FEFFFF;font:13px/1.65 Consolas,ui-monospace,monospace}pre code{padding:0;background:none;color:inherit;font-size:inherit}",
+    "ul,ol{margin:4px 0 12px;padding-left:24px}ul li,ol li{padding:2px 0}",
+    ".tasks{list-style:none;margin:4px 0 12px;padding:0}.tasks li{display:flex;gap:8px;padding:2px 0;align-items:flex-start}.tasks input{flex:none;width:16px;height:16px;margin:3px 0 0;accent-color:#FEFFFF}",
+    "blockquote{margin:14px 0;padding:12px 16px;border-radius:8px;background:#222327;color:#FEFFFF;font:400 14px/1.8 'Segoe UI','Microsoft YaHei UI',sans-serif}",
+    "aside.callout{margin:16px 0;padding:10px 14px;border-radius:10px;background:rgba(86,134,254,.16);color:#FEFFFF}",
+    "hr{border:0;border-top:1px solid #3F4248;margin:20px 0}",
+    "table{width:100%;border-collapse:collapse;border:1px solid #3F4248;font-size:13px;line-height:1.65}th,td{min-width:100px;padding:9px 12px;border:1px solid #3F4248;text-align:left;vertical-align:top}th{background:#222327;color:#FEFFFF;font-weight:500}td{color:#FEFFFF}",
+    "footer{margin-top:48px;padding-top:16px;border-top:1px solid #3F4248;color:#FEFFFF;font-size:11px;letter-spacing:.03em}",
+    "</style>",
+    "</head>",
+    "<body>",
+    `<h1>${escapeHtml(title.trim() || "未命名笔记")}</h1>`,
+    body || "<p></p>",
+    "<footer>由知脉桌面端从当前笔记导出；这是静态快照，不包含脚本或远程资源。</footer>",
+    "</body>",
+    "</html>",
+  ].join("\n");
+}

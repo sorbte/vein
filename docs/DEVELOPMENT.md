@@ -204,7 +204,7 @@ node scripts/build-release.mjs
 | [crates/vein-bench/](../crates/vein-bench/) | 内部合成基准，不进入发布二进制 |
 | [scripts/](../scripts/) | 发布元数据校验、原生安装包构建与 Windows 便携包打包 |
 | [release/](../release/) | 渠道版本源与发布流程说明 |
-| [docs/](../docs/) | 当前文档；历史记录在 `docs/archive/` |
+| [docs/](../docs/) | 当前用户与开发文档；`docs/archive/` 只说明早期内部记录未公开 |
 
 根目录没有前端工程清单；Cargo workspace 的成员与共享版本、Rust 版本、许可证在 [Cargo.toml](../Cargo.toml) 中集中声明。
 

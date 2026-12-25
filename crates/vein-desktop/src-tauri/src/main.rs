@@ -4,8 +4,7 @@
 //!
 //! Parses the existing CLI flags, supplies the stable per-user default vault
 //! for the unpacked desktop build, and starts the Tauri window. All note I/O
-//! runs through `vein-core`; see `docs/ARCHITECTURE.md` and the archived
-//! `docs/archive/TAURI_DESKTOP.md` for implementation history.
+//! runs through `vein-core`; see `docs/ARCHITECTURE.md` for the current design.
 
 use std::process::ExitCode;
 

@@ -150,7 +150,7 @@ pub fn tool_definitions() -> Vec<Value> {
     });
     let trust = json!({
         "name": "vein_trust",
-        "description": "评审并设置信任状态（与时效独立）。trusted=true 时 basis 必填，记录 trust_reviewed_by=ai、时间、依据与当前正文 BLAKE3 摘要；trusted=false 会清除评审并置为 untrusted。AI 可自主提升或降级，不需要人工批准；但只有无疑点时才提升，有疑点保持未信任并向人询问。信任评审是质量/来源流程，不是防提示注入的硬边界。正文变化会使评审失效，元数据变化不影响。",
+        "description": "评审并设置信任状态（与时效独立）。trusted=true 时 basis 必填，记录 trust_reviewed_by=ai、时间、依据与当前正文 BLAKE3 摘要；trusted=false 会清除评审并置为 untrusted。AI 可自主提升或降级，不需要人工批准；但只有无疑点时才提升，有疑点保持未信任并向人询问。信任评审是质量/来源流程，不是防提示注入的硬边界。对非 human 来源的笔记，正文变化会使评审失效；人工笔记按来源默认可信，元数据变化不影响评审。",
         "inputSchema": {
             "type": "object",
             "properties": {

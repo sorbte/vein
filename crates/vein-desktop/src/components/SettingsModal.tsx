@@ -1752,7 +1752,7 @@ export function SettingsModal({
               <header className="sub-modal-head">
                 <div>
                   <h2 className="sub-modal-title" id="subStdioTitle">stdio 客户端配置</h2>
-                  <p className="sub-modal-desc">粘贴到 AI 客户端的 MCP 配置中，将 <code className="inline-code">&lt;VAULT_PATH&gt;</code> 替换为实际 vault 路径。</p>
+                  <p className="sub-modal-desc">{runtime ? "粘贴到 AI 客户端的 MCP 配置中；已填入当前 vault 的绝对路径，可按需修改。" : <>粘贴到 AI 客户端的 MCP 配置中，将 <code className="inline-code">&lt;VAULT_PATH&gt;</code> 替换为实际 vault 路径。</>}</p>
                 </div>
                 <button className="modal-close-btn" type="button" aria-label="关闭 stdio 客户端配置" title="关闭 (Esc)" onClick={() => closeSubModal()}><Icon name="ic-tabler-x-outline" /></button>
               </header>

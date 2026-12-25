@@ -39,5 +39,5 @@
 
 - 当前行为以源码、测试和本目录的当前文档为准。发现文档与实现冲突时，请按 [CONTRIBUTING.md](../CONTRIBUTING.md) 指出并修正文档或实现，不要默默沿用旧描述。
 - 每份文档只描述一个主题；跨主题请使用相对链接，避免在多个文件复制整段规则。
-- 不要把旧记录继续堆进当前文档；新增历史记录放入 `docs/archive/` 并在归档索引登记。
+- 不要把内部流水账、个人会话记录或过期的旧契约堆进当前文档；面向用户的变更写入 [CHANGELOG.md](../CHANGELOG.md)，`docs/archive/` 只保留不公开早期记录的说明。
 - 版本、下载资产与发布状态以 [GitHub Releases](https://github.com/sorbte/vein/releases) 和 [RELEASE.md](RELEASE.md) 为准；本目录不会预先承诺尚未实际发布的产物。

@@ -75,11 +75,52 @@ function newest(directory, suffix) {
   return found[0]?.full ?? null;
 }
 
+function validateLinuxDeb(file, expectedVersion) {
+  const field = (name) => {
+    const result = spawnSync("dpkg-deb", ["-f", file, name], { encoding: "utf8" });
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      throw new Error(`dpkg-deb -f ${name} failed: ${result.stderr.trim()}`);
+    }
+    return result.stdout.trim();
+  };
+  const name = field("Package");
+  const packagedVersion = field("Version");
+  const architecture = field("Architecture");
+  if (!/^[a-z0-9][a-z0-9+.-]+$/.test(name)) {
+    throw new Error(`Invalid Debian package name (must be lowercase ASCII): ${name}`);
+  }
+  if (packagedVersion !== expectedVersion) {
+    throw new Error(`Debian package version ${packagedVersion} does not match ${expectedVersion}`);
+  }
+  if (architecture !== "amd64") {
+    throw new Error(`Unexpected Debian architecture: ${architecture}`);
+  }
+  const listing = spawnSync("dpkg-deb", ["-c", file], { encoding: "utf8" });
+  if (listing.error) throw listing.error;
+  if (listing.status !== 0) throw new Error(`dpkg-deb -c failed: ${listing.stderr.trim()}`);
+  for (const required of [
+    "usr/bin/vein-desktop",
+    "usr/share/applications/vein.desktop",
+  ]) {
+    if (!listing.stdout.includes(required)) {
+      throw new Error(`Debian package is missing expected payload: ${required}`);
+    }
+  }
+  console.log(`Verified Debian package: ${name} ${packagedVersion} (${architecture})`);
+}
+
 const startedAt = Date.now();
 const overrideDir = path.join(targetRoot, "tmp", "release-build");
 fs.mkdirSync(overrideDir, { recursive: true });
 const overridePath = path.join(overrideDir, "tauri.preview.json");
-fs.writeFileSync(overridePath, `${JSON.stringify({ version }, null, 2)}\n`, "utf8");
+const override = { version };
+if (platform === "linux-x64") {
+  // The Debian package name and desktop file id must be lowercase ASCII.
+  // The window title (知脉) is configured separately in tauri.conf.json.
+  override.productName = "vein";
+}
+fs.writeFileSync(overridePath, `${JSON.stringify(override, null, 2)}\n`, "utf8");
 
 const env = {
   ...process.env,
@@ -107,6 +148,9 @@ const built = newest(bundleRoot, extension);
 if (!built) throw new Error(`No ${extension} bundle found under ${bundleRoot}`);
 if (fs.statSync(built).mtimeMs < startedAt - 5000) {
   throw new Error(`Bundle was not refreshed by this build: ${built}`);
+}
+if (platform === "linux-x64") {
+  validateLinuxDeb(built, version);
 }
 
 fs.rmSync(artifactsDir, { recursive: true, force: true });

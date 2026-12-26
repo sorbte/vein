@@ -169,7 +169,7 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 
 ## 8. 桌面端与运行时
 
-- **界面**：`crates/vein-desktop/src/App.tsx` 管理书库、标签页、元数据/信任/归档/移动弹窗与设置；`PaperEditor.tsx` 实现块编辑、阅读、大纲、反向链接和单篇阅读样式；`GraphView.tsx` + `graph/` 实现图谱；`SettingsModal.tsx` 负责五个设置分类。绝大多数可见标签为中文，`README.md` 提供中英双语概览。
+- **界面**：`crates/vein-desktop/src/App.tsx` 管理书库、标签页、元数据/信任/归档/移动弹窗与设置；`PaperEditor.tsx` 实现块编辑、阅读、大纲、反向链接和单篇阅读样式；`GraphView.tsx` + `graph/` 实现图谱；`SettingsModal.tsx` 负责五个设置分类。绝大多数可见标签为中文，`README.md` 提供英文概览，`README.zh.md` 提供中文版。
 - **Tauri 命令层**：`src-tauri/src/lib.rs` 暴露 `workspace_bootstrap`、`vein_create/save/verify_personal/trust_review/set_status/delete/read/rename`、`runtime_*` 与窗口命令。`desktop_backend.rs` 将请求映射到 `NoteService` 与 `DesktopRuntime`，在首次打开真正的新 vault 时调用 `bootstrap` 并只写入一次入门笔记；既有空库或含未纳管 Markdown 的目录不注入。
 - **保存与并发**：前端在编辑后约 700 ms 自动保存，`Ctrl/⌘ + S` 立即保存；每次保存携带载入时的 revision。若源文件被外部修改，`REVISION_CONFLICT` 会显示冲突提示，需从磁盘重新加载并合并。运行时会通过 `notify` 记录 vault 变化，但当前桌面端不会因外部编辑自动重载正在显示的笔记；请使用“从磁盘重新加载”或重新打开笔记。正确性来自每次操作的对账与 revision。
 - **运行时**：`DesktopRuntime`（[crates/vein-runtime/src/lib.rs](../crates/vein-runtime/src/lib.rs)）组合设置、HTTP/HTTPS 宿主、递归监听、巡检调度、系统通知、自启与托盘驻留。设置持久化到本机 `desktop-settings.toml`，巡检状态与通知中心在 `patrol-state.json`；两者不在 vault。HTTP/HTTPS、自启和巡检开关默认关闭，应用内通知默认开启。

@@ -1,6 +1,7 @@
 # Vein（知脉）
 
-This README is now maintained as a single bilingual document in [README.md](README.md).
+The primary README is now [README.md](README.md) (English). A separate Chinese
+translation is available at [README.zh.md](README.zh.md).
 
-- [English README](README.md#english)
-- [中文 README](README.md#中文)
+- [English README](README.md)
+- [中文 README](README.zh.md)

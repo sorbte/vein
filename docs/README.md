@@ -12,7 +12,8 @@
 
 | 文档 | 面向 | 内容 |
 |---|---|---|
-| [../README.md](../README.md) | 所有人 | 产品概览、功能、下载入口与快速开始（中文 + English 双语） |
+| [../README.md](../README.md) | 所有人（English） | Product overview, features, downloads and quick start（英文主版本） |
+| [../README.zh.md](../README.zh.md) | 中文读者 | 产品概览、功能、下载入口与快速开始（中文版） |
 | [USER_GUIDE.md](USER_GUIDE.md) | 用户 | 安装、窗口布局、书库、编辑/阅读、图谱、搜索、归档、设置、巡检、备份与已知边界 |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | 贡献者 | Rust / Node / pnpm / Tauri 前置条件、常用命令、测试套件与三平台 CI |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 贡献者、集成者 | 组件图、vault 布局、Markdown/frontmatter、时效与信任、索引与并发、MCP 传输、桌面运行时、安全边界 |

@@ -20,8 +20,8 @@ use crate::fault;
 use crate::links::{LinkGraph, SourceDoc, build_link_graph_refs};
 use crate::markdown::ParsedDocument;
 use crate::model::{NoteStatus, TrustState, assess_trust};
-use crate::platform::{atomic_replace, stat_file};
-use crate::store::{build_source_doc_from_parsed, enumerate_note_paths, load_note_unchecked};
+use crate::platform::atomic_replace;
+use crate::store::{build_source_doc_from_parsed, load_note_unchecked, scan_note_files};
 
 pub const FORMAT_VERSION: &str = "v2";
 pub const JIEBA_TOKENIZER: &str = "vein_jieba";
@@ -573,7 +573,7 @@ fn reconcile_current(
         mut graph_cache,
         opened,
     } = current;
-    let paths = enumerate_note_paths(vault_root, config)?;
+    let scanned = scan_note_files(vault_root, config)?;
     let mut present: BTreeSet<String> = BTreeSet::new();
     let mut upserts: Vec<IndexDocData> = Vec::new();
     let mut deletes: Vec<String> = Vec::new();
@@ -583,13 +583,9 @@ fn reconcile_current(
     let mut index_changed = false;
     let mut graph_dirty = false;
 
-    for rel in paths {
-        let full = vault_root.join(&rel);
-        let stat = match stat_file(&full) {
-            Ok(Some(stat)) => stat,
-            Ok(None) => continue,
-            Err(err) => return Err(io_context("failed to stat note", err)),
-        };
+    for note in scanned {
+        let rel = note.rel;
+        let stat = note.stat;
         if let Some(existing) = manifest.get(&rel)
             && !strict_hash
             && existing.size == stat.size
@@ -747,18 +743,14 @@ fn rebuild_generation_locked(
     config: &VaultConfig,
     strict_hash: bool,
 ) -> Result<ReconcileOutcome> {
-    let paths = enumerate_note_paths(vault_root, config)?;
+    let scanned = scan_note_files(vault_root, config)?;
     let mut manifest = Manifest::new();
     let mut sources: BTreeMap<String, SourceDoc> = BTreeMap::new();
     let mut docs: Vec<IndexDocData> = Vec::new();
     let mut read_files = 0usize;
-    for rel in &paths {
-        let full = vault_root.join(rel);
-        let stat = match stat_file(&full) {
-            Ok(Some(stat)) => stat,
-            Ok(None) => continue,
-            Err(err) => return Err(io_context("failed to stat note", err)),
-        };
+    for note in scanned {
+        let rel = &note.rel;
+        let stat = note.stat;
         let loaded = match load_note_unchecked(vault_root, rel) {
             Ok(loaded) => loaded,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,

@@ -143,6 +143,8 @@ cargo run --release -p vein-bench -- --notes 2000 --repeats 7 --rebuild-samples 
 
 它的合成样本不代表真实知识库的规模或查询分布，结果也不应被当作产品性能承诺。基准数值仅作**同机同配置的参考基线**，不设跨设备硬门槛：CPU、磁盘、后台负载和系统版本变化时需重新建立参考值；优化验证只与同一设备、同一参数的前次结果比较，并避免把小差异当作确定收益。
 
+GitHub Actions 还提供手动触发的 `Benchmark smoke` 工作流（`.github/workflows/benchmark.yml`）：在 Ubuntu、Windows 和 macOS 上运行 2000 篇 / 3 repeats / 1 rebuild 的预设合成基准，并上传 JSON 产物，用于跨平台回归参考。它不是发布门禁，也不替代同机对比。
+
 ## 4. 构建与打包
 
 ### 开发版桌面可执行文件

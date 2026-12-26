@@ -1,6 +1,6 @@
 # 文档导航
 
-本文档目录描述知脉（Vein）`0.1.0` 小范围生产版与 `0.1.0-preview.7` 体验版共享的产品使用、开发方式与系统边界。建议按下面的顺序阅读：
+本文档目录描述知脉（Vein）当前公开体验版的产品使用、开发方式与系统边界。建议按下面的顺序阅读：
 
 1. [README.md](../README.md)：项目定位、功能、下载与快速开始。
 2. [USER_GUIDE.md](USER_GUIDE.md)：安装、首次启动、界面工作流与体验版限制。
@@ -19,7 +19,7 @@
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 贡献者、集成者 | 组件图、vault 布局、Markdown/frontmatter、时效与信任、索引与并发、MCP 传输、桌面运行时、安全边界 |
 | [MCP_CLIENT_SETUP.md](MCP_CLIENT_SETUP.md) | AI 客户端用户、集成者 | stdio 与桌面托管 HTTP/HTTPS 的开启方式、权限模式、令牌、TLS、客户端配置与工具语义 |
 | [../skills/vein-knowledge/SKILL.md](../skills/vein-knowledge/SKILL.md) | AI 客户端用户 | 文章/笔记入库、去重、高权重元数据、核实/信任、精确 wikilink、写后检索自测的可移植 Agent Skill；安装说明见 [skills/README.md](../skills/README.md) |
-| [RELEASE.md](RELEASE.md) | 维护者 | preview / production 渠道、版本规则、当前 Windows 便携打包与多端发布流水线 |
+| [RELEASE.md](RELEASE.md) | 维护者 | 仅 preview 的版本规则、英文发布命名、当前 Windows 便携打包与多端预发布流水线 |
 | [mcp-client-config.example.json](mcp-client-config.example.json) | AI 客户端用户 | MCP 客户端 stdio 配置占位示例 |
 
 ## 社区与项目治理

@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// Build the native desktop installer for the current operating system and copy
-// it to target/release-artifacts with a stable ASCII filename. The optional
-// channel argument (preview by default) selects release/<channel>.json.
+// Build the native desktop preview installer for the current operating system
+// and copy it to target/release-artifacts with a stable ASCII filename.
 //
 // This script is intended for the native OS runners in the release workflow.
 // It can also be run locally on Windows, macOS, or Linux with the Tauri
@@ -15,18 +14,16 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const desktopDir = path.join(root, "crates", "vein-desktop");
 const targetRoot = path.join(root, "target");
 const artifactsDir = path.join(targetRoot, "release-artifacts");
-const channel = process.argv[2] ?? "preview";
-if (!["preview", "production"].includes(channel)) {
-  throw new Error(`Release channel must be preview or production (got ${channel})`);
+const versionFile = path.join(root, "release", "preview.json");
+const { channel, version } = JSON.parse(fs.readFileSync(versionFile, "utf8"));
+
+const requestedChannel = process.argv[2] ?? "preview";
+if (requestedChannel !== "preview") {
+  throw new Error("Only preview builds are allowed during development; production releases are disabled");
 }
-const versionFile = path.join(root, "release", `${channel}.json`);
-const { channel: fileChannel, version } = JSON.parse(fs.readFileSync(versionFile, "utf8"));
-if (fileChannel !== channel) {
-  throw new Error(`release/${channel}.json must declare channel "${channel}" (got ${fileChannel})`);
-}
-const versionPattern = channel === "preview" ? /^\d+\.\d+\.\d+-preview\.[1-9]\d*$/ : /^\d+\.\d+\.\d+$/;
-if (!versionPattern.test(version)) {
-  throw new Error(`Invalid ${channel} version: ${version}`);
+if (channel !== "preview") throw new Error("build-release.mjs only builds the preview channel");
+if (!/^\d+\.\d+\.\d+-preview\.[1-9]\d*$/.test(version)) {
+  throw new Error(`Invalid preview version: ${version}`);
 }
 
 let target = null;
@@ -120,7 +117,7 @@ function validateLinuxDeb(file, expectedVersion) {
 const startedAt = Date.now();
 const overrideDir = path.join(targetRoot, "tmp", "release-build");
 fs.mkdirSync(overrideDir, { recursive: true });
-const overridePath = path.join(overrideDir, `tauri.${channel}.json`);
+const overridePath = path.join(overrideDir, "tauri.preview.json");
 const override = { version };
 if (platform === "linux-x64") {
   // The Debian package name and desktop file id must be lowercase ASCII.
@@ -132,7 +129,7 @@ fs.writeFileSync(overridePath, `${JSON.stringify(override, null, 2)}\n`, "utf8")
 const env = {
   ...process.env,
   VEIN_APP_VERSION: version,
-  VEIN_RELEASE_CHANNEL: channel,
+  VEIN_RELEASE_CHANNEL: "preview",
   NO_COLOR: "1",
 };
 const args = [

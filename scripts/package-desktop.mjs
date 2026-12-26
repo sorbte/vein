@@ -1,15 +1,12 @@
 #!/usr/bin/env node
-// Build and pack one desktop release channel on Windows x64.
+// Build and pack the Windows x64 desktop preview.
 //
-//   node scripts/package-desktop.mjs preview
-//   node scripts/package-desktop.mjs production
-//   node scripts/package-desktop.mjs production --dry-run
+//   node scripts/package-desktop.mjs
+//   node scripts/package-desktop.mjs preview --dry-run
 //
-// Release versions live in release/preview.json and release/production.json.
-// The script never edits those files: bump one channel without touching the
-// other, then run the matching command. Preview builds must use
-// "<major>.<minor>.<patch>-preview.<build>"; production builds must be a
-// plain "<major>.<minor>.<patch>" version.
+// Preview versions live in release/preview.json and must use
+// "<major>.<minor>.<patch>-preview.<build>". The script never edits version
+// files. Production/stable releases are disabled while Vein is in development.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -23,20 +20,17 @@ const targetDir = path.join(root, "target");
 const releaseOut = path.join(targetDir, "package");
 const binaryName = "vein-desktop.exe";
 const loaderName = "WebView2Loader.dll";
-const CHANNELS = new Set(["preview", "production"]);
-const LABELS = { preview: "预览版", production: "生产版" };
-const SEMVER =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+const CHANNELS = new Set(["preview"]);
+const LABELS = { preview: "Preview" };
 
 function usage() {
   return [
-    "用法: node scripts/package-desktop.mjs <preview|production> [--dry-run]",
+    "Usage: node scripts/package-desktop.mjs [preview] [--dry-run]",
     "",
-    "  preview     使用 release/preview.json 构建 Windows x64 预览版 zip（默认）",
-    "  production  使用 release/production.json 构建 Windows x64 生产版 zip",
-    "  --dry-run   只校验版本并显示将生成的产物，不构建、不写文件",
+    "  preview     Build the Windows x64 preview zip from release/preview.json (default)",
+    "  --dry-run   Validate the version and print output paths without building or writing files",
     "",
-    "版本号由所选渠道文件独立维护；本脚本不会修改任何渠道版本文件。",
+    "Only preview builds are allowed during development; production releases are disabled.",
   ].join("\n");
 }
 
@@ -57,6 +51,9 @@ function parseArgs(argv) {
     if (arg === "--dry-run") {
       dryRun = true;
       continue;
+    }
+    if (arg === "production" || arg === "stable" || arg === "release") {
+      fail("Production releases are disabled during development; only preview builds are supported.");
     }
     if (arg === "--channel" || arg.startsWith("--channel=")) {
       const value = arg === "--channel" ? argv[++index] : arg.slice("--channel=".length);
@@ -91,18 +88,8 @@ function readRelease(channel) {
   }
   const version = raw.version;
   if (typeof version !== "string") fail(`${path.relative(root, file)} 缺少字符串 version`);
-  const match = SEMVER.exec(version);
-  if (!match) fail(`${path.relative(root, file)} 的 version 不是合法 SemVer：${version}`);
-  if (match[5]) {
-    fail(`${channel} 渠道版本不允许 +build 元数据（当前：${version}）`);
-  }
-  const prerelease = match[4] ?? "";
-  if (channel === "preview") {
-    if (!/^preview\.[1-9]\d*$/.test(prerelease)) {
-      fail(`预览版版本必须形如 x.y.z-preview.N（N 为正整数；当前：${version}）`);
-    }
-  } else if (prerelease) {
-    fail(`生产版版本不能带预发布后缀（当前：${version}）`);
+  if (!/^\d+\.\d+\.\d+-preview\.[1-9]\d*$/.test(version)) {
+    fail(`Preview version must look like x.y.z-preview.N (N is a positive integer; got ${version})`);
   }
   const objectKeys = Object.keys(raw).sort().join(",");
   if (objectKeys !== "channel,version") {
@@ -170,21 +157,17 @@ function sourceState() {
 
 function readme({ channel, version, builtAt, sourceCommit, sourceDirty }) {
   const label = LABELS[channel];
-  const previewNote =
-    channel === "preview"
-      ? "本包是预览版，不代表生产发布；生产版使用独立版本号与独立构建入口。"
-      : "本包是生产版；预览版使用独立版本号与独立构建入口。";
   return [
-    `知脉 Vein 桌面端 · ${label}`,
+    `Vein Desktop · ${label}`,
     "",
-    `版本：${version}`,
-    `渠道：${channel}（${label}）`,
-    "平台：Windows x64",
-    `构建时间：${builtAt}`,
-    `源码版本：${sourceCommit}${sourceDirty ? "（含未提交工作区改动）" : ""}`,
+    `Version: ${version}`,
+    `Channel: ${channel} (${label})`,
+    "Platform: Windows x64",
+    `Built at: ${builtAt}`,
+    `Source commit: ${sourceCommit}${sourceDirty ? " (working tree dirty)" : ""}`,
     "",
-    previewNote,
-    "渠道版本号来自 release/" + channel + ".json，构建脚本不会修改另一渠道的版本。",
+    "This is a preview build, not a production release. Production releases are disabled during development.",
+    "Version source: release/" + channel + ".json (this script does not modify version files).",
     "",
     "启动",
     `- 保持 ${binaryName} 与 ${loaderName} 同目录，双击 ${binaryName}。`,
@@ -284,7 +267,7 @@ fs.writeFileSync(
     JSON.stringify(
       {
         schema: "vein.release/1",
-        product: "知脉 Vein",
+        product: "Vein",
         binary: binaryName,
         channel,
         channelLabel: LABELS[channel],

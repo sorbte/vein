@@ -1,63 +1,58 @@
-# 发布说明
+# 发布目录说明
 
-Vein 使用独立的预览/生产渠道版本源：当前预览版为 **`0.1.0-preview.7`**（[`preview.json`](preview.json)），生产渠道为 **`0.1.0`** 小范围生产版（[`production.json`](production.json)）。发布状态与资产以 GitHub Releases 为准。
+[release/preview.json](preview.json) 是知脉（Vein）当前**唯一**的版本源。项目仍处于开发调试阶段，只发布 preview 渠道预览版；**不发布生产/稳定版，不存在 `production.json`**，也不允许创建正式 Release。当前预览版本以 `preview.json` 为准，历史发布与校验值以 [GitHub Releases](https://github.com/sorbte/vein/releases) 为准。
 
-## 版本规则
+## 渠道与版本规则
 
-| 渠道 | 唯一版本源 | 版本格式 | 发布方式 |
+| 渠道 | 版本源 | 版本格式 | 发布方式 |
 |---|---|---|---|
-| `preview` 预览版 | `release/preview.json` | `主.次.修-preview.构建号`，构建号为正整数 | 推送版本标签 `v<version>`（如 `v0.1.0-preview.7`）触发 GitHub Pre-release |
-| `production` 生产版 | `release/production.json` | 纯 `主.次.修` | 推送版本标签 `v<version>`（如 `v0.1.0`）触发 GitHub 正式 Release；当前为小范围生产版，优先 Windows，Linux/macOS 原生体验未人工验收 |
+| `preview` | `release/preview.json` | `主.次.修-preview.构建号`（构建号为正整数） | 推送匹配标签 `v<version>`，由发布工作流创建/更新 GitHub **Pre-release** |
 
-`Cargo.toml`、`package.json` 与 `tauri.conf.json` 中的 `0.1.0` 是开发基线。发布构建通过 `VEIN_APP_VERSION` 与 `VEIN_RELEASE_CHANNEL` 注入实际版本与渠道，普通 `cargo build` / `cargo test` 仍报告 `development`。
+- `preview.json` 只能包含 `channel: "preview"` 与 `version` 字段，不允许 `+build` 元数据。
+- 发布 Tag 为 `v<version>`，必须与 `preview.json` 完全一致；非预览标签（例如 `v0.1.0`）会被拒绝，不会构建或发布。
+- 发布命名使用英文：GitHub Release 标题为 `Vein <version> · Preview`，资产名为 `vein-<version>-...`，便携包元数据 `product: "Vein"`、`channel: "preview"`、`channelLabel: "Preview"`。
+- 不能通过重命名、改参数或手动操作把预览版重新标记为正式版/Latest。
 
-`node scripts/release-meta.mjs` 默认校验 `release/preview.json`，`--channel production` 或 `RELEASE_CHANNEL=production` 校验生产渠道；在标签构建中按 `v<version>` 自动匹配唯一渠道并校验标签与版本完全一致，不一致时直接失败。
+## 多端预览版流水线
 
-## 多端发布流水线（体验版/生产版）
+[.github/workflows/release.yml](../.github/workflows/release.yml) 在匹配的 `v*` 标签推送时执行，也支持在任意分支通过 `workflow_dispatch` 手动演练。手动演练只构建并保存临时 Actions artifacts，不会创建 GitHub Release；只有标签 push 事件才会进入 `publish` 作业。
 
-`.github/workflows/release.yml` 在 `v*` 标签推送时执行，也支持在任意分支通过 `workflow_dispatch` 手动演练（输入 `channel` 选择 `preview` 或 `production`）。手动演练只构建并保存临时 Actions artifacts，不会创建 GitHub Release；只有标签 push 事件才会进入 `publish` 作业。
+1. `prepare` 用 `node scripts/release-meta.mjs` 校验 `release/preview.json`、标签与 CI 状态，输出 tag/version/publish 元数据；只接受 preview。
+2. `build` 在 Windows、Ubuntu 22.04、macOS 三个原生 runner 上构建安装器并上传 artifacts。
+3. `publish` 下载全部产物，生成 `SHA256SUMS.txt`，以英文标题 `Vein <version> · Preview` 创建或更新 Pre-release 并上传。
 
-1. `prepare` 校验版本与标签（标签自动决定 preview/production；标签匹配不到或与输入冲突会失败）。
-2. `build` 在原生 runner 上并行构建：
-   - `windows-latest`：x64 NSIS 安装器（`.exe`）。
-   - `ubuntu-22.04`：x64 Debian/Ubuntu 安装包（`.deb`）。
-   - `macos-latest`：Intel + Apple Silicon 通用应用镜像（`.dmg`）。
-3. `publish` 下载全部产物，生成 `SHA256SUMS.txt`；预览渠道创建/更新 GitHub Pre-release，生产渠道创建/更新正式 Release 并标记 Latest，然后上传。
+`release-meta.mjs` 只读取 `release/preview.json`，校验版本格式与标签一致性；传入 production/stable 意图会失败。
 
-`scripts/build-release.mjs` 负责本机构建与统一命名，产物输出到 `target/release-artifacts/`（已被忽略）：
+## 本机构建
 
-```text
-vein-<version>-windows-x64-setup.exe
-vein-<version>-linux-x64.deb
-vein-<version>-macos-universal.dmg
-```
-
-`node scripts/build-release.mjs [preview|production]` 默认 `preview`；设置对应的 `VEIN_APP_VERSION` / `VEIN_RELEASE_CHANNEL`，用所选渠道版本覆盖 Tauri 构建版本，不修改任何版本文件。GitHub Release 正文来自 [`release/notes/preview.md`](notes/preview.md) 或 [`release/notes/production.md`](notes/production.md)。
-
-### 本地演练
-
-在对应系统安装好 Rust、Node.js 24、pnpm 11.21.0、Tauri 2 系统依赖以及对应打包工具后：
+`scripts/build-release.mjs` 负责本机构建与统一命名，产物输出到 `target/release-artifacts/`（已被 Git 忽略）：
 
 ```sh
-cd crates/vein-desktop
-pnpm install --frozen-lockfile
-cd ../..
 node scripts/build-release.mjs
-node scripts/build-release.mjs production
 ```
 
-Windows 上仍可使用遗留的便携 zip 命令（不生成安装器）：
+- 默认且只支持 preview；读取 `release/preview.json`；不修改版本文件、不提交、不推送、不发布。
+- 传 `production`/`stable` 等非 preview 参数会被拒绝。
+- 输出文件名：`vein-<version>-windows-x64-setup.exe`、`vein-<version>-linux-x64.deb` 或 `vein-<version>-macos-universal.dmg`；均为英文 ASCII 命名。
 
-```powershell
-node scripts/package-desktop.mjs preview
-node scripts/package-desktop.mjs production
+## Windows 便携 ZIP
+
+`scripts/package-desktop.mjs` 只支持 Windows x64、只支持 preview：
+
+```sh
+node scripts/package-desktop.mjs
+node scripts/package-desktop.mjs preview --dry-run
 ```
 
-输出位于 `target/package/<channel>/`，包内包含 `README.txt`、`release.json`、`SHA256SUMS.txt`、品牌 SVG 与可执行文件。
+- 读取 `release/preview.json`，只校验版本/可选 dry-run，不写版本文件。
+- 输出 `target/package/preview/vein-desktop-<version>-windows-x64.zip` 与同目录暂存文件；包内有 `README.txt`、机器可读 `release.json`（英文标签）、`SHA256SUMS.txt`、品牌资源和可执行文件。
+- `production`/`stable` 参数会被明确拒绝。
+- 不生成安装器，也不签名、公证或配置自动更新。
 
-## 签名与发布边界
+## 签名与预览边界
 
-- 预览与生产产物当前都**未进行代码签名、公证或自动更新**；生产渠道是小范围生产版，不冒称已签名/公证的广泛发行版；Windows SmartScreen 与 macOS Gatekeeper 可能提示风险，相关内容写入发布说明。
-- 安装包只包含对应平台与架构的产物；macOS 通用镜像同时支持 Intel 与 Apple Silicon，不意味着移动端或浏览器版本。
-- 发布前必须通过 `.github/workflows/ci.yml` 的三平台 Rust 检查、前端检查与三平台真实浏览器回归，并由标签流水线完成三端原生构建。生产版优先支持 Windows 个人/小团队使用；Linux/macOS 构建物未经真机桌面逐项验收，须在发布说明中保留该限制。升级前备份 vault 与配置，保留回退安装包。
-- 发布后从 GitHub Release 重新下载资产并核对 `SHA256SUMS.txt`，不要把本地产物或未完成构建的临时 artifact 当作发布结果。
+- 所有预览产物都**未进行代码签名、公证或自动更新**；Windows SmartScreen 与 macOS Gatekeeper 可能提示风险。
+- 这是开发调试阶段的预览版，不代表生产发布；功能、数据格式、性能与接口都可能变化。
+- 发布说明必须保留未签名/未公证/无自动更新、真实库未验收、三端原生体验差异等限制，不得改称正式版或生产版。
+- 发布前必须通过 `.github/workflows/ci.yml` 的三平台 Rust 检查、前端检查与三平台浏览器回归，并由标签流水线完成三端原生构建。
+- 下载与校验只使用 [GitHub Releases](https://github.com/sorbte/vein/releases) 的 Pre-release 资产与 `SHA256SUMS.txt`。

@@ -16,21 +16,21 @@
 
 ## 当前状态
 
-- 当前生产渠道为 **`0.1.0` 小范围生产版**，优先面向 Windows 个人/小团队；预览渠道为 **`0.1.0-preview.7`**。小范围生产版仍不是全面 GA：真实用户库未由发布方验收，Linux/macOS 安装包由 CI 构建但未完成原生真机桌面逐项验收。升级或试用前请备份 vault，并保留旧版安装包以便回退。
-- 生产与预览产物都**未进行代码签名或公证，也不包含自动更新**。Windows SmartScreen 或 macOS Gatekeeper 可能拦截首次启动；macOS 上可在“系统设置 → 隐私与安全性”中允许打开，具体提示随系统版本而异，不保证所有环境都能放行。
+- 当前公开预览版为 **`0.1.0-preview.8`**。项目仍在开发调试阶段，**只发布 preview 渠道预览版，不提供生产版/正式版**；预览版的功能、数据格式和接口仍可能调整，升级前请备份 vault。
+- 预览产物**未进行代码签名或公证，也不包含自动更新**。Windows SmartScreen 或 macOS Gatekeeper 可能拦截首次启动；macOS 上可在“系统设置 → 隐私与安全性”中允许打开，具体提示随系统版本而异，不保证所有环境都能放行。
 - 当前版本不包含遥测或云同步，应用不会主动上传笔记。
 
 ### 下载
 
-请从 [GitHub Releases](https://github.com/sorbte/vein/releases) 获取版本资产，**实际可用资产与 Latest/Pre-release 状态以 Releases 页面为准**；发布页提供 `SHA256SUMS.txt`，下载后请核对。文件名规则如下：
+请从 [GitHub Releases](https://github.com/sorbte/vein/releases) 获取预览版（GitHub Pre-release，英文标题 `Vein <version> · Preview`）。`0.1.0-preview.8` 的构建产物名称如下，**实际可用资产以 Releases 页面为准**；发布页同时提供 `SHA256SUMS.txt`，下载后请核对。
 
-| 平台 | 生产版 `0.1.0`（Windows 优先） | 预览版 `0.1.0-preview.7` | 说明 |
-|---|---|---|---|
-| Windows x64 | `vein-0.1.0-windows-x64-setup.exe` | `vein-0.1.0-preview.7-windows-x64-setup.exe` | NSIS 安装器；需要 WebView2 Runtime（Windows 11 通常已内置）；当前 Windows 覆盖最完整 |
-| Linux x64 | `vein-0.1.0-linux-x64.deb` | `vein-0.1.0-preview.7-linux-x64.deb` | Debian/Ubuntu 系 CI 构建包；需要系统提供 WebKitGTK 运行环境；原生桌面体验未人工验收 |
-| macOS（Intel 与 Apple Silicon） | `vein-0.1.0-macos-universal.dmg` | `vein-0.1.0-preview.7-macos-universal.dmg` | CI 构建通用镜像；原生桌面体验未人工验收；未签名、未公证 |
+| 平台 | 预期文件 | 说明 |
+|---|---|---|
+| Windows x64 | `vein-0.1.0-preview.8-windows-x64-setup.exe` | NSIS 安装器；运行需要 WebView2 Runtime（Windows 11 通常已内置） |
+| Linux x64 | `vein-0.1.0-preview.8-linux-x64.deb` | Debian/Ubuntu 系安装包；需要系统提供 WebKitGTK 运行环境 |
+| macOS（Intel 与 Apple Silicon） | `vein-0.1.0-preview.8-macos-universal.dmg` | 通用应用镜像；未签名、未公证 |
 
-小范围生产版仍应只在可恢复的数据上试用：请先备份 vault 与配置，不要把它当作唯一副本。未签名应用的启动提示不代表文件已被验证，请只使用官方发布页的产物并核对校验值。若生产版不适合你的平台或场景，可继续使用保留的 `0.1.0-preview.7` 体验版。
+这是开发调试阶段的预览版，不是生产/正式版本：请先备份已有知识库，不要把它当作唯一副本。未签名应用的启动提示不代表文件已被验证，请只使用官方发布页的产物并核对校验值。
 
 ## 功能概览
 
@@ -106,12 +106,12 @@ vein --vault "<ABSOLUTE_VAULT_PATH>" doctor
 | 文档 | 内容 |
 |---|---|
 | [docs/README.md](docs/README.md) | 完整文档地图与阅读顺序 |
-| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | 安装、界面使用、备份与生产/预览版本边界 |
+| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | 安装、界面使用、备份与体验版边界 |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 前置条件、开发、构建、测试与 CI |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 组件、vault 数据模型、索引、MCP、权限与安全边界 |
 | [docs/MCP_CLIENT_SETUP.md](docs/MCP_CLIENT_SETUP.md) | AI 客户端接入、工具与权限、HTTP/HTTPS 与 TLS |
 | [skills/vein-knowledge/SKILL.md](skills/vein-knowledge/SKILL.md) | 可移植 AI skill：文章入库、去重、元数据、核实/信任与 wikilink 流程（安装见 [skills/README.md](skills/README.md)） |
-| [docs/RELEASE.md](docs/RELEASE.md) | 预览/生产渠道、版本规则与发布流水线 |
+| [docs/RELEASE.md](docs/RELEASE.md) | 仅 preview 的版本规则、英文发布命名与预发布流水线 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献流程、工程约定与许可证 |
 | [SECURITY.md](SECURITY.md) | 私密报告漏洞与安全模型 |
 | [SUPPORT.md](SUPPORT.md) | 获取支持、问题报告与数据恢复提示 |

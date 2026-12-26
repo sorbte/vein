@@ -110,7 +110,7 @@ jobs:
         working-directory: crates/vein-desktop
         run: pnpm typecheck
 
-      - name: Production build
+      - name: Frontend build
         working-directory: crates/vein-desktop
         run: pnpm build
 

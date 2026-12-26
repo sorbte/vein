@@ -180,6 +180,14 @@ pub struct GraphCache {
     pub graph: LinkGraph,
 }
 
+/// Borrowed graph-cache view for writing `graph.json` without cloning every
+/// source document and graph edge just to serialize them.
+#[derive(Serialize)]
+struct GraphCacheRef<'a> {
+    sources: &'a BTreeMap<String, SourceDoc>,
+    graph: &'a LinkGraph,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct IndexDocData {
     pub path: String,
@@ -737,6 +745,44 @@ fn apply_index_changes(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn write_generation_artifacts(
+    generation: &str,
+    generation_dir: &Path,
+    cache_dir: &Path,
+    manifest: &Manifest,
+    sources: &BTreeMap<String, SourceDoc>,
+    graph: &LinkGraph,
+    docs: Vec<IndexDocData>,
+) -> Result<()> {
+    let (index, fields) = create_index(&generation_dir.join("tantivy"))?;
+    let writer = index.writer::<TantivyDocument>(30_000_000).map_err(|err| {
+        CoreError::index_unavailable(format!("failed to open index writer: {err}"))
+    })?;
+    // A fresh generation has no old documents, so add-only avoids a
+    // redundant delete term for every note during full rebuild.
+    apply_index_changes(writer, &fields, &docs, &[], false)?;
+    // The index owns its committed data now; release the in-memory doc data
+    // before serializing the graph cache, which is the next large allocation.
+    drop(docs);
+    let graph_cache = GraphCacheRef { sources, graph };
+    let graph_bytes = serde_json::to_vec_pretty(&graph_cache)
+        .map_err(|err| CoreError::internal(format!("failed to encode graph cache: {err}")))?;
+    atomic_replace(&generation_dir.join("graph.json"), &graph_bytes)
+        .map_err(|err| io_context("failed to write graph cache", err))?;
+    drop(graph_bytes);
+    let manifest_bytes = serde_json::to_vec_pretty(manifest)
+        .map_err(|err| CoreError::internal(format!("failed to encode manifest: {err}")))?;
+    atomic_replace(&generation_dir.join("manifest.json"), &manifest_bytes)
+        .map_err(|err| io_context("failed to write manifest", err))?;
+    drop(manifest_bytes);
+    fault::abort_at("index:before_current_switch", cache_dir);
+    atomic_replace(&cache_dir.join("CURRENT"), generation.as_bytes())
+        .map_err(|err| io_context("failed to switch cache generation", err))?;
+    fault::abort_at("index:after_current_switch", cache_dir);
+    Ok(())
+}
+
 fn rebuild_generation_locked(
     vault_root: &Path,
     cache_dir: &Path,
@@ -784,32 +830,16 @@ fn rebuild_generation_locked(
     }
     fs::create_dir_all(&generation_dir)
         .map_err(|err| io_context("failed to create generation dir", err))?;
-    let build_result = (|| -> Result<()> {
-        let (index, fields) = create_index(&generation_dir.join("tantivy"))?;
-        let writer = index.writer::<TantivyDocument>(30_000_000).map_err(|err| {
-            CoreError::index_unavailable(format!("failed to open index writer: {err}"))
-        })?;
-        // A fresh generation has no old documents, so add-only avoids a
-        // redundant delete term for every note during full rebuild.
-        apply_index_changes(writer, &fields, &docs, &[], false)?;
-        let graph_cache = GraphCache {
-            sources: sources.clone(),
-            graph: graph.clone(),
-        };
-        let graph_bytes = serde_json::to_vec_pretty(&graph_cache)
-            .map_err(|err| CoreError::internal(format!("failed to encode graph cache: {err}")))?;
-        atomic_replace(&generation_dir.join("graph.json"), &graph_bytes)
-            .map_err(|err| io_context("failed to write graph cache", err))?;
-        let manifest_bytes = serde_json::to_vec_pretty(&manifest)
-            .map_err(|err| CoreError::internal(format!("failed to encode manifest: {err}")))?;
-        atomic_replace(&generation_dir.join("manifest.json"), &manifest_bytes)
-            .map_err(|err| io_context("failed to write manifest", err))?;
-        fault::abort_at("index:before_current_switch", cache_dir);
-        atomic_replace(&cache_dir.join("CURRENT"), generation.as_bytes())
-            .map_err(|err| io_context("failed to switch cache generation", err))?;
-        fault::abort_at("index:after_current_switch", cache_dir);
-        Ok(())
-    })();
+    let doc_count = docs.len();
+    let build_result = write_generation_artifacts(
+        &generation,
+        &generation_dir,
+        cache_dir,
+        &manifest,
+        &sources,
+        &graph,
+        docs,
+    );
     if let Err(err) = build_result {
         let _ = fs::remove_dir_all(&generation_dir);
         return Err(err);
@@ -820,7 +850,7 @@ fn rebuild_generation_locked(
         generation_dir,
         graph,
         changed: true,
-        upserts: docs.len(),
+        upserts: doc_count,
         deletes: 0,
         skipped_reads: 0,
         read_files,

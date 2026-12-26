@@ -7,13 +7,13 @@ use crate::error::Result;
 use crate::index::{FORMAT_VERSION, open_current_cache, reconcile_locked};
 use crate::lease::{LeaseSummary, all_active_summaries};
 use crate::links::{
-    DiagnosticKind, LinkDiagnostic, LinkGraph, build_link_graph, extract_attachment_refs,
+    DiagnosticKind, LinkDiagnostic, LinkGraph, SourceDoc, build_link_graph, extract_attachment_refs,
 };
 use crate::model::{
     FreshnessStatus, TrustInvalidReason, TrustState, assess_trust, evaluate_freshness,
 };
 use crate::service::NoteService;
-use crate::store::{LoadedNote, enumerate_note_paths, load_note_unchecked};
+use crate::store::{enumerate_note_paths, load_note_unchecked};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DoctorIssue {
@@ -114,63 +114,137 @@ fn link_diagnostic_issue(diagnostic: &LinkDiagnostic) -> DoctorIssue {
     }
 }
 
+struct DoctorNoteRef {
+    rel: String,
+    superseded_by: Option<String>,
+}
+
+/// Check relative attachment references while the note body is still in hand,
+/// instead of retaining every full `LoadedNote` until the end of the doctor
+/// run. Issues are deferred so their output order matches the historical
+/// doctor report (metadata checks first, then attachments).
+fn collect_attachment_issues(
+    note: &NoteService,
+    rel: &str,
+    body: &str,
+    id: Option<&str>,
+    summary: &mut DoctorSummary,
+    attachment_issues: &mut Vec<DoctorIssue>,
+) {
+    for attachment in extract_attachment_refs(rel, body) {
+        let problem = if attachment.escapes_vault {
+            Some((
+                "attachment_outside_vault",
+                "resolves outside the vault or is not a local relative path",
+            ))
+        } else {
+            match attachment.resolved_path.as_deref() {
+                Some(resolved) => {
+                    let full = note.vault_root.join(resolved);
+                    match std::fs::symlink_metadata(&full) {
+                        Ok(meta) if meta.file_type().is_file() => None,
+                        _ => Some((
+                            "broken_attachment",
+                            "does not resolve to an existing regular file inside the vault",
+                        )),
+                    }
+                }
+                None => Some((
+                    "broken_attachment",
+                    "could not be resolved as a vault-relative path",
+                )),
+            }
+        };
+        if let Some((kind, reason)) = problem {
+            summary.broken_attachments += 1;
+            attachment_issues.push(issue(
+                kind,
+                Some(rel),
+                id,
+                format!(
+                    "attachment reference `{}` on line {}: {reason}",
+                    attachment.target_path,
+                    attachment.line + 1
+                ),
+            ));
+        }
+    }
+}
+
 /// Collect diagnostics from source files, cache and leases. This never writes
 /// Markdown; it may reconcile/rebuild the derived cache.
 pub fn run_doctor(note: &NoteService, strict_hash: bool) -> Result<DoctorReport> {
     let guard = note.lock()?;
     let today = note.today()?;
     let now = note.now();
-    let reconcile_result =
-        reconcile_locked(&note.vault_root, &note.cache_dir, &note.config, strict_hash);
     let mut issues: Vec<DoctorIssue> = Vec::new();
-    let cache = match &reconcile_result {
-        Ok(outcome) => {
-            let (documents, manifest_entries) = match open_current_cache(&note.cache_dir) {
-                Some(current) => {
-                    let documents =
-                        current.opened.index.reader_builder().try_into().ok().map(
+    let cache =
+        match reconcile_locked(&note.vault_root, &note.cache_dir, &note.config, strict_hash) {
+            Ok(outcome) => {
+                let generation = outcome.generation.clone();
+                // The doctor only needs cache availability; it builds its own
+                // diagnostic graph from source truth below. Release the reconciled
+                // graph before the cache is opened again for counts and before
+                // loading notes, so two full graphs are never kept side by side.
+                drop(outcome);
+                let (documents, manifest_entries) = match open_current_cache(&note.cache_dir) {
+                    Some(current) => {
+                        let documents = current.opened.index.reader_builder().try_into().ok().map(
                             |reader: tantivy::IndexReader| reader.searcher().num_docs() as usize,
                         );
-                    (documents, Some(current.manifest.len()))
+                        (documents, Some(current.manifest.len()))
+                    }
+                    None => (None, None),
+                };
+                DoctorCacheStatus {
+                    available: true,
+                    cache_dir: note.cache_dir.to_string_lossy().into_owned(),
+                    generation: Some(generation),
+                    documents,
+                    manifest_entries,
+                    format_version: FORMAT_VERSION.to_string(),
+                    error: None,
                 }
-                None => (None, None),
-            };
-            DoctorCacheStatus {
-                available: true,
-                cache_dir: note.cache_dir.to_string_lossy().into_owned(),
-                generation: Some(outcome.generation.clone()),
-                documents,
-                manifest_entries,
-                format_version: FORMAT_VERSION.to_string(),
-                error: None,
             }
-        }
-        Err(err) => {
-            issues.push(issue(
-                "index_unavailable",
-                None,
-                None,
-                format!("search cache unavailable: {}", err.message),
-            ));
-            DoctorCacheStatus {
-                available: false,
-                cache_dir: note.cache_dir.to_string_lossy().into_owned(),
-                generation: None,
-                documents: None,
-                manifest_entries: None,
-                format_version: FORMAT_VERSION.to_string(),
-                error: Some(err.message.clone()),
+            Err(err) => {
+                issues.push(issue(
+                    "index_unavailable",
+                    None,
+                    None,
+                    format!("search cache unavailable: {}", err.message),
+                ));
+                DoctorCacheStatus {
+                    available: false,
+                    cache_dir: note.cache_dir.to_string_lossy().into_owned(),
+                    generation: None,
+                    documents: None,
+                    manifest_entries: None,
+                    format_version: FORMAT_VERSION.to_string(),
+                    error: Some(err.message.clone()),
+                }
             }
-        }
-    };
+        };
 
     // Always scan source truth directly so doctor still reports note issues
-    // even when the cache cannot be built.
+    // even when the cache cannot be built. Load and process one note at a
+    // time: retaining every parsed note (raw bytes, parsed raw/body copies and
+    // the managed note body) made a 50k-note doctor run hold hundreds of MB of
+    // duplicate text. Only compact source docs and ID metadata are kept here.
     let paths = enumerate_note_paths(&note.vault_root, &note.config)?;
-    let mut loaded_notes: Vec<LoadedNote> = Vec::new();
+    let mut summary = DoctorSummary::default();
+    let mut sources: Vec<SourceDoc> = Vec::with_capacity(paths.len());
+    let mut by_id: HashMap<String, Vec<DoctorNoteRef>> = HashMap::new();
+    let mut note_issues: Vec<DoctorIssue> = Vec::new();
+    let mut attachment_issues: Vec<DoctorIssue> = Vec::new();
+    let mut untrusted_paths = Vec::new();
+    let mut trust_invalidated_paths = Vec::new();
+    let mut unverified_paths = Vec::new();
+    let mut review_due_paths = Vec::new();
+    let mut expired_paths = Vec::new();
+    let mut inactive_paths = Vec::new();
     for rel in &paths {
-        match load_note_unchecked(&note.vault_root, rel) {
-            Ok(loaded) => loaded_notes.push(loaded),
+        let loaded = match load_note_unchecked(&note.vault_root, rel) {
+            Ok(loaded) => loaded,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
             Err(err) => {
                 issues.push(issue(
@@ -179,73 +253,13 @@ pub fn run_doctor(note: &NoteService, strict_hash: bool) -> Result<DoctorReport>
                     None,
                     format!("failed to read note: {}", err.kind()),
                 ));
+                continue;
             }
-        }
-    }
-    let _ = &guard;
-
-    let sources: Vec<_> = loaded_notes.iter().map(|note| note.source_doc()).collect();
-    let graph: LinkGraph = build_link_graph(&sources);
-    for diagnostic in &graph.diagnostics {
-        issues.push(link_diagnostic_issue(diagnostic));
-    }
-
-    let mut summary = DoctorSummary {
-        embed_cycles: graph
-            .diagnostics
-            .iter()
-            .filter(|diag| diag.kind == DiagnosticKind::EmbedCycle)
-            .count(),
-        broken_links: graph
-            .diagnostics
-            .iter()
-            .filter(|diag| diag.kind == DiagnosticKind::MissingTarget)
-            .count(),
-        ambiguous_links: graph
-            .diagnostics
-            .iter()
-            .filter(|diag| diag.kind == DiagnosticKind::AmbiguousLink)
-            .count(),
-        missing_blocks: graph
-            .diagnostics
-            .iter()
-            .filter(|diag| {
-                matches!(
-                    diag.kind,
-                    DiagnosticKind::MissingBlock | DiagnosticKind::AmbiguousBlock
-                )
-            })
-            .count(),
-        duplicate_block_ids: graph
-            .diagnostics
-            .iter()
-            .filter(|diag| diag.kind == DiagnosticKind::DuplicateBlockId)
-            .count(),
-        missing_headings: graph
-            .diagnostics
-            .iter()
-            .filter(|diag| {
-                matches!(
-                    diag.kind,
-                    DiagnosticKind::MissingHeading | DiagnosticKind::AmbiguousHeading
-                )
-            })
-            .count(),
-        ..DoctorSummary::default()
-    };
-
-    // IDs, frontmatter, trust and freshness.
-    let mut by_id: HashMap<String, Vec<&LoadedNote>> = HashMap::new();
-    let mut untrusted_paths = Vec::new();
-    let mut trust_invalidated_paths = Vec::new();
-    let mut unverified_paths = Vec::new();
-    let mut review_due_paths = Vec::new();
-    let mut expired_paths = Vec::new();
-    let mut inactive_paths = Vec::new();
-    for loaded in &loaded_notes {
-        let Some(note) = loaded.parsed.note.as_ref() else {
+        };
+        sources.push(loaded.source_doc());
+        let Some(parsed_note) = loaded.parsed.note.as_ref() else {
             summary.unmanaged += 1;
-            issues.push(issue(
+            note_issues.push(issue(
                 "unmanaged",
                 Some(&loaded.rel),
                 None,
@@ -258,13 +272,24 @@ pub fn run_doctor(note: &NoteService, strict_hash: bool) -> Result<DoctorReport>
                     }
                 ),
             ));
+            collect_attachment_issues(
+                note,
+                &loaded.rel,
+                &loaded.parsed.body,
+                None,
+                &mut summary,
+                &mut attachment_issues,
+            );
             continue;
         };
         by_id
-            .entry(note.metadata.id.clone())
+            .entry(parsed_note.metadata.id.clone())
             .or_default()
-            .push(loaded);
-        let freshness = evaluate_freshness(&note.metadata, today);
+            .push(DoctorNoteRef {
+                rel: loaded.rel.clone(),
+                superseded_by: parsed_note.metadata.superseded_by.clone(),
+            });
+        let freshness = evaluate_freshness(&parsed_note.metadata, today);
         match freshness.status {
             FreshnessStatus::Unverified => {
                 summary.unverified += 1;
@@ -283,7 +308,7 @@ pub fn run_doctor(note: &NoteService, strict_hash: bool) -> Result<DoctorReport>
             }
             FreshnessStatus::Fresh => {}
         }
-        let trust = assess_trust(&note.metadata, &note.body);
+        let trust = assess_trust(&parsed_note.metadata, &parsed_note.body);
         if trust.effective != TrustState::Trusted {
             if trust.declared == TrustState::Trusted {
                 summary.trust_invalidated += 1;
@@ -297,10 +322,10 @@ pub fn run_doctor(note: &NoteService, strict_hash: bool) -> Result<DoctorReport>
                     }
                     None => "trust is not effective",
                 };
-                issues.push(issue(
+                note_issues.push(issue(
                     "trust_invalidated",
                     Some(&loaded.rel),
-                    Some(&note.metadata.id),
+                    Some(&parsed_note.metadata.id),
                     format!("declared trusted but invalidated: {detail}"),
                 ));
             } else {
@@ -308,61 +333,68 @@ pub fn run_doctor(note: &NoteService, strict_hash: bool) -> Result<DoctorReport>
                 untrusted_paths.push(loaded.rel.clone());
             }
         }
+        collect_attachment_issues(
+            note,
+            &loaded.rel,
+            &parsed_note.body,
+            Some(parsed_note.metadata.id.as_str()),
+            &mut summary,
+            &mut attachment_issues,
+        );
     }
-    // Relative attachment references are not graph edges, but moving a note
-    // can silently break `![x](../assets/pic.png)` style targets. Report them
-    // without modifying Markdown; attachments are never moved automatically.
-    for loaded in &loaded_notes {
-        let body = loaded
-            .parsed
-            .note
-            .as_ref()
-            .map(|note| note.body.as_str())
-            .unwrap_or(loaded.parsed.body.as_str());
-        let id = loaded
-            .parsed
-            .note
-            .as_ref()
-            .map(|note| note.metadata.id.as_str());
-        for attachment in extract_attachment_refs(&loaded.rel, body) {
-            let problem = if attachment.escapes_vault {
-                Some((
-                    "attachment_outside_vault",
-                    "resolves outside the vault or is not a local relative path",
-                ))
-            } else {
-                match attachment.resolved_path.as_deref() {
-                    Some(resolved) => {
-                        let full = note.vault_root.join(resolved);
-                        match std::fs::symlink_metadata(&full) {
-                            Ok(meta) if meta.file_type().is_file() => None,
-                            _ => Some((
-                                "broken_attachment",
-                                "does not resolve to an existing regular file inside the vault",
-                            )),
-                        }
-                    }
-                    None => Some((
-                        "broken_attachment",
-                        "could not be resolved as a vault-relative path",
-                    )),
-                }
-            };
-            if let Some((kind, reason)) = problem {
-                summary.broken_attachments += 1;
-                issues.push(issue(
-                    kind,
-                    Some(&loaded.rel),
-                    id,
-                    format!(
-                        "attachment reference `{}` on line {}: {reason}",
-                        attachment.target_path,
-                        attachment.line + 1
-                    ),
-                ));
-            }
-        }
+    let _ = &guard;
+
+    let graph: LinkGraph = build_link_graph(&sources);
+    // Source docs are no longer needed once graph diagnostics exist.
+    drop(sources);
+    for diagnostic in &graph.diagnostics {
+        issues.push(link_diagnostic_issue(diagnostic));
     }
+    summary.embed_cycles = graph
+        .diagnostics
+        .iter()
+        .filter(|diag| diag.kind == DiagnosticKind::EmbedCycle)
+        .count();
+    summary.broken_links = graph
+        .diagnostics
+        .iter()
+        .filter(|diag| diag.kind == DiagnosticKind::MissingTarget)
+        .count();
+    summary.ambiguous_links = graph
+        .diagnostics
+        .iter()
+        .filter(|diag| diag.kind == DiagnosticKind::AmbiguousLink)
+        .count();
+    summary.missing_blocks = graph
+        .diagnostics
+        .iter()
+        .filter(|diag| {
+            matches!(
+                diag.kind,
+                DiagnosticKind::MissingBlock | DiagnosticKind::AmbiguousBlock
+            )
+        })
+        .count();
+    summary.duplicate_block_ids = graph
+        .diagnostics
+        .iter()
+        .filter(|diag| diag.kind == DiagnosticKind::DuplicateBlockId)
+        .count();
+    summary.missing_headings = graph
+        .diagnostics
+        .iter()
+        .filter(|diag| {
+            matches!(
+                diag.kind,
+                DiagnosticKind::MissingHeading | DiagnosticKind::AmbiguousHeading
+            )
+        })
+        .count();
+    // The remaining checks only need compact metadata, not the graph.
+    drop(graph);
+    issues.extend(note_issues);
+    issues.extend(attachment_issues);
+
     for (id, notes) in &by_id {
         if notes.len() > 1 {
             summary.duplicate_ids += 1;
@@ -389,12 +421,7 @@ pub fn run_doctor(note: &NoteService, strict_hash: bool) -> Result<DoctorReport>
         }
         // Only consider the canonical unique-id notes for chain checks.
         let note = &notes[0];
-        if let Some(target) = note
-            .parsed
-            .note
-            .as_ref()
-            .and_then(|meta| meta.metadata.superseded_by.clone())
-        {
+        if let Some(target) = note.superseded_by.clone() {
             if target == *id {
                 summary.invalid_superseded_by += 1;
                 issues.push(issue(

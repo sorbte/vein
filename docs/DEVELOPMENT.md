@@ -157,13 +157,14 @@ pnpm tauri build --no-bundle
 
 输出位于仓库的 `target/release/`（Windows 为 `vein-desktop.exe`，需与同目录的 `WebView2Loader.dll` 一起使用）。普通构建使用 Cargo 包版本 `0.1.0`，运行时的 `channel` 为 `development`；它不是预览或生产发行版。
 
-### Windows x64 预览便携包
+### Windows x64 便携包（预览/生产）
 
 渠道打包脚本会在仓库根目录或前端目录执行，并读取 `release/<channel>.json` 中的版本：
 
 ```sh
 # 仓库根目录
 node scripts/package-desktop.mjs preview
+node scripts/package-desktop.mjs production
 ```
 
 ```sh
@@ -171,17 +172,18 @@ node scripts/package-desktop.mjs preview
 pnpm package:preview
 ```
 
-脚本**只支持 Windows x64**，生成未签名、无安装器的便携 ZIP，位于 `target/package/preview/`，不会提交或推送 Git。`node scripts/package-desktop.mjs production` 是生产渠道入口，但当前生产渠道尚未发布；`--dry-run` 只校验版本与输出路径，不构建也不写文件。版本规则、产物结构及限制见 [RELEASE.md](RELEASE.md) 与 [release/README.md](../release/README.md)。
+脚本**只支持 Windows x64**，生成未签名、无安装器的便携 ZIP，位于 `target/package/<channel>/`，不会提交或推送 Git。`production` 对应小范围生产渠道（当前优先 Windows，Linux/macOS 原生体验未人工验收）；`--dry-run` 只校验版本与输出路径，不构建也不写文件。版本规则、产物结构及限制见 [RELEASE.md](RELEASE.md) 与 [release/README.md](../release/README.md)。
 
-### 原生预览安装包
+### 原生安装包（预览/生产）
 
 在对应平台安装好 Rust、Node.js、pnpm 与 Tauri 打包依赖后，可在仓库根目录执行：
 
 ```sh
 node scripts/build-release.mjs
+node scripts/build-release.mjs production
 ```
 
-它只构建**当前主机**的预览渠道产物，支持 Windows x64、Linux x64 与 macOS 通用镜像，输出到 `target/release-artifacts/`，不会修改版本文件，也不会发布。三平台的完整发布由 `.github/workflows/release.yml` 完成，具体见 [RELEASE.md](RELEASE.md)。
+默认构建 **preview** 渠道，也可传入 `production`；只构建**当前主机**的产物，支持 Windows x64、Linux x64 与 macOS 通用镜像，输出到 `target/release-artifacts/`，不会修改版本文件，也不会发布。三平台由 `.github/workflows/release.yml` 在标签下构建并发布；手动触发可用 `channel` 输入只构建候选 artifacts，具体见 [RELEASE.md](RELEASE.md)。
 
 ## 5. 持续集成
 

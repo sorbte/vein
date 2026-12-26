@@ -1,17 +1,25 @@
-name: Preview release
+name: Release
 
 on:
   push:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel to build without publishing
+        type: choice
+        options:
+          - preview
+          - production
+        default: preview
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  group: preview-release-${{ github.ref }}
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -21,12 +29,13 @@ env:
 
 jobs:
   prepare:
-    name: Validate preview version
+    name: Validate release version
     runs-on: ubuntu-latest
     outputs:
       channel: ${{ steps.meta.outputs.channel }}
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
+      notes: ${{ steps.meta.outputs.notes }}
       publish: ${{ steps.meta.outputs.publish }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
@@ -40,8 +49,10 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Read and validate release/preview.json
+      - name: Read and validate release metadata
         id: meta
+        env:
+          RELEASE_CHANNEL: ${{ inputs.channel }}
         run: node scripts/release-meta.mjs >> "$GITHUB_OUTPUT"
 
       - name: Require a successful CI run for the tagged commit
@@ -94,7 +105,7 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: preview-release-${{ matrix.platform }}
+          key: ${{ needs.prepare.outputs.channel }}-release-${{ matrix.platform }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -113,7 +124,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build native installer
-        run: node scripts/build-release.mjs
+        run: node scripts/build-release.mjs "${{ needs.prepare.outputs.channel }}"
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
@@ -124,7 +135,7 @@ jobs:
           retention-days: 7
 
   publish:
-    name: Publish GitHub pre-release
+    name: Publish GitHub release
     if: needs.prepare.outputs.publish == 'true'
     needs:
       - prepare
@@ -138,6 +149,8 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.prepare.outputs.tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
+      CHANNEL: ${{ needs.prepare.outputs.channel }}
+      NOTES_FILE: ${{ needs.prepare.outputs.notes }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -160,14 +173,20 @@ jobs:
           mv /tmp/SHA256SUMS.txt SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Create or update the pre-release and upload assets
+      - name: Create or update the GitHub release and upload assets
         run: |
           set -euo pipefail
-          TITLE="知脉 Vein ${VERSION} · 体验版"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "$TITLE" --notes-file release/notes/preview.md --prerelease
+          if [ "$CHANNEL" = "production" ]; then
+            TITLE="知脉 Vein ${VERSION} · 生产版"
+            RELEASE_KIND="--latest"
           else
-            gh release create "$TAG" --verify-tag --title "$TITLE" --notes-file release/notes/preview.md --prerelease
+            TITLE="知脉 Vein ${VERSION} · 体验版"
+            RELEASE_KIND="--prerelease"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES_FILE" "$RELEASE_KIND"
+          else
+            gh release create "$TAG" --verify-tag --title "$TITLE" --notes-file "$NOTES_FILE" "$RELEASE_KIND"
           fi
           gh release upload "$TAG" dist-release/* --clobber
           gh release view "$TAG" --json url,name,isPrerelease,assets

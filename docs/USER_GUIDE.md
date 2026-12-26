@@ -1,6 +1,6 @@
 # 用户指南
 
-本指南面向安装和使用知脉（Vein）桌面预览版的用户。当前版本是 **`0.1.0-preview.7`**（开发调试阶段只发布 preview 预览版，不提供生产/正式版本），请先阅读下面的预览版边界；开发、贡献与架构细节分别见 [DEVELOPMENT.md](DEVELOPMENT.md)、[CONTRIBUTING.md](../CONTRIBUTING.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)。
+本指南面向安装和使用知脉（Vein）桌面预览版的用户。当前版本是 **`0.1.0-preview.8`**（开发调试阶段只发布 preview 预览版，不提供生产/正式版本），请先阅读下面的预览版边界；开发、贡献与架构细节分别见 [DEVELOPMENT.md](DEVELOPMENT.md)、[CONTRIBUTING.md](../CONTRIBUTING.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ## 1. 体验版边界
 
@@ -18,9 +18,9 @@
 
 请从 [GitHub Releases](https://github.com/sorbte/vein/releases) 下载当前体验版及 `SHA256SUMS.txt`。预期的文件名为：
 
-- Windows x64：`vein-0.1.0-preview.7-windows-x64-setup.exe`（NSIS 安装器；需要 WebView2 Runtime，Windows 11 通常已内置）。
-- Linux x64：`vein-0.1.0-preview.7-linux-x64.deb`（Debian/Ubuntu 系；需要桌面已安装 WebKitGTK 运行环境）。
-- macOS（Intel 与 Apple Silicon）：`vein-0.1.0-preview.7-macos-universal.dmg`（未签名、未公证）。
+- Windows x64：`vein-0.1.0-preview.8-windows-x64-setup.exe`（NSIS 安装器；需要 WebView2 Runtime，Windows 11 通常已内置）。
+- Linux x64：`vein-0.1.0-preview.8-linux-x64.deb`（Debian/Ubuntu 系；需要桌面已安装 WebKitGTK 运行环境）。
+- macOS（Intel 与 Apple Silicon）：`vein-0.1.0-preview.8-macos-universal.dmg`（未签名、未公证）。
 
 下载后先核对校验值，再安装。实际资产名与可用性以 Releases 页面为准。首次启动时：
 

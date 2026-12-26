@@ -1,33 +1,34 @@
-# Vein 0.1.0-preview.7 · Preview
+# Vein `0.1.0-preview.8` · Preview
 
-这是知脉（Vein）的首个公开体验版：一个本地优先、Markdown 为真源、面向个人与 AI 协作的知识库桌面应用。
+This is a **preview build** for development and evaluation. Vein currently publishes preview builds only; there is no production or stable release. The project is still under active development, so features, data formats, interfaces and performance may change.
 
-## 本次体验版包含
+## What changed since `0.1.0-preview.7`
 
-- **本地知识库**：普通 Markdown 文件与 frontmatter 为唯一真源，索引缓存可重建；新建、编辑、归档、移动、删除与逐条笔记版本冲突保护。
-- **桌面工作区**：Tauri 2 + React 桌面端，块式编辑与阅读模式、知识库与标签、双向链接、自由链式三维图谱、全文搜索、双主题与阅读样式。
-- **AI 连接**：桌面端内置 MCP 托管（本机 HTTP 与 HTTPS，带令牌、只读/读写开关），并可通过源码构建的 `vein` CLI 使用 stdio MCP（带只读/仅创建/读写权限）；两类入口默认关闭，笔记保留来源、核实与信任状态。
-- **本地运行能力**：后台巡检、桌面通知、系统托盘、开机自启、静态 HTML 导出与本机设置持久化。
+- **Faster vault scans and reconciliation on Windows.** Note metadata is read during a single native directory traversal instead of one `stat` per file; directory-level canonicalization is cached. On the 50,000-note synthetic benchmark, end-to-end search and no-op reconciliation drop from roughly 4.9 s to about 0.5 s in the same-host reference runs.
+- **Fairer in-process lock queueing.** Vault locks now use FIFO fair queueing. In a local mixed-load test with sustained readers and writers, successful writes improved to 40/40 and reads to 176/176 with zero `BUSY` results; cross-process advisory locks still require clients to retry after `BUSY`/timeout.
+- **Lower peak memory for full-vault operations.** Doctor now streams notes instead of retaining a full-vault `LoadedNote` set, and index rebuilds serialize the graph cache from borrowed data while releasing document buffers earlier. Independent 50,000-note benchmark runs measured OS peak working set going from about 1,008 MB to 435 MB and peak private memory from about 1,058 MB to 451 MB, with quality anchors unchanged (18/18, Top-1 12/12, MRR 1.0). These figures are same-host synthetic references, not a performance guarantee.
+- **Optional AI knowledge workflow skill.** The repository now includes `skills/vein-knowledge/SKILL.md`, a portable checklist for AI clients that ingest and organize articles through MCP: search before writing, metadata for discoverability, honest verify/trust records, precise wikilinks and post-write search checks. The skill is documentation for external AI clients and is not bundled into the desktop installer.
 
-完整变更见仓库 `CHANGELOG.md`，使用说明见 `docs/USER_GUIDE.md`。
+## Downloads
 
-## 下载
+Use assets from the GitHub Release page and verify them against `SHA256SUMS.txt`. Release names and asset filenames use English ASCII naming.
 
-| 平台 | 文件 | 说明 |
+| Platform | Expected asset | Notes |
 |---|---|---|
-| Windows x64 | `vein-0.1.0-preview.7-windows-x64-setup.exe` | NSIS 安装器；需要 WebView2 Runtime（Windows 11 通常已内置） |
-| Linux x64 | `vein-0.1.0-preview.7-linux-x64.deb` | 在 Ubuntu 22.04 环境构建的 Debian 系安装包；需要桌面 WebKitGTK 运行环境，其他发行版请先核对依赖 |
-| macOS（Intel 与 Apple Silicon） | `vein-0.1.0-preview.7-macos-universal.dmg` | 通用应用镜像；未签名、未公证 |
+| Windows x64 | `vein-0.1.0-preview.8-windows-x64-setup.exe` | NSIS installer; requires the Microsoft Edge WebView2 Runtime (usually present on Windows 11) |
+| Linux x64 | `vein-0.1.0-preview.8-linux-x64.deb` | Debian/Ubuntu package built on Ubuntu 22.04; requires the system WebKitGTK runtime and matching desktop dependencies |
+| macOS (Intel and Apple Silicon) | `vein-0.1.0-preview.8-macos-universal.dmg` | Universal app image; unsigned and not notarized |
 
-所有文件均由 GitHub Actions 在对应原生系统上构建，并附 `SHA256SUMS.txt` 供下载后校验。
+## Important preview limitations
 
-## 重要说明
+- **Preview only.** This is not a production/stable release and should not be treated as one. Development builds are published as GitHub Pre-releases only; production releases are disabled during development.
+- **Not signed, notarized, and no auto-update.** Windows SmartScreen or macOS Gatekeeper may block the first launch. On macOS you can allow the app under “System Settings → Privacy & Security”, or open it from Finder; prompts vary by OS version. Download only from this repository's GitHub Releases and verify `SHA256SUMS.txt`.
+- **Back up first.** Back up your vault (Markdown files, attachments and `.vein/config.toml`) and your local desktop configuration before installing or upgrading. Preview data formats and interfaces may change; do not use a preview as your only copy.
+- **Validation scope.** The release is validated with synthetic data and a public-article proxy corpus, plus CI tests on Windows, Ubuntu and macOS runners. Real user vaults have not been validated by the publisher. Linux and macOS packages are built and tested in CI but their installed native desktop experience has not been manually validated on physical hardware; Windows is the best-covered desktop platform.
+- **Known memory boundary.** A 15-minute release-QA desktop interaction test remained alive and functionally clean, but WebView2 retained substantial GPU private memory (about 313 MB at the end of the run). The ordinary search path also still briefly loads the graph cache (roughly 290–310 MB peak for the 50,000-note synthetic vault). These are known reference points, not a claim of aggressive memory reduction for the desktop shell or WebView2.
+- **No bundled CLI.** The desktop installers do not include the separate `vein` CLI. Build it from source when you need the CLI or stdio MCP; see `docs/DEVELOPMENT.md`. The desktop app can host its own local HTTP/HTTPS MCP endpoints, which are disabled by default.
+- **Desktop search scope.** `Ctrl/⌘ + K` searches notes already loaded in the desktop app; use `vein search` or MCP `vein_search` for full-text indexed search.
 
-- **体验版不等于生产版**：功能、数据格式与接口仍可能调整；请先备份已有知识库，不要把它当作唯一副本。
-- **未签名、未公证、无自动更新**：Windows SmartScreen 或 macOS Gatekeeper 可能拦截首次启动。macOS 上可在“系统设置 → 隐私与安全性”中允许打开，或使用 Finder 右键“打开”；不同系统版本的提示可能不同。Linux 安装包在 Ubuntu 22.04 环境构建，未逐一验证其他发行版。
-- **MCP 默认关闭**：桌面托管的 HTTP 与 HTTPS 均默认关闭；单独启用 HTTP 时仅允许本机监听且默认只读，HTTPS 自动生成的自签证书只覆盖 `localhost`、`127.0.0.1`、`::1`，远程访问应替换为可信证书。stdio 默认关闭，**启用后默认读写**，可在设置中改为只读或仅创建。详情见 `docs/MCP_CLIENT_SETUP.md` 与 `SECURITY.md`。
-- **不收集遥测**：应用不上传笔记；联网仅来自你主动使用的功能或外部链接。
+## Documentation
 
-## 从源码体验
-
-桌面安装包不随附 `vein` CLI 可执行文件；需要 stdio MCP 或命令行管理时，请按 `docs/DEVELOPMENT.md` 从源码构建 `vein`（`cargo build --release -p vein-cli`）。构建步骤、测试命令与跨平台要求见 `docs/DEVELOPMENT.md`。遇到问题请通过 GitHub Issues 反馈，并附上系统、版本与复现步骤；安全问题请按 `SECURITY.md` 私下报告。
+Release channels and version rules are documented in `docs/RELEASE.md`; setup and MCP connection details are in `docs/MCP_CLIENT_SETUP.md`. Issues and support guidance are in `SUPPORT.md`; report security vulnerabilities privately according to `SECURITY.md`.

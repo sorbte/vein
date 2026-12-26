@@ -8,7 +8,7 @@
 
 | 渠道 | 唯一版本源 | 当前版本 | 版本格式 | 使用场景 |
 |---|---|---|---|---|
-| 预览版 `preview` | [release/preview.json](../release/preview.json) | `0.1.0-preview.7`（以文件为准） | `主.次.修-preview.构建号`，构建号为非零正整数 | 开发调试、公开预览、候选构建 |
+| 预览版 `preview` | [release/preview.json](../release/preview.json) | `0.1.0-preview.8`（以文件为准） | `主.次.修-preview.构建号`，构建号为非零正整数 | 开发调试、公开预览、候选构建 |
 
 规则（由 [scripts/release-meta.mjs](../scripts/release-meta.mjs)、[scripts/package-desktop.mjs](../scripts/package-desktop.mjs) 和 [scripts/build-release.mjs](../scripts/build-release.mjs) 校验）：
 

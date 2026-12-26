@@ -77,7 +77,7 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
   assets/                     # 可选附件
 ```
 
-索引缓存**不在 vault 内**。默认根目录按平台取用户缓存（Windows `%LOCALAPPDATA%\vein\cache`，Linux `$XDG_CACHE_HOME/vein` 或 `~/.cache/vein`，macOS `~/Library/Caches/vein`），也可用 `--cache-dir` 或 `VEIN_CACHE_DIR` 覆盖。扫描 vault 时只看普通 `.md` 文件：跳过隐藏目录（包括 `.vein`）、符号链接和 `ignored_paths`，要求规范化后仍在 vault 根目录内。因此并非只有 `notes/` 下的 Markdown 才会被纳管。
+索引缓存**不在 vault 内**。默认根目录按平台取用户缓存（Windows `%LOCALAPPDATA%\vein\cache`，Linux `$XDG_CACHE_HOME/vein` 或 `~/.cache/vein`，macOS `~/Library/Caches/vein`），也可用 `--cache-dir` 或 `VEIN_CACHE_DIR` 覆盖。扫描 vault 时只看普通 `.md` 文件：跳过隐藏目录（包括 `.vein`）、符号链接和 `ignored_paths`，要求规范化后仍在 vault 根目录内。实现上按目录解析一次规范化路径并在该次扫描中复用，避免对每个文件重复解析；仍会跳过无法解析或不在规范根目录内的目录内容。
 
 ### 4.2 Frontmatter 与标识
 
@@ -137,7 +137,7 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 
 ### 6.2 写入、删除与移动
 
-1. 取得 vault 锁（进程内互斥 + `<vault>/.vein/locks/vault.lock` 的跨进程咨询锁，默认等待 5 秒，超时报 `BUSY`）。首次持锁会清理遗留的 `.vein-tmp-*` 临时文件。
+1. 取得 vault 锁（进程内 FIFO 公平互斥 + `<vault>/.vein/locks/vault.lock` 的跨进程咨询锁，默认等待 5 秒，超时报 `BUSY`）。同进程等待者按排队顺序获锁，减少持续读请求反复插队导致写者饥饿；跨进程文件锁仍是轮询式咨询锁，不提供跨进程公平性承诺。首次持锁会清理遗留的 `.vein-tmp-*` 临时文件。
 2. 更新时读取当前完整文件字节，计算 `blake3:<hex>` 作为 `revision`，与调用方 `expected_revision` 比较；不一致返回 `REVISION_CONFLICT` 与当前 revision，不写入。AI 写入还会校验该笔记的有效租约。
 3. 合并元数据与正文，校验输入并保留未知字段；对非 `human` 来源的笔记，正文变化时清除信任评审。
 4. 写同目录临时文件、同步，再原子替换目标；Markdown 提交成功后才尝试更新索引。索引失败不撤销 Markdown，写入结果带 `index_deferred` 警告，由后续对账修复。
@@ -149,6 +149,7 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 ### 6.3 对账与搜索
 
 - 每次 `search`、`doctor`、`graph`/反向链接或写入后尝试同步时，将对磁盘与 manifest 对比：`size`/`mtime_ns` 未变走快速跳过；变化则重新读取并比较内容哈希；新增/删除/变更路径在同一个 Tantivy 提交中 delete-term 后 add，再原子写 manifest。`doctor --check`（CLI `--check`）强制对每个 Markdown 计算哈希，用于不信任 mtime 的场景。按 id 读取只访问源文件与租约，不触发索引对账。
+- 对账仍逐个文件读取元数据以发现不经过应用的外部修改；目录级规范化缓存只减少重复的路径解析，不会跳过文件枚举、`size`/`mtime_ns` 比较或必要的哈希校验。父目录规范化、临时文件与锁文件处理均不改变上文“仅普通 `.md` 且在 vault 根目录内”的扫描边界。
 - 解析失败的笔记不阻塞其他文件；链接图会随目标集合变化重建派生解析结果。索引以 vault 相对 POSIX 路径为主键；id 重复时按 id 读取返回 `AMBIGUOUS_ID`，doctor 报告重复。
 - 全文索引使用 `tantivy-jieba` 的中文分词器与独立代码分词器；`query` 文本不会作为原始 Tantivy QueryParser 表达式执行。搜索先按标题/别名/标签/摘要/正文/代码词项加权和标签、类型、时效、信任过滤，再回到源文件校验并生成结果与警告。读取正文从不依赖索引副本。
 - 搜索的候选快照与返回的元数据/片段可能因并发写入而略有先后；应用以读到的源文件重新计算状态，并在结果中说明变化。

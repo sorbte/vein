@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -109,6 +110,12 @@ pub fn load_note_unchecked(vault_root: &Path, rel: &str) -> std::io::Result<Load
 
 /// Enumerate eligible Markdown notes in deterministic vault-relative order.
 pub fn enumerate_note_paths(vault_root: &Path, config: &VaultConfig) -> Result<Vec<String>> {
+    let canonical_root = fs::canonicalize(vault_root).unwrap_or_else(|_| vault_root.to_path_buf());
+    // Resolve each directory once instead of canonicalizing every note file.
+    // Regular files in a verified directory cannot leave the vault through a
+    // symlink (those entries are skipped above), while junctions/reparse-point
+    // directories still resolve outside the root and are rejected.
+    let mut safe_directories: HashMap<PathBuf, bool> = HashMap::new();
     let walker = WalkDir::new(vault_root)
         .follow_links(false)
         .into_iter()
@@ -143,12 +150,15 @@ pub fn enumerate_note_paths(vault_root: &Path, config: &VaultConfig) -> Result<V
         if is_ignored_rel_path(&rel, &config.ignored_paths) {
             continue;
         }
-        let full = vault_root.join(&rel);
-        if let Ok(canonical) = fs::canonicalize(&full) {
-            if !canonical.starts_with(vault_root) {
-                continue;
-            }
-        } else {
+        let parent = path.parent().unwrap_or(vault_root);
+        let safe = *safe_directories
+            .entry(parent.to_path_buf())
+            .or_insert_with(|| {
+                fs::canonicalize(parent)
+                    .map(|canonical| canonical.starts_with(&canonical_root))
+                    .unwrap_or(false)
+            });
+        if !safe {
             continue;
         }
         paths.push(rel);

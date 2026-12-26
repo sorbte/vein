@@ -66,24 +66,6 @@
   color: var(--danger-action-ink);
 }
 
-/* The design's toolbar overflow at narrower desktop widths: at 1440px all
-   tools remain visible; at 1280px the four trailing tools move to overflow. */
-@media (max-width: 1340px) {
-  .desktop-collapse-md {
-    display: none !important;
-  }
-}
-
-.desktop-overflow-btn {
-  display: none;
-}
-
-@media (max-width: 1340px) {
-  .desktop-overflow-btn {
-    display: inline-flex !important;
-  }
-}
-
 .titlebar {
   cursor: default;
 }

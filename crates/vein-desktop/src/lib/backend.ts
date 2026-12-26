@@ -57,6 +57,7 @@ export interface RuntimeNotification {
   action: string;
   target: string;
   unread: boolean;
+  patrolRun?: RuntimePatrolRun | null;
 }
 
 export interface RuntimeHttpStatus {
@@ -333,4 +334,71 @@ export async function backendSetStdio(
 export async function backendOpenRuntimeConfig(): Promise<string> {
   requireBackend();
   return invoke<string>("open_runtime_config");
+}
+
+export interface UpdateReleaseDto {
+  version: string;
+  tag: string;
+  publishedAt: string;
+  notes: string[];
+  assetName: string;
+  assetSize: number;
+}
+
+export interface UpdateProgressDto {
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+}
+
+export type UpdateStatus =
+  | "idle"
+  | "checking"
+  | "available"
+  | "up_to_date"
+  | "downloading"
+  | "ready"
+  | "error";
+
+export interface UpdateStateDto {
+  status: UpdateStatus;
+  currentVersion: string;
+  channel: string;
+  autoUpdate: boolean;
+  lastCheckedAt: string | null;
+  release: UpdateReleaseDto | null;
+  progress: UpdateProgressDto;
+  error: string | null;
+  errorStage: "check" | "download" | "install" | null;
+  verified: boolean;
+}
+
+export async function backendUpdateStatus(): Promise<UpdateStateDto> {
+  requireBackend();
+  return invoke<UpdateStateDto>("update_status");
+}
+
+export async function backendUpdateCheck(): Promise<UpdateStateDto> {
+  requireBackend();
+  return invoke<UpdateStateDto>("update_check");
+}
+
+export async function backendUpdateSetAutoUpdate(enabled: boolean): Promise<UpdateStateDto> {
+  requireBackend();
+  return invoke<UpdateStateDto>("update_set_auto_update", { enabled });
+}
+
+export async function backendUpdateStartDownload(): Promise<UpdateStateDto> {
+  requireBackend();
+  return invoke<UpdateStateDto>("update_start_download");
+}
+
+export async function backendUpdateCancelDownload(): Promise<UpdateStateDto> {
+  requireBackend();
+  return invoke<UpdateStateDto>("update_cancel_download");
+}
+
+export async function backendUpdateInstall(): Promise<void> {
+  requireBackend();
+  return invoke<void>("update_install");
 }

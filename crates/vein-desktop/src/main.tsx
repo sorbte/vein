@@ -6,6 +6,7 @@ import "./styles/app.css";
 import "./styles/pages.css";
 import "./styles/states.css";
 import "./styles/desktop.css";
+import "./styles/updates.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

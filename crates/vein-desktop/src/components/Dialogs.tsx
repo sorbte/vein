@@ -280,7 +280,7 @@ export function FilterPopover({
 
 export function Toast({ message }: { message: string }) {
   if (!message) return null;
-  return <div className="toast" id="toast" role="alert" aria-live="polite">{message}</div>;
+  return <div className="toast is-visible" id="toast" role="status" aria-live="polite">{message}</div>;
 }
 
 export function ArchiveModal({

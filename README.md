@@ -8,19 +8,19 @@ Vein keeps your notes as ordinary Markdown files on your computer. YAML frontmat
 
 ## Status
 
-- Current public preview: **`0.1.0-preview.8`**. During development Vein publishes **preview builds only**; production/stable releases are disabled. Preview features, data formats and interfaces may change; back up your vault before upgrading.
-- Preview builds are **not code-signed or notarized and have no auto-update**. Windows SmartScreen or macOS Gatekeeper may block the first launch. On macOS you can allow the app under “System Settings → Privacy & Security”; the exact prompt depends on your OS version and is not guaranteed to succeed.
+- Current public preview: **`0.1.0-preview.9`**. During development Vein publishes **preview builds only**; production/stable releases are disabled. Preview features, data formats and interfaces may change; back up your vault before upgrading.
+- Preview builds are **not code-signed or notarized**. Windows SmartScreen or macOS Gatekeeper may block the first launch. On macOS you can allow the app under “System Settings → Privacy & Security”; the exact prompt depends on your OS version and is not guaranteed to succeed. The app can check official GitHub Releases manually or automatically (off by default), download the platform installer in the background and verify its SHA-256 against `SHA256SUMS.txt`; installation or restart always requires your confirmation and is never silent.
 - No telemetry or cloud sync is included; the app does not upload your notes.
 
 ### Download
 
-Get preview builds from [GitHub Releases](https://github.com/sorbte/vein/releases). Releases use English names (title `Vein <version> · Preview`, assets `vein-<version>-...`). The expected assets for `0.1.0-preview.8` are listed below; **check the Releases page for the assets that are actually available**, together with `SHA256SUMS.txt`.
+Get preview builds from [GitHub Releases](https://github.com/sorbte/vein/releases). Releases use English names (title `Vein <version> · Preview`, assets `vein-<version>-...`). The expected assets for `0.1.0-preview.9` are listed below; **check the Releases page for the assets that are actually available**, together with `SHA256SUMS.txt`.
 
 | Platform | Expected file | Notes |
 |---|---|---|
-| Windows x64 | `vein-0.1.0-preview.8-windows-x64-setup.exe` | NSIS installer; requires the WebView2 Runtime (usually present on Windows 11) |
-| Linux x64 | `vein-0.1.0-preview.8-linux-x64.deb` | Debian/Ubuntu package; requires the system WebKitGTK runtime |
-| macOS (Intel and Apple Silicon) | `vein-0.1.0-preview.8-macos-universal.dmg` | Universal app image; unsigned and not notarized |
+| Windows x64 | `vein-0.1.0-preview.9-windows-x64-setup.exe` | NSIS installer; requires the WebView2 Runtime (usually present on Windows 11) |
+| Linux x64 | `vein-0.1.0-preview.9-linux-x64.deb` | Debian/Ubuntu package; requires the system WebKitGTK runtime |
+| macOS (Intel and Apple Silicon) | `vein-0.1.0-preview.9-macos-universal.dmg` | Universal app image; unsigned and not notarized |
 
 This is a development preview, not a production/stable release. Back up your vault and do not treat it as your only copy. A warning from SmartScreen or Gatekeeper does not mean the file was verified; use only assets from the official release page and check their checksums.
 
@@ -32,7 +32,7 @@ This is a development preview, not a production/stable release. Back up your vau
 - **Freshness and trust.** Independent verification and trust records (verifier type, basis, review date, expiry, superseded pointer and a trust review). For notes from non-human origins (import, scan, AI, legacy), body edits invalidate the trust review; human-authored notes are trusted by origin and ordinary edits do not demote them. Derived states such as `fresh`, `review_due`, `unverified`, `expired` and `inactive` are computed at read time. Default search returns only active, non-expired, effectively trusted notes.
 - **AI access.** MCP over stdio and desktop-hosted local HTTP/HTTPS, both **disabled by default**. Once enabled, HTTP/HTTPS is read-only by default and listens on loopback by default (HTTPS can bind a non-loopback address once TLS is configured); writes must be enabled explicitly. Stdio is read-write by default when enabled and can be changed to read-only or create-only in settings or configuration (its modes are read-only, create-only and read-write). Nine tools cover search, read, create, update, verify, trust, move, delete and optional task leases. Writes use `expected_revision`, a vault lock, atomic replacement and idempotency keys.
 - **Portable agent skill.** [`skills/vein-knowledge/SKILL.md`](skills/vein-knowledge/SKILL.md) gives AI clients a repeatable workflow for ingesting and organizing articles in Vein: search before writing, high-signal metadata, honest verify/trust steps, precise wikilinks, and post-write retrieval checks. Installation notes are in [`skills/README.md`](skills/README.md).
-- **Local runtime.** Read-only background patrol (review/expiry/trust, link and index health), in-app notifications, system notifications, tray residency and login autostart. Patrol never edits notes, verifies notes or calls AI. Settings, tokens and TLS material live in the per-user desktop config, not in the vault.
+- **Local runtime.** Read-only background patrol (review/expiry/trust, link and index health), in-app notifications with a secondary patrol-detail view, system notifications, tray residency and login autostart. The app menu provides update checks and a compact About dialog; preview update checks and downloads are verified and only install after confirmation. Patrol never edits notes, verifies notes or calls AI. Settings, tokens, TLS material and updater state live in the per-user desktop config, not in the vault.
 
 ## How it fits together
 

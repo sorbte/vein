@@ -461,6 +461,13 @@ fn patrol_state_persists_recent_notifications_and_read_flags() {
     assert_eq!(runtime2.notifications().len(), 1);
     assert!(runtime2.notifications()[0].read);
     assert_eq!(runtime2.notifications()[0].id, id);
+    let snapshot = runtime2.notifications()[0]
+        .run
+        .as_ref()
+        .expect("notification keeps the patrol run that created it");
+    assert_eq!(snapshot.id, run.id);
+    assert_eq!(snapshot.summary, run.summary);
+    assert_eq!(snapshot.findings, run.findings);
 
     // Dedupe also survives restart: same finding is not notified again.
     let second = runtime2.run_patrol_now().unwrap();

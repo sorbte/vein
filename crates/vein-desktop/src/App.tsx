@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { TitleBar } from "./components/TitleBar";
 import { Library } from "./components/Library";
@@ -11,6 +11,9 @@ import type { GraphPreferences } from "./graph/types";
 import { GRAPH_MAX_NODES_DEFAULT, isValidGraphMaxNodes, normalizeGraphMaxNodes } from "./graph/layout";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { NotificationsModal } from "./components/NotificationsModal";
+import { AboutDialog, UpdateDialog } from "./components/UpdateCenter";
+import { PatrolDetailDialog, type PatrolDetailNotice } from "./components/PatrolDetailDialog";
+import { useUpdater } from "./lib/useUpdater";
 import { SearchOverlay } from "./components/SearchOverlay";
 import {
   AiAccessModal,
@@ -54,6 +57,12 @@ import {
   initialArchivedVerifications,
 } from "./data/archivedSeed";
 import { buildManyLibrary } from "./data/manyLibrary";
+import {
+  fitRailWidth,
+  maxCombinedRailWidth,
+  type EditorRailGeometry,
+} from "./lib/editorLayout";
+import { noteViewDefaults } from "./lib/noteView";
 import {
   WELCOME_FOLDER,
   WELCOME_FOLDER_ID,
@@ -117,6 +126,7 @@ import {
   type BackendMetadata,
   type BackendVerification,
   type RuntimeDesktopSettings,
+  type RuntimePatrolRun,
   type RuntimeSnapshot,
   type WireNote,
 } from "./lib/backend";
@@ -133,10 +143,35 @@ import {
 
 const THEME_STORAGE_KEY = "vein.desktop.theme";
 const RIGHT_RAIL_WIDTH = { default: 260, min: 228, max: 360, hideBelow: 196, step: 16 } as const;
+const LIBRARY_WIDTH = { default: 220, min: 180, max: 340, hideBelow: 156, step: 16 } as const;
 const BLANK_PREFIX = "__blank__";
 const GRAPH_TAB = "__graph__";
 const blankPrefix = (id: string) => id.startsWith(BLANK_PREFIX);
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+const DEMO_PATROL_RUN: RuntimePatrolRun = {
+  id: "demo-patrol-review",
+  started_at: "2026-12-26T01:30:00Z",
+  finished_at: "2026-12-26T01:30:01Z",
+  findings: [
+    {
+      key: "demo:review:ai-first",
+      title: "待复核：让 AI 先搜索，再回答",
+      detail: "评审依据或时效需要重新确认；当前结论需要人工复核后再继续信任。",
+      target: "review_due",
+    },
+    {
+      key: "demo:review:decisions",
+      title: "待复核：设计决策记录",
+      detail: "正文在上次评审后发生变化；旧评审已失效，需要重新确认依据与时效。",
+      target: "review_due",
+    },
+  ],
+  new_findings: 2,
+  total_findings: 2,
+  summary: "未发现断链或索引异常；2 条笔记的评审依据需要重新确认。",
+  notified_system: false,
+  system_notification_error: null,
+};
 type DemoState = "none" | "first-run" | "load-error" | "many" | "all-blocks" | "classic";
 type DocumentModal = "info" | "trustReview" | "move" | "folderDelete" | null;
 type BackendStatus = "demo" | "loading" | "ready" | "error";
@@ -316,16 +351,16 @@ export default function App() {
   const [closedTabs, setClosedTabs] = useState<string[]>([]);
   const [activeTabId, setActiveTabId] = useState(INITIAL_ACTIVE_NOTE_ID);
   const [lastEditorNoteId, setLastEditorNoteId] = useState<string | null>(INITIAL_ACTIVE_NOTE_ID);
-  const [mode, setMode] = useState<"edit" | "read">("edit");
+  const [mode, setMode] = useState<"edit" | "read">("read");
   const [activeView, setActiveView] = useState<"editor" | "graph">("editor");
   const [libraryVisible, setLibraryVisible] = useState(true);
   const [libraryWidth, setLibraryWidth] = useState(220);
   const [wouldHideLibrary, setWouldHideLibrary] = useState(false);
   const [libraryResizeHint, setLibraryResizeHint] = useState<{ left: number; top: number } | null>(null);
   const [resizingLibrary, setResizingLibrary] = useState(false);
-  const [contextOpen, setContextOpen] = useState(true);
+  const [contextOpen, setContextOpen] = useState(false);
   const [utilityOpen, setUtilityOpen] = useState(false);
-  const [utilityRestoreContext, setUtilityRestoreContext] = useState(true);
+  const [utilityRestoreContext, setUtilityRestoreContext] = useState(false);
   const [rightRailWidth, setRightRailWidth] = useState<number>(RIGHT_RAIL_WIDTH.default);
   const [rightRailLiveWidth, setRightRailLiveWidth] = useState<number | null>(null);
   const [wouldHideRightRail, setWouldHideRightRail] = useState(false);
@@ -382,6 +417,10 @@ export default function App() {
   const [backendError, setBackendError] = useState("");
   const [runtimeInfo, setRuntimeInfo] = useState<RuntimeSnapshot | null>(null);
   const [trayAvailable, setTrayAvailable] = useState(false);
+  const [appVersion, setAppVersion] = useState("0.1.0");
+  const [patrolDetail, setPatrolDetail] = useState<PatrolDetailNotice | null>(null);
+  const [pinnedPatrolNoticeId, setPinnedPatrolNoticeId] = useState<string | null>(null);
+  const patrolTriggerRef = useRef<HTMLElement | null>(null);
 
   const notesRef = useRef(notes);
   const savedRef = useRef<Record<string, Note>>(clone(INITIAL_LIBRARY_SEED?.notes ?? initialNotes));
@@ -424,12 +463,101 @@ export default function App() {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToastMessage(""), 2800);
   };
+  const updater = useUpdater(toast, prepareForInstall);
+  const effectiveVersion = updater.status?.currentVersion || appVersion;
   const resolvedTheme: "light" | "dark" =
     themePreference === "system" ? (systemDark ? "dark" : "light") : themePreference;
   const activeNote = activeView === "editor" ? (notes[activeTabId] ?? null) : null;
   const activeNoteId = activeNote?.id ?? null;
   const effectiveContextOpen = activeView === "editor" && Boolean(activeNote) && contextOpen && !narrowContext;
   const unreadCount = notifications.filter((item) => item.unread).length;
+  const rightRailValue = rightRailLiveWidth ?? rightRailWidth;
+
+  const applyNoteView = (kind: "existing" | "new") => {
+    const view = noteViewDefaults(kind);
+    setMode(view.mode);
+    setContextOpen(view.contextOpen);
+    setUtilityOpen(view.utilityOpen);
+    setUtilityRestoreContext(view.utilityRestoreContext);
+  };
+
+  // Rail resizing reserves enough room for the editor's fixed toolbar
+  // controls. Geometry is read from the live header, while page/edge gutters
+  // come from design tokens rather than an in-flight grid transition.
+  const measureEditorRailGeometry = (): EditorRailGeometry | null => {
+    if (activeView !== "editor" || !activeNote) return null;
+    const appEl = document.getElementById("app");
+    const editorBar = document.querySelector<HTMLElement>(".editor-bar");
+    const editorActions = document.querySelector<HTMLElement>(".editor-actions");
+    if (!appEl || !editorBar || !editorActions) return null;
+    const actionsWidth = editorActions.getBoundingClientRect().width;
+    if (actionsWidth <= 0) return null;
+    const appStyle = window.getComputedStyle(appEl);
+    const barStyle = window.getComputedStyle(editorBar);
+    return {
+      windowWidth: window.innerWidth,
+      pageGutter: parseFloat(appStyle.getPropertyValue("--page-gutter")) || 0,
+      edgeGutter: parseFloat(appStyle.getPropertyValue("--edge-gutter")) || 0,
+      barPaddingLeft: parseFloat(barStyle.paddingLeft) || 0,
+      barPaddingRight: parseFloat(barStyle.paddingRight) || 0,
+      barGap: parseFloat(barStyle.columnGap) || 0,
+      actionsWidth,
+    };
+  };
+
+  const clampLibraryWidthForLayout = (width: number): number => {
+    const geometry = measureEditorRailGeometry();
+    if (!geometry) {
+      return fitRailWidth(width, LIBRARY_WIDTH.min, LIBRARY_WIDTH.max, LIBRARY_WIDTH.max);
+    }
+    const reserveRight = effectiveContextOpen ? rightRailValue : 0;
+    return fitRailWidth(
+      width,
+      LIBRARY_WIDTH.min,
+      LIBRARY_WIDTH.max,
+      maxCombinedRailWidth(geometry, true) - reserveRight,
+    );
+  };
+
+  const clampRightRailWidthForLayout = (
+    width: number,
+    useLibraryWidth: boolean = libraryVisible,
+  ): number => {
+    const geometry = measureEditorRailGeometry();
+    if (!geometry) {
+      return fitRailWidth(width, RIGHT_RAIL_WIDTH.min, RIGHT_RAIL_WIDTH.max, RIGHT_RAIL_WIDTH.max);
+    }
+    const reserveLeft = useLibraryWidth ? libraryWidth : 0;
+    return fitRailWidth(
+      width,
+      RIGHT_RAIL_WIDTH.min,
+      RIGHT_RAIL_WIDTH.max,
+      maxCombinedRailWidth(geometry, useLibraryWidth) - reserveLeft,
+    );
+  };
+
+  const fitRightRailForLayout = () => {
+    if (activeView !== "editor" || !activeNote || !effectiveContextOpen) return;
+    if (window.matchMedia("(max-width: 1100px)").matches) return;
+    const fitted = clampRightRailWidthForLayout(rightRailValue);
+    if (fitted < rightRailValue) {
+      setRightRailLiveWidth(null);
+      setRightRailWidth(fitted);
+    }
+  };
+
+  const fitRightRailRef = useRef<() => void>(() => {});
+  fitRightRailRef.current = fitRightRailForLayout;
+  // Layout effects run before paint, so reopening a rail cannot flash an
+  // overlapping toolbar while CSS animates the workspace grid.
+  useLayoutEffect(() => {
+    fitRightRailForLayout();
+  });
+  useEffect(() => {
+    const handleWindowResize = () => fitRightRailRef.current();
+    window.addEventListener("resize", handleWindowResize);
+    return () => window.removeEventListener("resize", handleWindowResize);
+  }, []);
 
   // The sidebar creation entry is a blank-note workflow: once the new note is
   // on screen, put the caret in its title so the user can name it right away.
@@ -485,6 +613,7 @@ export default function App() {
         if (!info) return;
         document.documentElement.dataset.shellVersion = info.version;
         document.documentElement.dataset.releaseChannel = info.channel;
+        setAppVersion(info.version);
       });
     }
   }, []);
@@ -577,6 +706,20 @@ export default function App() {
       } finally {
         savePromisesRef.current.delete(id);
       }
+    }
+  }
+
+  async function prepareForInstall(): Promise<boolean> {
+    if (!backendEnabledRef.current || !backendReadyRef.current) return true;
+    try {
+      const inFlight = Array.from(savePromisesRef.current.values());
+      if (inFlight.length > 0) await Promise.allSettled(inFlight);
+      const ids = Array.from(dirtyIdsRef.current);
+      if (ids.length > 0) await persistDirtyIds(ids);
+      return dirtyIdsRef.current.size === 0;
+    } catch {
+      // persistDirtyIds already surfaces the concrete save/conflict reason.
+      return false;
     }
   }
 
@@ -724,6 +867,13 @@ export default function App() {
       setActiveTabId(target);
       setActiveView(target === GRAPH_TAB ? "graph" : "editor");
       if (target !== GRAPH_TAB && !blankPrefix(target)) setLastEditorNoteId(target);
+      if (target === GRAPH_TAB) {
+        setContextOpen(false);
+        setUtilityOpen(false);
+        setUtilityRestoreContext(false);
+      } else {
+        applyNoteView(blankPrefix(target) ? "new" : "existing");
+      }
       setModal(null);
     }
   };
@@ -766,13 +916,23 @@ export default function App() {
     setModal(null);
     setFilterOpen(false);
     setAiOpen(false);
-    setContextOpen(true);
+    applyNoteView("existing");
   };
 
   const selectTab = (id: string) => {
+    const switching = id !== activeTabId;
     setActiveTabId(id);
     if (id !== GRAPH_TAB && !blankPrefix(id) && notesRef.current[id]) setLastEditorNoteId(id);
     setActiveView(id === GRAPH_TAB ? "graph" : "editor");
+    if (switching) {
+      if (id === GRAPH_TAB) {
+        setContextOpen(false);
+        setUtilityOpen(false);
+        setUtilityRestoreContext(false);
+      } else {
+        applyNoteView(blankPrefix(id) ? "new" : "existing");
+      }
+    }
     setModal(null);
     setFilterOpen(false);
     setAiOpen(false);
@@ -783,6 +943,7 @@ export default function App() {
     setTabs((previous) => [...previous, id]);
     setActiveTabId(id);
     setActiveView("editor");
+    applyNoteView("new");
     setModal(null);
     setFilterOpen(false);
   };
@@ -845,10 +1006,7 @@ export default function App() {
     setActiveTabId(activeIds[0] ?? blank);
     setLastEditorNoteId(activeIds[0] ?? null);
     setActiveView("editor");
-    setMode("edit");
-    setContextOpen(true);
-    setUtilityOpen(false);
-    setUtilityRestoreContext(true);
+    applyNoteView(activeIds.length ? "existing" : "new");
     setActiveHeading(activeIds[0] ? noteHeadings(nextNotes[activeIds[0]])[0]?.id ?? "" : "");
     dirtyIdsRef.current = new Set();
     dirtyBodiesRef.current = new Set();
@@ -966,8 +1124,7 @@ export default function App() {
       setActiveTabId(saved.id);
       setLastEditorNoteId(saved.id);
       setActiveView("editor");
-      setMode("edit");
-      setContextOpen(true);
+      applyNoteView("new");
       setActiveHeading("");
       setEditorEpoch((value) => value + 1);
       if (focusTitle) pendingTitleFocusIdRef.current = saved.id;
@@ -1026,8 +1183,7 @@ export default function App() {
     setActiveTabId(id);
     setLastEditorNoteId(id);
     setActiveView("editor");
-    setMode("edit");
-    setContextOpen(true);
+    applyNoteView("new");
     setActiveHeading("");
     setModal(null);
     setEditorEpoch((value) => value + 1);
@@ -1038,6 +1194,9 @@ export default function App() {
     setTabs((previous) => (previous.includes(GRAPH_TAB) ? previous : [...previous, GRAPH_TAB]));
     setActiveTabId(GRAPH_TAB);
     setActiveView("graph");
+    setContextOpen(false);
+    setUtilityOpen(false);
+    setUtilityRestoreContext(false);
     setModal(null);
     setFilterOpen(false);
     setAiOpen(false);
@@ -1201,6 +1360,13 @@ export default function App() {
       const target = nextTabs[Math.min(Math.max(index, 0), nextTabs.length - 1)];
       setActiveTabId(target);
       setActiveView(target === GRAPH_TAB ? "graph" : "editor");
+      if (target === GRAPH_TAB) {
+        setContextOpen(false);
+        setUtilityOpen(false);
+        setUtilityRestoreContext(false);
+      } else {
+        applyNoteView(blankPrefix(target) ? "new" : "existing");
+      }
     }
     setEditorEpoch((value) => value + 1);
     toast(message);
@@ -1497,6 +1663,9 @@ export default function App() {
           setMoveTargetId(null);
           setFolderDeleteTargetId(null);
         }
+        else if (updater.dialogOpen) updater.closeDialog();
+        else if (updater.aboutOpen) updater.closeAbout();
+        else if (patrolDetail) setPatrolDetail(null);
         else if (modal) setModal(null);
         else if (filterOpen) setFilterOpen(false);
         else if (aiOpen) setAiOpen(false);
@@ -1511,6 +1680,13 @@ export default function App() {
     rightRailResizeCleanupRef.current?.();
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
   }, []);
+
+  useEffect(() => {
+    if (modal !== "notifications") {
+      if (patrolDetail) setPatrolDetail(null);
+      if (pinnedPatrolNoticeId) setPinnedPatrolNoticeId(null);
+    }
+  }, [modal, patrolDetail, pinnedPatrolNoticeId]);
 
   useEffect(() => {
     const library = document.querySelector<HTMLElement>(".library");
@@ -1553,9 +1729,9 @@ export default function App() {
       if (nextEvent.pointerId !== pointerId) return;
       nextEvent.preventDefault();
       rawWidth = startWidth + nextEvent.clientX - startX;
-      const live = Math.min(340, Math.max(180, Math.round(rawWidth)));
+      const live = clampLibraryWidthForLayout(rawWidth);
       setLibraryWidth(live);
-      wantsHide = rawWidth < 156;
+      wantsHide = rawWidth < LIBRARY_WIDTH.hideBelow;
       setWouldHideLibrary(wantsHide);
       setLibraryResizeHint(
         wantsHide
@@ -1592,7 +1768,7 @@ export default function App() {
         });
         return;
       }
-      setLibraryWidth(Math.min(340, Math.max(180, Math.round(rawWidth))));
+      setLibraryWidth(clampLibraryWidthForLayout(rawWidth));
     };
     const onPointerUp = (upEvent: PointerEvent) => {
       if (upEvent.pointerId !== pointerId) return;
@@ -1615,20 +1791,20 @@ export default function App() {
       return;
     }
     let next = libraryWidth;
-    if (event.key === "ArrowLeft") next = libraryWidth - 16;
-    else if (event.key === "ArrowRight") next = libraryWidth + 16;
-    else if (event.key === "Home") next = 180;
-    else if (event.key === "End") next = 340;
+    if (event.key === "ArrowLeft") next = libraryWidth - LIBRARY_WIDTH.step;
+    else if (event.key === "ArrowRight") next = libraryWidth + LIBRARY_WIDTH.step;
+    else if (event.key === "Home") next = LIBRARY_WIDTH.min;
+    else if (event.key === "End") next = LIBRARY_WIDTH.max;
     else return;
     event.preventDefault();
     setLibraryVisible(true);
-    setLibraryWidth(Math.min(340, Math.max(180, next)));
+    setLibraryWidth(clampLibraryWidthForLayout(next));
   };
 
   /* ── Shared right rail (脉络 + 附加功能): one remembered width, one separator ── */
 
   const clampRightRailWidth = (width: number) =>
-    Math.min(RIGHT_RAIL_WIDTH.max, Math.max(RIGHT_RAIL_WIDTH.min, Math.round(width)));
+    clampRightRailWidthForLayout(width);
 
   const rightRailToastFor = (wasUtility: boolean) =>
     wasUtility
@@ -1710,7 +1886,7 @@ export default function App() {
         hideRightRailByGesture(wasUtility);
         return;
       }
-      setRightRailWidth(liveWidth);
+      setRightRailWidth(clampRightRailWidthForLayout(rawWidth));
     };
     const onPointerUp = (upEvent: PointerEvent) => {
       if (upEvent.pointerId !== pointerId) return;
@@ -1915,7 +2091,7 @@ export default function App() {
     }
   };
 
-  const openNotificationItem = (item: NotificationItem) => {
+  const openNotificationItem = (item: NotificationItem, trigger?: HTMLElement | null) => {
     setNotifications((previous) => previous.map((entry) => (entry.id === item.id ? { ...entry, unread: false } : entry)));
     if (backendEnabledRef.current && backendReadyRef.current) {
       void enqueueRuntime(() => backendMarkNotificationRead(item.id))
@@ -1924,23 +2100,73 @@ export default function App() {
           console.error("Unable to mark notification as read", error);
         });
     }
-    if (item.target === "filter:review") {
+    if (item.target.startsWith("patrol:")) {
+      // Runtime patrol notifications open a secondary detail dialog above the
+      // notification center; the center stays visible and keeps its state.
+      patrolTriggerRef.current =
+        trigger ??
+        (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      setPinnedPatrolNoticeId(item.id);
+      setPatrolDetail({
+        id: item.id,
+        title: item.title,
+        body: item.body,
+        kind: item.kind,
+        time: item.time,
+        run: item.patrolRun ?? null,
+      });
+      setModal("notifications");
+    } else if (item.target === "filter:review") {
       setModal(null);
       setReviewOnly(true);
       setReviewCategory(null);
       setLibraryVisible(true);
     } else if (item.target.startsWith("note:")) {
       const id = item.target.slice("note:".length);
-      if (notesRef.current[id]) openNote(id);
+      if (!notesRef.current[id]) {
+        toast("找不到这篇笔记，可能已归档或被删除");
+        return;
+      }
+      setModal(null);
+      openNote(id);
     } else if (item.target.startsWith("settings:")) {
       const target = item.target.slice("settings:".length);
-      if (target === "inspect" || target === "mcp" || target === "data" || target === "appearance") {
-        setSettingsTab(target);
+      if (
+        target === "inspect" ||
+        target === "mcp" ||
+        target === "data" ||
+        target === "appearance" ||
+        target === "graph" ||
+        target === "update"
+      ) {
+        setSettingsTab(target as SettingsTab);
+        setModal("settings");
+      } else {
+        toast("这个设置页面暂不可用");
       }
-      setModal("settings");
     } else {
-      setModal(null);
+      toast("这条通知没有可打开的内容");
     }
+  };
+
+  const closePatrolDetail = () => setPatrolDetail(null);
+
+  const changeNotificationFilter = (next: "all" | "unread") => {
+    setNotificationFilter(next);
+    setPinnedPatrolNoticeId(null);
+  };
+
+  const applyPatrolFilter = () => {
+    setPatrolDetail(null);
+    setPinnedPatrolNoticeId(null);
+    setModal(null);
+    setReviewOnly(true);
+    setReviewCategory(null);
+    setLibraryVisible(true);
+    toast("已在书库中筛选待复核笔记");
+    window.requestAnimationFrame(() => {
+      document.getElementById("workspaceFilterBtn")?.focus({ preventScroll: true });
+    });
   };
 
   const storeMetadata = (id: string, value: DocumentMetadata) => {
@@ -2510,9 +2736,8 @@ export default function App() {
     globalNoteStyle,
     activeNoteStyleOverrides,
   );
-  const rightRailValue = rightRailLiveWidth ?? rightRailWidth;
   const rightRailResizerLabel = utilityOpen ? "调整附加功能宽度" : "调整脉络宽度";
-  const rightRailResizerTitle = `拖拽${rightRailResizerLabel}；继续向右拖可隐藏，双击恢复默认宽度`;
+  const rightRailResizerTitle = `拖拽${rightRailResizerLabel}；继续向右拖可隐藏，双击恢复默认宽度（空间不足时取可用上限）`;
   const appStyle = {
     "--left-w": `${libraryWidth}px`,
     "--right-w": `${rightRailValue}px`,
@@ -2563,6 +2788,9 @@ export default function App() {
         onNewNote={() => createNote("drafts")}
         onCloseTabs={(ids) => closeTabs(ids)}
         onReorderTabs={(nextTabs) => setTabs(nextTabs)}
+        appVersion={effectiveVersion}
+        onCheckUpdates={updater.openCheck}
+        onOpenAbout={updater.openAbout}
       />
 
       <div className="workspace">
@@ -2687,12 +2915,12 @@ export default function App() {
           aria-valuemin={180}
           aria-valuemax={340}
           aria-valuenow={libraryWidth}
-          title="拖拽调整左栏宽度；继续向左拖可隐藏左栏，双击恢复默认宽度"
+          title="拖拽调整左栏宽度；继续向左拖可隐藏左栏，双击恢复默认宽度（空间不足时取可用上限）"
           onPointerDown={startLibraryResize}
           onKeyDown={handleLibraryResizeKey}
           onDoubleClick={() => {
             setLibraryVisible(true);
-            setLibraryWidth(220);
+            setLibraryWidth(LIBRARY_WIDTH.default);
           }}
         />
         <div
@@ -2711,7 +2939,10 @@ export default function App() {
           hidden={!effectiveContextOpen}
           onPointerDown={startRightRailResize}
           onKeyDown={handleRightRailResizeKey}
-          onDoubleClick={() => setRightRailWidth(RIGHT_RAIL_WIDTH.default)}
+          onDoubleClick={() => {
+            setRightRailLiveWidth(null);
+            setRightRailWidth(clampRightRailWidthForLayout(RIGHT_RAIL_WIDTH.default));
+          }}
         />
         {libraryResizeHint || rightRailResizeHint
           ? createPortal(
@@ -2751,11 +2982,26 @@ export default function App() {
         <NotificationsModal
           items={notifications}
           filter={notificationFilter}
-          onFilterChange={setNotificationFilter}
+          onFilterChange={changeNotificationFilter}
           onReadAll={markAllNotificationsRead}
           onClearRead={clearReadNotifications}
           onOpenItem={openNotificationItem}
           onClose={() => setModal(null)}
+          pinnedNoticeId={pinnedPatrolNoticeId}
+        />
+      ) : null}
+
+      {patrolDetail ? (
+        <PatrolDetailDialog
+          notice={patrolDetail}
+          run={
+            patrolDetail.run ??
+            runtimeInfo?.recentPatrol ??
+            (!backendEnabledRef.current ? DEMO_PATROL_RUN : null)
+          }
+          returnFocusTo={patrolTriggerRef.current}
+          onClose={closePatrolDetail}
+          onFilter={applyPatrolFilter}
         />
       ) : null}
 
@@ -2789,8 +3035,14 @@ export default function App() {
           graphPreferences={graphPreferences}
           onGraphPreferencesChange={changeGraphPreferences}
           trayAvailable={trayAvailable}
+          appVersion={effectiveVersion}
+          autoUpdate={updater.autoUpdate}
+          onToggleAutoUpdate={updater.toggleAutoUpdate}
         />
       ) : null}
+
+      <UpdateDialog controller={updater} />
+      <AboutDialog open={updater.aboutOpen} version={effectiveVersion} onClose={updater.closeAbout} />
 
       {modal === "search" ? (
         <SearchOverlay notes={notes} onClose={() => setModal(null)} onOpen={(id) => openNote(id)} />

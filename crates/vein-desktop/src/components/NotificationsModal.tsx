@@ -8,8 +8,9 @@ interface NotificationsModalProps {
   onFilterChange: (filter: "all" | "unread") => void;
   onReadAll: () => void;
   onClearRead?: () => void;
-  onOpenItem: (item: NotificationItem) => void;
+  onOpenItem: (item: NotificationItem, trigger?: HTMLElement | null) => void;
   onClose: () => void;
+  pinnedNoticeId?: string | null;
 }
 
 export function NotificationsModal({
@@ -20,6 +21,7 @@ export function NotificationsModal({
   onClearRead,
   onOpenItem,
   onClose,
+  pinnedNoticeId = null,
 }: NotificationsModalProps) {
   const [moreOpen, setMoreOpen] = useState(false);
   useEffect(() => {
@@ -32,7 +34,12 @@ export function NotificationsModal({
     return () => document.removeEventListener("pointerdown", close);
   }, [moreOpen]);
   const unread = items.filter((item) => item.unread).length;
-  const visible = filter === "unread" ? items.filter((item) => item.unread) : items;
+  // Keep the notice that opened a secondary patrol dialog mounted even after
+  // it becomes read, so closing that dialog can return focus to its button.
+  const visible =
+    filter === "unread"
+      ? items.filter((item) => item.unread || item.id === pinnedNoticeId)
+      : items;
   const groups = visible.reduce<Array<{ name: string; items: NotificationItem[] }>>((result, item) => {
     const existing = result.find((group) => group.name === item.group);
     if (existing) existing.items.push(item);
@@ -122,7 +129,7 @@ export function NotificationsModal({
                 <section className="notice-group" aria-label={`${group.name}的通知`} key={group.name}>
                   <span className="notice-group-label">{group.name}</span>
                   {group.items.map((item) => (
-                    <article className={`notice-item${item.unread ? " is-unread" : ""}`} key={item.id}>
+                    <article className={`notice-item${item.unread ? " is-unread" : ""}`} key={item.id} data-notice-id={item.id}>
                       <span className="notice-dot" aria-hidden="true" />
                       <div className="notice-body">
                         <div className="notice-meta">
@@ -132,7 +139,7 @@ export function NotificationsModal({
                         </div>
                         <h2>{item.title}</h2>
                         <p>{item.body}</p>
-                        <button className="quiet-link" type="button" onClick={() => onOpenItem(item)}>
+                        <button className="quiet-link" type="button" onClick={(event) => onOpenItem(item, event.currentTarget)}>
                           <span>{item.action}</span>
                           <Icon name="ic-tabler-chevron-right-outline" />
                         </button>

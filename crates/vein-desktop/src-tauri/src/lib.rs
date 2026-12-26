@@ -15,14 +15,15 @@ pub mod metadata_form;
 pub mod runtime_glue;
 pub mod security;
 pub mod session;
+pub mod updater;
 
 // The browse read model is UI-independent and lives in vein-core so non-GUI
 // consumers do not have to link Tauri/WebView2.
 pub use vein_core::browse;
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
@@ -44,6 +45,21 @@ pub const APP_VERSION: &str = env!("VEIN_APP_VERSION");
 /// ordinary `cargo build` / `cargo test`.
 pub const RELEASE_CHANNEL: &str = env!("VEIN_RELEASE_CHANNEL");
 
+/// Startup handshake between the single-instance callback and app setup.
+///
+/// The window is created hidden and the backend opens during setup. A second
+/// launch can arrive before setup finishes; it records the reveal request so
+/// setup can honor it once the backend and tray are ready.
+#[derive(Default)]
+struct StartupVisibility {
+    ready: AtomicBool,
+    show_requested: AtomicBool,
+}
+
+fn should_show_initial_window(hidden: bool, tray_ok: bool, show_requested: bool) -> bool {
+    !(hidden && tray_ok) || show_requested
+}
+
 /// Launch context and the single real local backend managed by the shell.
 /// Startup failures are retained as data so the UI can show its recoverable
 /// load-error state with the actual message instead of a fake demo error.
@@ -53,6 +69,7 @@ pub struct AppState {
     startup_error: Option<String>,
     default_vault: bool,
     tray_available: AtomicBool,
+    updates: Arc<updater::UpdateManager>,
 }
 
 impl AppState {
@@ -61,6 +78,11 @@ impl AppState {
             .config_dir
             .clone()
             .unwrap_or_else(|| vein_runtime::RuntimePaths::platform_default().config_dir);
+        let updates = Arc::new(updater::UpdateManager::new(
+            config_dir.clone(),
+            APP_VERSION,
+            RELEASE_CHANNEL,
+        ));
         match DesktopBackend::open(&args.vault, args.cache_dir.clone(), config_dir) {
             Ok(backend) => Self {
                 args,
@@ -68,6 +90,7 @@ impl AppState {
                 startup_error: None,
                 default_vault,
                 tray_available: AtomicBool::new(false),
+                updates,
             },
             Err(message) => Self {
                 args,
@@ -75,6 +98,7 @@ impl AppState {
                 startup_error: Some(message),
                 default_vault,
                 tray_available: AtomicBool::new(false),
+                updates,
             },
         }
     }
@@ -265,6 +289,44 @@ async fn runtime_set_stdio(
 }
 
 #[tauri::command]
+fn update_status(state: State<'_, AppState>) -> updater::UpdateStateDto {
+    state.updates.status()
+}
+
+#[tauri::command]
+async fn update_check(state: State<'_, AppState>) -> Result<updater::UpdateStateDto, String> {
+    let manager = Arc::clone(&state.updates);
+    tauri::async_runtime::spawn_blocking(move || manager.check())
+        .await
+        .map_err(|error| format!("更新检查任务失败：{error}"))
+}
+
+#[tauri::command]
+fn update_set_auto_update(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<updater::UpdateStateDto, String> {
+    state.updates.set_auto_update(enabled)
+}
+
+#[tauri::command]
+fn update_start_download(state: State<'_, AppState>) -> Result<updater::UpdateStateDto, String> {
+    state.updates.start_download()
+}
+
+#[tauri::command]
+fn update_cancel_download(state: State<'_, AppState>) -> updater::UpdateStateDto {
+    state.updates.cancel_download()
+}
+
+#[tauri::command]
+fn update_install(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.updates.launch_installer()?;
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
 fn window_minimize(window: WebviewWindow) -> Result<(), String> {
     window
         .minimize()
@@ -441,10 +503,24 @@ async fn open_runtime_config(state: State<'_, AppState>) -> Result<String, Strin
 /// Start the Tauri runtime. Keeping this separate from `main` makes argument
 /// handling testable without creating a native window.
 pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
-    let state = AppState::open(cli, default_vault);
     let app = tauri::Builder::default()
-        .manage(state)
-        .setup(|app| {
+        // Register first so a repeated launch is stopped before app setup can
+        // open a backend or create a webview/tray icon. The running instance
+        // brings its existing main window back to the user instead.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            let startup = app.state::<StartupVisibility>();
+            startup.show_requested.store(true, Ordering::SeqCst);
+            if startup.ready.load(Ordering::SeqCst) {
+                show_main_window(app);
+            }
+        }))
+        .manage(StartupVisibility::default())
+        .setup(move |app| {
+            // Plugin setup runs before this hook, so a secondary launch exits
+            // without starting HTTP/patrol/watchers or touching vault state.
+            let state = AppState::open(cli, default_vault);
+            let hidden_start = state.args.hidden;
+            app.manage(state);
             let tray_ok = match setup_tray(app.handle()) {
                 Ok(()) => true,
                 Err(error) => {
@@ -457,9 +533,18 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
             }
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_title(APP_NAME);
-                if app.state::<AppState>().args.hidden && tray_ok {
-                    let _ = window.hide();
-                }
+            }
+            let startup = app.state::<StartupVisibility>();
+            // Publish readiness before reading the flag: a request arriving
+            // after this point shows the window from the callback directly,
+            // while an earlier one is consumed here.
+            startup.ready.store(true, Ordering::SeqCst);
+            if should_show_initial_window(
+                hidden_start,
+                tray_ok,
+                startup.show_requested.load(Ordering::SeqCst),
+            ) {
+                show_main_window(app.handle());
             }
             Ok(())
         })
@@ -490,7 +575,13 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
             runtime_mark_all_notifications_read,
             runtime_clear_read_notifications,
             runtime_rebuild_index,
-            runtime_set_stdio
+            runtime_set_stdio,
+            update_status,
+            update_check,
+            update_set_auto_update,
+            update_start_download,
+            update_cancel_download,
+            update_install
         ])
         .build(tauri::generate_context!())
         .map_err(|error| format!("启动知脉桌面窗口失败：{error}"))?;
@@ -504,4 +595,22 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_show_initial_window;
+
+    #[test]
+    fn normal_launch_always_shows_the_window_after_setup() {
+        assert!(should_show_initial_window(false, true, false));
+        assert!(should_show_initial_window(false, false, false));
+    }
+
+    #[test]
+    fn hidden_autostart_stays_in_tray_unless_a_launch_requested_it() {
+        assert!(!should_show_initial_window(true, true, false));
+        assert!(should_show_initial_window(true, true, true));
+        assert!(should_show_initial_window(true, false, false));
+    }
 }

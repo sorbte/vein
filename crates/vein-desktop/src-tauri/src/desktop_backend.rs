@@ -129,6 +129,8 @@ pub struct RuntimeNotification {
     pub action: String,
     pub target: String,
     pub unread: bool,
+    #[serde(default)]
+    pub patrol_run: Option<PatrolRun>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -363,10 +365,14 @@ fn wire_from_read(read: &ReadResult) -> Result<WireNote, String> {
 
 fn ui_target(target: NavigationTarget) -> String {
     match target {
-        NavigationTarget::ReviewDue | NavigationTarget::Expired => "filter:review".to_string(),
-        NavigationTarget::BrokenLink => "filter:review".to_string(),
-        NavigationTarget::IndexIssue => "settings:data".to_string(),
-        NavigationTarget::Other => "settings:inspect".to_string(),
+        // Runtime patrol notifications always open the secondary patrol detail
+        // dialog over the notification center; the detail dialog presents the
+        // findings and its single "笔记筛选" action performs any library filter.
+        NavigationTarget::ReviewDue | NavigationTarget::Expired | NavigationTarget::BrokenLink => {
+            "patrol:review".to_string()
+        }
+        NavigationTarget::IndexIssue => "patrol:data".to_string(),
+        NavigationTarget::Other => "patrol:inspect".to_string(),
     }
 }
 
@@ -385,6 +391,7 @@ fn wire_notification(item: &InAppNotification) -> RuntimeNotification {
         action: "查看".to_string(),
         target: ui_target(item.target),
         unread: !item.read,
+        patrol_run: item.run.clone(),
     }
 }
 
@@ -1251,5 +1258,48 @@ impl DesktopBackend {
 
     pub fn shutdown(&mut self) {
         self.runtime.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_patrol_targets_use_secondary_detail_prefix() {
+        assert_eq!(ui_target(NavigationTarget::ReviewDue), "patrol:review");
+        assert_eq!(ui_target(NavigationTarget::Expired), "patrol:review");
+        assert_eq!(ui_target(NavigationTarget::BrokenLink), "patrol:review");
+        assert_eq!(ui_target(NavigationTarget::IndexIssue), "patrol:data");
+        assert_eq!(ui_target(NavigationTarget::Other), "patrol:inspect");
+    }
+
+    #[test]
+    fn runtime_notification_keeps_its_own_patrol_run_snapshot() {
+        let now = Utc::now();
+        let run = PatrolRun {
+            id: "run-older".to_string(),
+            started_at: now,
+            finished_at: now,
+            findings: Vec::new(),
+            new_findings: 0,
+            total_findings: 0,
+            summary: "巡检完成：未发现问题。".to_string(),
+            notified_system: false,
+            system_notification_error: None,
+        };
+        let item = InAppNotification {
+            id: "notice-1".to_string(),
+            created_at: now,
+            title: "巡检发现 1 个新问题".to_string(),
+            body: "summary".to_string(),
+            read: false,
+            target: NavigationTarget::ReviewDue,
+            run: Some(run),
+        };
+        let wire = wire_notification(&item);
+        assert_eq!(wire.target, "patrol:review");
+        assert_eq!(wire.action, "查看");
+        assert_eq!(wire.patrol_run.unwrap().id, "run-older");
     }
 }

@@ -25,7 +25,7 @@ import {
   type NoteStylePatch,
 } from "../lib/noteStyle";
 
-export type SettingsTab = "mcp" | "inspect" | "data" | "graph" | "appearance";
+export type SettingsTab = "mcp" | "inspect" | "data" | "graph" | "appearance" | "update";
 
 interface SettingsModalProps {
   tab: SettingsTab;
@@ -52,6 +52,9 @@ interface SettingsModalProps {
   onRunPatrolNow?: () => Promise<RuntimeSnapshot>;
   onRebuildIndex?: () => Promise<RuntimeSnapshot>;
   trayAvailable?: boolean;
+  appVersion?: string;
+  autoUpdate?: boolean;
+  onToggleAutoUpdate?: () => void;
 }
 
 type StdioMode = "read-only" | "create-only" | "read-write";
@@ -109,6 +112,7 @@ const NAV: Array<{ id: SettingsTab; label: string; icon: string }> = [
   { id: "data", label: "数据与索引", icon: "ic-tabler-file-search-outline" },
   { id: "graph", label: "图谱", icon: "ic-tabler-share-outline" },
   { id: "appearance", label: "外观", icon: "ic-tabler-palette-outline" },
+  { id: "update", label: "更新与关于", icon: "ic-tabler-download-outline" },
 ];
 
 const STDIO_MODE_OPTIONS: SettingsSelectOption[] = [
@@ -301,6 +305,9 @@ export function SettingsModal({
   onRunPatrolNow,
   onRebuildIndex,
   trayAvailable = false,
+  appVersion = "0.1.0",
+  autoUpdate = false,
+  onToggleAutoUpdate,
 }: SettingsModalProps) {
   const [stdio, setStdio] = useState(false);
   const [stdioMode, setStdioMode] = useState<StdioMode>("read-write");
@@ -1739,6 +1746,41 @@ export function SettingsModal({
                   </div>
                 </div>
                 <p className="settings-footnote settings-footnote-block">全局默认用于未单独调整的项目；在「附加功能」里调过的项目以单篇为准，不影响其他笔记。</p>
+              </section>
+            ) : null}
+
+            {tab === "update" ? (
+              <section className="settings-panel" data-settings-panel="update" aria-label="更新与关于设置">
+                <div className="settings-panel-head">
+                  <h2 className="settings-panel-title">更新与关于</h2>
+                  <span className="settings-state">预览版</span>
+                </div>
+                <p className="settings-section-label">更新设置</p>
+                <div className="settings-card">
+                  <div className="setting-row setting-row-last">
+                    <div className="setting-copy">
+                      <h3>自动更新</h3>
+                      <p>自动检查并下载新版本；安装或重启前仍会向你确认。</p>
+                    </div>
+                    <Switch
+                      checked={autoUpdate}
+                      label="自动更新"
+                      onToggle={() => onToggleAutoUpdate?.()}
+                    />
+                  </div>
+                </div>
+                <p className="settings-section-label">关于</p>
+                <div className="settings-card">
+                  <div className="setting-row setting-row-last update-about-row">
+                    <div className="setting-copy">
+                      <h3>版本号</h3>
+                    </div>
+                    <span className="update-about-version">v{appVersion}</span>
+                  </div>
+                </div>
+                <p className="settings-footnote settings-footnote-block">
+                  预览版更新来自官方 GitHub Releases；下载完成后校验安装包的 SHA-256。安装或重启前始终由你确认。
+                </p>
               </section>
             ) : null}
           </div>

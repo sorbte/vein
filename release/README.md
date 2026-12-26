@@ -47,12 +47,12 @@ node scripts/package-desktop.mjs preview --dry-run
 - 读取 `release/preview.json`，只校验版本/可选 dry-run，不写版本文件。
 - 输出 `target/package/preview/vein-desktop-<version>-windows-x64.zip` 与同目录暂存文件；包内有 `README.txt`、机器可读 `release.json`（英文标签）、`SHA256SUMS.txt`、品牌资源和可执行文件。
 - `production`/`stable` 参数会被明确拒绝。
-- 不生成安装器，也不签名、公证或配置自动更新。
+- 不生成安装器，也不签名或公证；打包脚本本身不执行更新，便携包内的应用仍可通过官方 GitHub Releases 检查并下载更新安装包。
 
 ## 签名与预览边界
 
-- 所有预览产物都**未进行代码签名、公证或自动更新**；Windows SmartScreen 与 macOS Gatekeeper 可能提示风险。
+- 所有预览产物都**未进行代码签名或公证**；Windows SmartScreen 与 macOS Gatekeeper 可能提示风险。应用内更新从官方 GitHub Releases 下载并通过 `SHA256SUMS.txt` 校验 SHA-256，但安装始终由用户确认，不静默安装或重启。
 - 这是开发调试阶段的预览版，不代表生产发布；功能、数据格式、性能与接口都可能变化。
-- 发布说明必须保留未签名/未公证/无自动更新、真实库未验收、三端原生体验差异等限制，不得改称正式版或生产版。
+- 发布说明必须保留未签名/未公证、无静默自动安装/重启、真实库未验收、三端原生体验差异等限制，不得改称正式版或生产版。
 - 发布前必须通过 `.github/workflows/ci.yml` 的三平台 Rust 检查、前端检查与三平台浏览器回归，并由标签流水线完成三端原生构建。
 - 下载与校验只使用 [GitHub Releases](https://github.com/sorbte/vein/releases) 的 Pre-release 资产与 `SHA256SUMS.txt`。

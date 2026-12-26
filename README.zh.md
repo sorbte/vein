@@ -18,19 +18,19 @@
 
 ## 当前状态
 
-- 当前公开预览版为 **`0.1.0-preview.8`**。项目仍在开发调试阶段，**只发布 preview 渠道预览版，不提供生产版/正式版**；预览版的功能、数据格式和接口仍可能调整，升级前请备份 vault。
-- 预览产物**未进行代码签名或公证，也不包含自动更新**。Windows SmartScreen 或 macOS Gatekeeper 可能拦截首次启动；macOS 上可在“系统设置 → 隐私与安全性”中允许打开，具体提示随系统版本而异，不保证所有环境都能放行。
+- 当前公开预览版为 **`0.1.0-preview.9`**。项目仍在开发调试阶段，**只发布 preview 渠道预览版，不提供生产版/正式版**；预览版的功能、数据格式和接口仍可能调整，升级前请备份 vault。
+- 预览产物**未进行代码签名或公证**。Windows SmartScreen 或 macOS Gatekeeper 可能拦截首次启动；macOS 上可在“系统设置 → 隐私与安全性”中允许打开，具体提示随系统版本而异，不保证所有环境都能放行。应用可手动或自动（默认关闭）检查官方 GitHub Releases，在后台下载对应平台安装包并按 `SHA256SUMS.txt` 校验 SHA-256；安装或重启始终需要你确认，不会静默执行。
 - 当前版本不包含遥测或云同步，应用不会主动上传笔记。
 
 ### 下载
 
-请从 [GitHub Releases](https://github.com/sorbte/vein/releases) 获取预览版（GitHub Pre-release，英文标题 `Vein <version> · Preview`）。`0.1.0-preview.8` 的构建产物名称如下，**实际可用资产以 Releases 页面为准**；发布页同时提供 `SHA256SUMS.txt`，下载后请核对。
+请从 [GitHub Releases](https://github.com/sorbte/vein/releases) 获取预览版（GitHub Pre-release，英文标题 `Vein <version> · Preview`）。`0.1.0-preview.9` 的构建产物名称如下，**实际可用资产以 Releases 页面为准**；发布页同时提供 `SHA256SUMS.txt`，下载后请核对。
 
 | 平台 | 预期文件 | 说明 |
 |---|---|---|
-| Windows x64 | `vein-0.1.0-preview.8-windows-x64-setup.exe` | NSIS 安装器；运行需要 WebView2 Runtime（Windows 11 通常已内置） |
-| Linux x64 | `vein-0.1.0-preview.8-linux-x64.deb` | Debian/Ubuntu 系安装包；需要系统提供 WebKitGTK 运行环境 |
-| macOS（Intel 与 Apple Silicon） | `vein-0.1.0-preview.8-macos-universal.dmg` | 通用应用镜像；未签名、未公证 |
+| Windows x64 | `vein-0.1.0-preview.9-windows-x64-setup.exe` | NSIS 安装器；运行需要 WebView2 Runtime（Windows 11 通常已内置） |
+| Linux x64 | `vein-0.1.0-preview.9-linux-x64.deb` | Debian/Ubuntu 系安装包；需要系统提供 WebKitGTK 运行环境 |
+| macOS（Intel 与 Apple Silicon） | `vein-0.1.0-preview.9-macos-universal.dmg` | 通用应用镜像；未签名、未公证 |
 
 这是开发调试阶段的预览版，不是生产/正式版本：请先备份已有知识库，不要把它当作唯一副本。未签名应用的启动提示不代表文件已被验证，请只使用官方发布页的产物并核对校验值。
 
@@ -59,7 +59,8 @@
 ### 本地运行
 
 - 只读后台巡检（待复核/过期/信任失效、断链/索引健康）、应用内通知中心、系统通知、系统托盘驻留与开机自启；可手动立即运行巡检。
-- 设置与巡检状态保存在本机用户配置目录；HTTP/HTTPS 的令牌与 TLS 材料只保存在桌面配置中，不写入 vault。
+- 顶栏“…”应用菜单提供检查更新与简洁的“关于知脉”；巡检通知的“查看”打开通知中心上方的二级巡检详情，本次发现统一提供“笔记筛选”；预览版更新已下载并通过 SHA-256 校验后仍由用户确认安装或重启。
+- 设置、巡检状态与更新状态保存在本机用户配置目录；HTTP/HTTPS 的令牌与 TLS 材料只保存在桌面配置中，不写入 vault。
 - 定时巡检不会修改笔记、不会自动核实或信任，也不会调用 AI。默认关闭窗口即退出并停止 HTTP 与巡检等后台服务；只有开启“关闭窗口时驻留系统托盘”且托盘可用时，关窗才隐藏并继续保持后台服务。显式退出始终会停止全部后台服务。
 
 ## 工作方式

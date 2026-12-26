@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { Icon, TabCloseIcon } from "./Icon";
+import { AppMenuButton } from "./UpdateCenter";
 import {
   POPUP_CLOSED,
   placePopup,
@@ -34,6 +35,9 @@ interface TitleBarProps {
   onNewNote?: () => void;
   onCloseTabs?: (ids: string[]) => void;
   onReorderTabs?: (tabs: string[]) => void;
+  appVersion?: string;
+  onCheckUpdates?: () => void;
+  onOpenAbout?: () => void;
 }
 
 function isBlank(id: string) {
@@ -59,6 +63,9 @@ export function TitleBar({
   onNewNote,
   onCloseTabs,
   onReorderTabs,
+  appVersion = "0.1.0",
+  onCheckUpdates,
+  onOpenAbout,
 }: TitleBarProps) {
   const desktop = inDesktopShell();
   const [maximized, setMaximized] = useState(false);
@@ -216,6 +223,13 @@ export function TitleBar({
           <Icon name="ic-tabler-bell-outline" />
           <span className="nav-unread" aria-hidden="true" hidden={unreadCount === 0} />
         </button>
+        {onCheckUpdates && onOpenAbout ? (
+          <AppMenuButton
+            version={appVersion}
+            onCheckUpdates={onCheckUpdates}
+            onOpenAbout={onOpenAbout}
+          />
+        ) : null}
       </div>
 
       <div

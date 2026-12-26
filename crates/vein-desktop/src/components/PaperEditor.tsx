@@ -1,21 +1,32 @@
 import {
+  Fragment,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
   type ClipboardEvent as ReactClipboardEvent,
+  type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type UIEvent as ReactUIEvent,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { Icon } from "./Icon";
 import { Editable } from "./Editable";
 import { UtilityPane } from "./UtilityPane";
 import type { NoteStyle, NoteStyleField, NoteStylePatch } from "../lib/noteStyle";
+import {
+  TOOLBAR_OVERFLOW_GROUPS,
+  chooseToolbarOverflow,
+  outlineMarqueeTiming,
+  overflowMenuPlacement,
+  overflowedToolbarTools,
+  type ToolbarToolId,
+} from "../lib/editorLayout";
 import {
   placePopup,
   pointAnchor,
@@ -834,10 +845,8 @@ export function PaperEditor({
   const [linkSelected, setLinkSelected] = useState(-1);
   const [linkSuggestionOpen, setLinkSuggestionOpen] = useState(false);
   const [overflowOpen, setOverflowOpen] = useState(false);
-  const [overflowPosition, setOverflowPosition] = useState({ left: 0, top: 0 });
-  const [compactToolbar, setCompactToolbar] = useState(
-    () => typeof window !== "undefined" && window.matchMedia("(max-width: 1340px)").matches,
-  );
+  const [overflowPosition, setOverflowPosition] = useState({ left: 0, top: 0, maxHeight: 0 });
+  const [overflowCount, setOverflowCount] = useState(0);
   const [slash, setSlash] = useState<SlashState | null>(null);
   const [wiki, setWiki] = useState<WikiState | null>(null);
   const [codeOptions, setCodeOptions] = useState<CodeOptionsState | null>(null);
@@ -854,6 +863,10 @@ export function PaperEditor({
   const [customSelection, setCustomSelection] = useState(false);
 
   const toolbarRef = useRef<HTMLDivElement>(null);
+  const overflowBtnRef = useRef<HTMLButtonElement>(null);
+  const repositionOverflowMenuRef = useRef<(sync?: boolean) => void>(() => {});
+  const blockPickerRef = useRef<HTMLButtonElement>(null);
+  const headingPickerRef = useRef<HTMLButtonElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const blocksRef = useRef<HTMLDivElement>(null);
   const linkInputRef = useRef<HTMLInputElement>(null);
@@ -865,6 +878,104 @@ export function PaperEditor({
   const noteRef = useRef(note);
   const allNotesRef = useRef(allNotes);
   const activeTableCellRef = useRef<{ blockId: string; row: number; col: number } | null>(null);
+  const outlineListRef = useRef<HTMLElement>(null);
+  const outlineMarqueeFramesRef = useRef(new Map<HTMLElement, number>());
+  const outlineLabelTextRef = useRef(new Map<string, string>());
+
+  // The outline stays single-line with an ellipsis at rest. Only a row that
+  // hides more than 8px travels, at the library title's 30px/s, and only while
+  // hovered or keyboard-focused. A pending frame is cancelled when the row
+  // leaves, its rail changes width, or the component unmounts.
+  const restOutlineMarquee = (item: HTMLElement | null) => {
+    if (!item) return;
+    const pending = outlineMarqueeFramesRef.current.get(item);
+    if (pending !== undefined) {
+      window.cancelAnimationFrame(pending);
+      outlineMarqueeFramesRef.current.delete(item);
+    }
+    delete item.dataset.marquee;
+    item.style.removeProperty("--note-marquee-range");
+    item.style.removeProperty("--note-marquee-duration");
+  };
+
+  const startOutlineMarquee = (
+    item: HTMLElement | null,
+    { force = false }: { force?: boolean } = {},
+  ) => {
+    if (!item?.isConnected || item.dataset.marquee !== undefined) return;
+    if (outlineMarqueeFramesRef.current.has(item)) return;
+    const frame = window.requestAnimationFrame(() => {
+      outlineMarqueeFramesRef.current.delete(item);
+      if (!item.isConnected) return;
+      if (!(force || item.matches(":hover") || item.matches(":focus-visible"))) return;
+      if (item.dataset.marquee !== undefined) return;
+      const label = item.querySelector<HTMLElement>(".outline-item-label");
+      if (!label) return;
+      const timing = outlineMarqueeTiming(label.scrollWidth, label.clientWidth);
+      if (!timing) return;
+      item.style.setProperty("--note-marquee-range", `${timing.range}px`);
+      item.style.setProperty("--note-marquee-duration", `${timing.durationMs}ms`);
+      item.dataset.marquee = "";
+    });
+    outlineMarqueeFramesRef.current.set(item, frame);
+  };
+
+  const refreshOutlineMarquees = () => {
+    const list = outlineListRef.current;
+    if (!list) return;
+    list.querySelectorAll<HTMLElement>(".outline-item").forEach((item) => {
+      const stillRevealed = item.matches(":hover") || item.matches(":focus-visible");
+      if (!stillRevealed && item.dataset.marquee === undefined) return;
+      restOutlineMarquee(item);
+      if (stillRevealed) startOutlineMarquee(item, { force: true });
+    });
+  };
+
+  // React owns the label text; restart a live marquee only when that text
+  // actually changed (e.g. editing a heading), not on unrelated re-renders.
+  useLayoutEffect(() => {
+    const list = outlineListRef.current;
+    const nextLabels = new Map<string, string>();
+    list?.querySelectorAll<HTMLElement>(".outline-item").forEach((item) => {
+      const target = item.dataset.target;
+      if (!target) return;
+      const travel = item.querySelector<HTMLElement>(".outline-item-travel");
+      const text = travel?.textContent ?? "";
+      nextLabels.set(target, text);
+      const previous = outlineLabelTextRef.current.get(target);
+      if (previous !== undefined && previous !== text) {
+        restOutlineMarquee(item);
+        startOutlineMarquee(item);
+      }
+    });
+    outlineLabelTextRef.current = nextLabels;
+  });
+
+  useEffect(() => {
+    const list = outlineListRef.current;
+    if (!list || typeof ResizeObserver !== "function") return;
+    let lastWidth = list.clientWidth;
+    const observer = new ResizeObserver(() => {
+      const width = list.clientWidth;
+      if (width === lastWidth) return;
+      lastWidth = width;
+      refreshOutlineMarquees();
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+    // The observer uses the mount-time helper closures, which only touch refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(
+    () => () => {
+      for (const frame of outlineMarqueeFramesRef.current.values()) {
+        window.cancelAnimationFrame(frame);
+      }
+      outlineMarqueeFramesRef.current.clear();
+    },
+    [],
+  );
 
   // The title is an uncontrolled contentEditable. External renames (the tree
   // or「重命名 / 移动」) change note.title in App state without changing this
@@ -4210,7 +4321,7 @@ export function PaperEditor({
         setBlockMenuOpen(false);
       }
       if (headingMenuOpen && !target.closest(".editor-heading-group")) setHeadingMenuOpen(false);
-      if (overflowOpen && !target.closest(".desktop-overflow-btn") && !target.closest("#toolbarMoreMenu")) {
+      if (overflowOpen && !target.closest(".editor-overflow-btn") && !target.closest("#toolbarMoreMenu")) {
         setOverflowOpen(false);
       }
       if (moreOpen && !target.closest("#moreBtn") && !target.closest("#moreMenu")) setMoreOpen(false);
@@ -4280,23 +4391,105 @@ export function PaperEditor({
     };
   }, []);
 
-  useEffect(() => {
-    const media = window.matchMedia("(max-width: 1340px)");
-    const sync = () => setCompactToolbar(media.matches);
-    sync();
-    media.addEventListener("change", sync);
-    window.addEventListener("resize", sync);
-    return () => {
-      media.removeEventListener("change", sync);
-      window.removeEventListener("resize", sync);
+  const placeOverflowMenu = (button: HTMLElement, sync = false) => {
+    const rect = button.getBoundingClientRect();
+    const next = overflowMenuPlacement(
+      { right: rect.right, bottom: rect.bottom },
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+    const update = () =>
+      setOverflowPosition((previous) =>
+        previous.left === next.left &&
+        previous.top === next.top &&
+        previous.maxHeight === next.maxHeight
+          ? previous
+          : next,
+      );
+    if (sync) flushSync(update);
+    else update();
+  };
+
+  const repositionOverflowMenu = (sync = false) => {
+    if (mode !== "edit" || !overflowOpen || overflowCount === 0) return;
+    const button = overflowBtnRef.current;
+    if (button) placeOverflowMenu(button, sync);
+  };
+  repositionOverflowMenuRef.current = repositionOverflowMenu;
+
+  const recomputeToolbarOverflow = useCallback((sync = false) => {
+    if (mode !== "edit") return;
+    const toolbar = toolbarRef.current;
+    const blockPicker = blockPickerRef.current;
+    const headingPicker = headingPickerRef.current;
+    if (!toolbar || !blockPicker || !headingPicker) return;
+    const availableWidth = toolbar.clientWidth;
+    const widths = {
+      blockPicker: blockPicker.getBoundingClientRect().width,
+      headingPicker: headingPicker.getBoundingClientRect().width,
     };
-  }, []);
+    if (availableWidth <= 0 || widths.blockPicker <= 0 || widths.headingPicker <= 0) return;
+    const next = chooseToolbarOverflow(availableWidth, widths).overflowCount;
+    const update = () => setOverflowCount((previous) => (previous === next ? previous : next));
+    // The workspace grid animates its rail widths, so the toolbar can shrink
+    // between React renders. A ResizeObserver must flush the new overflow
+    // synchronously before the browser paints that intermediate frame.
+    if (sync) {
+      flushSync(update);
+      repositionOverflowMenuRef.current(true);
+    } else {
+      update();
+    }
+  }, [mode]);
+
+  // Re-evaluate after every render before paint: block labels, action widths
+  // and the rail-driven paper width can all change the trailing overflow.
+  useLayoutEffect(() => {
+    if (mode !== "edit") {
+      setOverflowCount(0);
+      setOverflowOpen(false);
+      return;
+    }
+    recomputeToolbarOverflow();
+  });
+
+  // The trigger moves when a rail is dragged or its width is changed with the
+  // keyboard. Keep the open menu right-aligned below it and inside the
+  // viewport on every render, not only when the window itself resizes.
+  useLayoutEffect(() => {
+    repositionOverflowMenuRef.current();
+  });
+
+  useEffect(() => {
+    const toolbar = toolbarRef.current;
+    if (!toolbar || typeof ResizeObserver !== "function") return;
+    let cancelled = false;
+    const syncOverflow = () => recomputeToolbarOverflow(true);
+    const observer = new ResizeObserver(syncOverflow);
+    observer.observe(toolbar);
+    window.addEventListener("resize", syncOverflow);
+    if (document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (!cancelled) recomputeToolbarOverflow();
+      });
+    }
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+      window.removeEventListener("resize", syncOverflow);
+    };
+  }, [recomputeToolbarOverflow]);
 
   // The nested table picker is a child of the overflow menu; unmount it with
   // its parent whenever the menu closes through any path (item, Esc, outside).
   useEffect(() => {
-    if (!overflowOpen && tableSizePicker?.nested) setTableSizePicker(null);
-  }, [overflowOpen, tableSizePicker]);
+    if (tableSizePicker?.nested && (!overflowOpen || overflowCount < 2)) {
+      setTableSizePicker(null);
+    }
+  }, [overflowOpen, overflowCount, tableSizePicker]);
+
+  useEffect(() => {
+    if (overflowOpen && overflowCount === 0) setOverflowOpen(false);
+  }, [overflowCount, overflowOpen]);
 
   useEffect(() => {
     const hideForScroll = () => {
@@ -4502,6 +4695,262 @@ export function PaperEditor({
     if (focus) commitBlocks(base, next, focus);
   }
 
+  const overflowedToolIds = overflowedToolbarTools(overflowCount);
+  const usesOverflow = overflowCount > 0;
+  const visibleToolCount = (groupIndex: number) =>
+    TOOLBAR_OVERFLOW_GROUPS[groupIndex].tools.filter((id) => !overflowedToolIds.has(id)).length;
+  const historyToolCount = visibleToolCount(0);
+  const formatToolCount = visibleToolCount(1);
+  const toolbarButtonVisible = (id: ToolbarToolId, inOverflow: boolean) =>
+    inOverflow === overflowedToolIds.has(id);
+  const runToolbarAction = (action: () => void, inOverflow: boolean) => {
+    if (inOverflow) setOverflowOpen(false);
+    action();
+  };
+
+  const renderHistoryButtons = (inOverflow: boolean) => {
+    const tools: {
+      id: ToolbarToolId;
+      label: string;
+      icon: string;
+      title: string;
+      disabled: boolean;
+      action: () => void;
+      preventMouseDown?: boolean;
+    }[] = [
+      {
+        id: "undo",
+        label: "撤销",
+        icon: "ic-tabler-arrow-back-up-outline",
+        title: "撤销 (Ctrl+Z)",
+        disabled: !historyState.canUndo,
+        action: () => applyHistory("undo"),
+      },
+      {
+        id: "redo",
+        label: "重做",
+        icon: "ic-tabler-arrow-forward-up-outline",
+        title: "重做 (Ctrl+Shift+Z)",
+        disabled: !historyState.canRedo,
+        action: () => applyHistory("redo"),
+      },
+      {
+        id: "clearFormat",
+        label: "清除格式",
+        icon: "ic-tabler-clear-formatting-outline",
+        title: "清除所选文字或当前块的字符格式",
+        disabled: false,
+        action: () => runInline("clear"),
+        preventMouseDown: true,
+      },
+    ];
+    return tools
+      .filter((tool) => toolbarButtonVisible(tool.id, inOverflow))
+      .map((tool) => (
+        <button
+          key={tool.id}
+          data-tool-id={tool.id}
+          className="editor-tool-button editor-icon-button"
+          type="button"
+          aria-label={tool.label}
+          title={inOverflow ? undefined : tool.title}
+          disabled={tool.disabled}
+          onMouseDown={tool.preventMouseDown ? (event) => event.preventDefault() : undefined}
+          onClick={() => runToolbarAction(tool.action, inOverflow)}
+        >
+          <Icon name={tool.icon} />
+        </button>
+      ));
+  };
+
+  const renderFormatButtons = (inOverflow: boolean) => {
+    const tools = [
+      ["bold", "粗体", "ic-tabler-bold-outline", "Ctrl+B"],
+      ["italic", "斜体", "ic-tabler-italic-outline", "Ctrl+I"],
+      ["strike", "删除线", "ic-tabler-strikethrough-outline", "Ctrl+Shift+X"],
+      ["code", "行内代码", "ic-tabler-code-outline", "Ctrl+`"],
+    ] as const;
+    return tools
+      .filter(([format]) => toolbarButtonVisible(format, inOverflow))
+      .map(([format, label, icon, shortcut]) => (
+        <button
+          key={format}
+          data-tool-id={format}
+          className="editor-tool-button editor-icon-button"
+          type="button"
+          aria-label={label}
+          aria-pressed={pressedForToolbar[format]}
+          title={inOverflow ? undefined : `${label} (${shortcut})`}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => runToolbarAction(() => runInline(format), inOverflow)}
+        >
+          <Icon name={icon} />
+        </button>
+      ));
+  };
+
+  const renderHeadingQuickButtons = (inOverflow: boolean) => {
+    const tools: {
+      id: ToolbarToolId;
+      label: string;
+      icon: string;
+      title: string;
+      pressed: boolean;
+    }[] = [
+      {
+        id: "quote",
+        label: "引用",
+        icon: "ic-tabler-blockquote-outline",
+        title: "转为引用（再点一次回到正文）",
+        pressed: activeBlock?.type === "quote",
+      },
+      {
+        id: "tasks",
+        label: "待办列表",
+        icon: "ic-tabler-list-check-outline",
+        title: "转为待办列表（再点一次回到正文）",
+        pressed: activeBlock?.type === "tasks",
+      },
+      {
+        id: "ul",
+        label: "无序列表",
+        icon: "ic-tabler-list-outline",
+        title: "转为无序列表（再点一次回到正文）",
+        pressed: activeBlock?.type === "list" && !activeBlock.ordered,
+      },
+      {
+        id: "ol",
+        label: "有序列表",
+        icon: "ic-tabler-list-numbers-outline",
+        title: "转为有序列表（再点一次回到正文）",
+        pressed: activeBlock?.type === "list" && activeBlock.ordered,
+      },
+    ];
+    return tools
+      .filter((tool) => toolbarButtonVisible(tool.id, inOverflow))
+      .map((tool) => (
+        <button
+          key={tool.id}
+          data-tool-id={tool.id}
+          className="editor-tool-button editor-icon-button"
+          type="button"
+          aria-label={tool.label}
+          aria-pressed={tool.pressed}
+          title={inOverflow ? undefined : tool.title}
+          disabled={!activeBlock || structuralLock}
+          onClick={() =>
+            runToolbarAction(
+              () => applyTransform(tool.id as BlockTransform, true),
+              inOverflow,
+            )
+          }
+        >
+          <Icon name={tool.icon} />
+        </button>
+      ));
+  };
+
+  const renderInsertMovableButtons = (inOverflow: boolean) => (
+    <>
+      {toolbarButtonVisible("insertTable", inOverflow) ? (
+        <button
+          key="insertTable"
+          data-tool-id="insertTable"
+          className="editor-tool-button editor-icon-button"
+          id="insertTableBtn"
+          type="button"
+          aria-label="插入表格"
+          title={inOverflow ? undefined : "插入表格"}
+          aria-haspopup="dialog"
+          aria-controls="tableSizePicker"
+          aria-expanded={
+            inOverflow
+              ? Boolean(overflowOpen && tableSizePicker?.nested)
+              : Boolean(tableSizePicker)
+          }
+          onClick={(event) => {
+            if (inOverflow) toggleTableSizePicker(event.currentTarget, { nested: true });
+            else toggleTableSizePicker(event.currentTarget);
+          }}
+          onKeyDown={
+            inOverflow
+              ? (event) => {
+                  if (event.key !== "ArrowRight" || tableSizePicker?.nested) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  openTableSizePicker(event.currentTarget, { nested: true });
+                }
+              : undefined
+          }
+        >
+          <Icon name="ic-tabler-table-outline" />
+        </button>
+      ) : null}
+      {toolbarButtonVisible("insertDivider", inOverflow) ? (
+        <button
+          key="insertDivider"
+          data-tool-id="insertDivider"
+          className="editor-tool-button editor-icon-button"
+          type="button"
+          aria-label="插入分割线"
+          title={inOverflow ? undefined : "插入分割线"}
+          onClick={() =>
+            runToolbarAction(
+              () => insertBelow("hr", activeBlock?.id, { replaceBlank: true }),
+              inOverflow,
+            )
+          }
+        >
+          <Icon name="ic-tabler-separator-outline" />
+        </button>
+      ) : null}
+    </>
+  );
+
+  const renderOverflowMenuGroups = () =>
+    TOOLBAR_OVERFLOW_GROUPS.map((group, index) => {
+      if (!group.tools.some((id) => overflowedToolIds.has(id))) return null;
+      const buttons =
+        index === 0
+          ? renderHistoryButtons(true)
+          : index === 1
+            ? renderFormatButtons(true)
+            : index === 2
+              ? renderHeadingQuickButtons(true)
+              : renderInsertMovableButtons(true);
+      return (
+        <Fragment key={group.label}>
+          <p className="toolbar-more-heading">{group.label}</p>
+          {buttons}
+        </Fragment>
+      );
+    });
+
+  const outlineItemFor = (target: EventTarget | null): HTMLElement | null =>
+    target instanceof Element ? target.closest<HTMLElement>(".outline-item") : null;
+  const handleOutlinePointerOver = (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.pointerType === "touch") return;
+    const item = outlineItemFor(event.target);
+    if (!item || outlineItemFor(event.relatedTarget) === item) return;
+    startOutlineMarquee(item);
+  };
+  const handleOutlinePointerOut = (event: ReactPointerEvent<HTMLElement>) => {
+    const item = outlineItemFor(event.target);
+    if (!item || item.matches(":focus-visible")) return;
+    if (outlineItemFor(event.relatedTarget) === item) return;
+    restOutlineMarquee(item);
+  };
+  const handleOutlineFocus = (event: ReactFocusEvent<HTMLElement>) => {
+    const item = outlineItemFor(event.target);
+    if (item?.matches(":focus-visible")) startOutlineMarquee(item, { force: true });
+  };
+  const handleOutlineBlur = (event: ReactFocusEvent<HTMLElement>) => {
+    const item = outlineItemFor(event.target);
+    if (!item) return;
+    if (outlineItemFor(event.relatedTarget) === item || item.matches(":hover")) return;
+    restOutlineMarquee(item);
+  };
+
   return (
     <>
       <main
@@ -4533,41 +4982,17 @@ export function PaperEditor({
             hidden={mode !== "edit"}
             ref={toolbarRef}
           >
-            <div className="editor-tool-group editor-history-group" role="group" aria-label="编辑历史">
-              <button
-                className="editor-tool-button editor-icon-button"
-                type="button"
-                aria-label="撤销"
-                title="撤销 (Ctrl+Z)"
-                disabled={!historyState.canUndo}
-                onClick={() => applyHistory("undo")}
-              >
-                <Icon name="ic-tabler-arrow-back-up-outline" />
-              </button>
-              <button
-                className="editor-tool-button editor-icon-button"
-                type="button"
-                aria-label="重做"
-                title="重做 (Ctrl+Shift+Z)"
-                disabled={!historyState.canRedo}
-                onClick={() => applyHistory("redo")}
-              >
-                <Icon name="ic-tabler-arrow-forward-up-outline" />
-              </button>
-              <button
-                className="editor-tool-button editor-icon-button"
-                type="button"
-                aria-label="清除格式"
-                title="清除所选文字或当前块的字符格式"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => runInline("clear")}
-              >
-                <Icon name="ic-tabler-clear-formatting-outline" />
-              </button>
-            </div>
-            <span className="editor-tool-sep" aria-hidden="true" />
+            {historyToolCount > 0 ? (
+              <>
+                <div className="editor-tool-group editor-history-group" role="group" aria-label="编辑历史">
+                  {renderHistoryButtons(false)}
+                </div>
+                <span className="editor-tool-sep" aria-hidden="true" />
+              </>
+            ) : null}
             <div className="editor-tool-group editor-block-group">
               <button
+                ref={blockPickerRef}
                 className="editor-tool-button editor-block-picker"
                 id="blockTypeBtn"
                 type="button"
@@ -4688,33 +5113,18 @@ export function PaperEditor({
                 />
               </div>
             </div>
-            <span className="editor-tool-sep" aria-hidden="true" />
-            <div className="editor-tool-group" role="group" aria-label="文字格式">
-              {(
-                [
-                  ["bold", "粗体", "ic-tabler-bold-outline", "Ctrl+B"],
-                  ["italic", "斜体", "ic-tabler-italic-outline", "Ctrl+I"],
-                  ["strike", "删除线", "ic-tabler-strikethrough-outline", "Ctrl+Shift+X"],
-                  ["code", "行内代码", "ic-tabler-code-outline", "Ctrl+`"],
-                ] as const
-              ).map(([format, label, icon, shortcut]) => (
-                <button
-                  key={format}
-                  className="editor-tool-button editor-icon-button"
-                  type="button"
-                  aria-label={label}
-                  aria-pressed={pressedForToolbar[format]}
-                  title={`${label} (${shortcut})`}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => runInline(format)}
-                >
-                  <Icon name={icon} />
-                </button>
-              ))}
-            </div>
-            <span className="editor-tool-sep" aria-hidden="true" />
+            {formatToolCount > 0 ? (
+              <>
+                <span className="editor-tool-sep" aria-hidden="true" />
+                <div className="editor-tool-group" role="group" aria-label="文字格式">
+                  {renderFormatButtons(false)}
+                </div>
+                <span className="editor-tool-sep" aria-hidden="true" />
+              </>
+            ) : null}
             <div className="editor-tool-group editor-heading-group" role="group" aria-label="块快捷操作">
               <button
+                ref={headingPickerRef}
                 className="editor-tool-button editor-text-button editor-heading-picker"
                 type="button"
                 aria-haspopup="menu"
@@ -4773,50 +5183,7 @@ export function PaperEditor({
                   />
                 ))}
               </div>
-              <button
-                className="editor-tool-button editor-icon-button"
-                type="button"
-                aria-label="引用"
-                aria-pressed={activeBlock?.type === "quote"}
-                title="转为引用（再点一次回到正文）"
-                disabled={!activeBlock || structuralLock}
-                onClick={() => applyTransform("quote", true)}
-              >
-                <Icon name="ic-tabler-blockquote-outline" />
-              </button>
-              <button
-                className="editor-tool-button editor-icon-button"
-                type="button"
-                aria-label="待办列表"
-                aria-pressed={activeBlock?.type === "tasks"}
-                title="转为待办列表（再点一次回到正文）"
-                disabled={!activeBlock || structuralLock}
-                onClick={() => applyTransform("tasks", true)}
-              >
-                <Icon name="ic-tabler-list-check-outline" />
-              </button>
-              <button
-                className="editor-tool-button editor-icon-button desktop-collapse-md"
-                type="button"
-                aria-label="无序列表"
-                aria-pressed={activeBlock?.type === "list" && !activeBlock.ordered}
-                title="转为无序列表（再点一次回到正文）"
-                disabled={!activeBlock || structuralLock}
-                onClick={() => applyTransform("ul", true)}
-              >
-                <Icon name="ic-tabler-list-outline" />
-              </button>
-              <button
-                className="editor-tool-button editor-icon-button desktop-collapse-md"
-                type="button"
-                aria-label="有序列表"
-                aria-pressed={activeBlock?.type === "list" && activeBlock.ordered}
-                title="转为有序列表（再点一次回到正文）"
-                disabled={!activeBlock || structuralLock}
-                onClick={() => applyTransform("ol", true)}
-              >
-                <Icon name="ic-tabler-list-numbers-outline" />
-              </button>
+              {renderHeadingQuickButtons(false)}
             </div>
             <span className="editor-tool-sep" aria-hidden="true" />
             <div className="editor-tool-group editor-insert-group editor-link-anchor" role="group" aria-label="插入">
@@ -4832,28 +5199,7 @@ export function PaperEditor({
               >
                 <Icon name="ic-tabler-link-plus-outline" />
               </button>
-              <button
-                className="editor-tool-button editor-icon-button desktop-collapse-md"
-                id={compactToolbar ? undefined : "insertTableBtn"}
-                type="button"
-                aria-label="插入表格"
-                title="插入表格"
-                aria-haspopup="dialog"
-                aria-controls="tableSizePicker"
-                aria-expanded={Boolean(tableSizePicker)}
-                onClick={(event) => toggleTableSizePicker(event.currentTarget)}
-              >
-                <Icon name="ic-tabler-table-outline" />
-              </button>
-              <button
-                className="editor-tool-button editor-icon-button desktop-collapse-md"
-                type="button"
-                aria-label="插入分割线"
-                title="插入分割线"
-                onClick={() => insertBelow("hr", activeBlock?.id, { replaceBlank: true })}
-              >
-                <Icon name="ic-tabler-separator-outline" />
-              </button>
+              {renderInsertMovableButtons(false)}
               <div
                 className="popover editor-link-popover"
                 id="insertLinkPopover"
@@ -5007,102 +5353,56 @@ export function PaperEditor({
                 </div>
               </div>
             </div>
-            <button
-              className="editor-tool-button editor-icon-button desktop-overflow-btn"
-              id="toolbarOverflowBtn"
-              type="button"
-              aria-label="更多编辑操作"
-              aria-haspopup="dialog"
-              aria-expanded={overflowOpen}
-              title="更多编辑操作"
-              onClick={(event) => {
-                const rect = event.currentTarget.getBoundingClientRect();
-                setOverflowPosition({ left: Math.max(8, rect.right - 224), top: Math.round(rect.bottom + 6) });
-                setOverflowOpen((open) => !open);
-                setHeadingMenuOpen(false);
-                setBlockMenuOpen(false);
-                closeBlockHeadingSubmenuNow();
-                setMoreOpen(false);
-              }}
-            >
-              <Icon name="ic-tabler-dots-outline" />
-            </button>
-            <div
-              className={`popover toolbar-more-menu${overflowOpen && tableSizePicker?.nested ? " has-table-submenu" : ""}`}
-              id="toolbarMoreMenu"
-              role="dialog"
-              aria-label="更多编辑操作"
-              hidden={!overflowOpen}
-              style={{ left: overflowPosition.left, top: overflowPosition.top }}
-            >
-              <p className="toolbar-more-heading">块</p>
-              <button
-                className="menu-item"
-                type="button"
-                role="menuitem"
-                disabled={!activeBlock || structuralLock}
-                onClick={() => {
-                  setOverflowOpen(false);
-                  applyTransform("ul", true, activeBlock?.id);
-                }}
-              >
-                <Icon name="ic-tabler-list-outline" /><span className="menu-label">无序列表</span>
-              </button>
-              <button
-                className="menu-item"
-                type="button"
-                role="menuitem"
-                disabled={!activeBlock || structuralLock}
-                onClick={() => {
-                  setOverflowOpen(false);
-                  applyTransform("ol", true, activeBlock?.id);
-                }}
-              >
-                <Icon name="ic-tabler-list-numbers-outline" /><span className="menu-label">有序列表</span>
-              </button>
-              <p className="toolbar-more-heading">插入</p>
-              <button
-                className="menu-item editor-tool-button"
-                id={compactToolbar ? "insertTableBtn" : undefined}
-                type="button"
-                role="menuitem"
-                aria-haspopup="dialog"
-                aria-controls="tableSizePicker"
-                aria-expanded={Boolean(overflowOpen && tableSizePicker?.nested)}
-                onClick={(event) => toggleTableSizePicker(event.currentTarget, { nested: true })}
-                onKeyDown={(event) => {
-                  if (event.key !== "ArrowRight" || tableSizePicker?.nested) return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  openTableSizePicker(event.currentTarget, { nested: true });
-                }}
-              >
-                <Icon name="ic-tabler-table-outline" /><span className="menu-label">插入表格</span>
-              </button>
-              <button
-                className="menu-item"
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setOverflowOpen(false);
-                  insertBelow("hr", activeBlock?.id, { replaceBlank: true });
-                }}
-              >
-                <Icon name="ic-tabler-separator-outline" /><span className="menu-label">插入分割线</span>
-              </button>
-              {overflowOpen && tableSizePicker?.nested ? (
-                <TableSizePicker
-                  nested
-                  trigger={tableSizePicker.trigger}
-                  position={tableSizePicker.position}
-                  onPick={(rows, cols) => {
-                    setTableSizePicker(null);
-                    insertTableWithSize(rows, cols);
+            {usesOverflow ? (
+              <>
+                <button
+                  ref={overflowBtnRef}
+                  className="editor-tool-button editor-icon-button editor-overflow-btn"
+                  id="toolbarOverflowBtn"
+                  type="button"
+                  aria-label="更多编辑操作"
+                  aria-haspopup="dialog"
+                  aria-expanded={overflowOpen}
+                  title="更多编辑操作"
+                  onClick={(event) => {
+                    if (!overflowOpen) placeOverflowMenu(event.currentTarget);
+                    setOverflowOpen((open) => !open);
+                    setHeadingMenuOpen(false);
+                    setBlockMenuOpen(false);
+                    closeBlockHeadingSubmenuNow();
+                    setMoreOpen(false);
                   }}
-                  onClose={(restoreFocus) => closeTableSizePicker({ restoreFocus: restoreFocus === true })}
-                />
-              ) : null}
-            </div>
+                >
+                  <Icon name="ic-tabler-dots-outline" />
+                </button>
+                <div
+                  className={`popover toolbar-more-menu${overflowOpen && tableSizePicker?.nested ? " has-table-submenu" : ""}`}
+                  id="toolbarMoreMenu"
+                  role="dialog"
+                  aria-label="更多编辑操作"
+                  hidden={!overflowOpen}
+                  style={{
+                    left: overflowPosition.left,
+                    top: overflowPosition.top,
+                    maxHeight: overflowPosition.maxHeight,
+                  }}
+                >
+                  {renderOverflowMenuGroups()}
+                  {overflowOpen && tableSizePicker?.nested && overflowedToolIds.has("insertTable") ? (
+                    <TableSizePicker
+                      nested
+                      trigger={tableSizePicker.trigger}
+                      position={tableSizePicker.position}
+                      onPick={(rows, cols) => {
+                        setTableSizePicker(null);
+                        insertTableWithSize(rows, cols);
+                      }}
+                      onClose={(restoreFocus) => closeTableSizePicker({ restoreFocus: restoreFocus === true })}
+                    />
+                  ) : null}
+                </div>
+              </>
+            ) : null}
           </div>
 
           <div className="editor-actions">
@@ -5471,7 +5771,15 @@ export function PaperEditor({
             </button>
           </div>
           <div className="context-panel" id="outlinePanel" role="tabpanel" hidden={contextTab !== "outline"}>
-            <nav className="outline-list" aria-label="本文大纲">
+            <nav
+              className="outline-list"
+              aria-label="本文大纲"
+              ref={outlineListRef}
+              onPointerOver={handleOutlinePointerOver}
+              onPointerOut={handleOutlinePointerOut}
+              onFocus={handleOutlineFocus}
+              onBlur={handleOutlineBlur}
+            >
               {headings.length ? (
                 headings.map((heading) => (
                   <button
@@ -5485,7 +5793,11 @@ export function PaperEditor({
                       unitFor(heading.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
                     }}
                   >
-                    {heading.text.trim() || "无标题小节"}
+                    <span className="outline-item-label">
+                      <span className="outline-item-travel">
+                        {heading.text.trim() || "无标题小节"}
+                      </span>
+                    </span>
                   </button>
                 ))
               ) : (

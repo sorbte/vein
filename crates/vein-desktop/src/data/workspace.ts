@@ -1,3 +1,5 @@
+import type { RuntimePatrolRun } from "../lib/backend";
+
 export type HeadingLevel = 1 | 2 | 3;
 
 /** Languages offered by the code-block header; unknown strings are tolerated. */
@@ -99,6 +101,7 @@ export interface NotificationItem {
   action: string;
   target: string;
   unread: boolean;
+  patrolRun?: RuntimePatrolRun | null;
 }
 
 const knowledgeWebBlocks: Block[] = [
@@ -437,8 +440,8 @@ export const initialNotifications: NotificationItem[] = [
     time: "09:30",
     title: "2 条笔记需要重新评审",
     body: "未发现断链或索引异常。",
-    action: "查看评审笔记",
-    target: "filter:review",
+    action: "查看",
+    target: "patrol:review",
     unread: true,
   },
   {

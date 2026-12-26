@@ -276,6 +276,7 @@ export function Library({
                 <Icon name="ic-vein-archive-outline" />
               </button>
               <button
+                id="workspaceFilterBtn"
                 className={`workspace-tool-btn${filterOpen ? " is-active" : ""}`}
                 type="button"
                 aria-label="筛选笔记"

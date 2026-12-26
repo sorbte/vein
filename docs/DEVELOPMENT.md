@@ -107,27 +107,40 @@ pnpm build
 
 ### 前端纯逻辑测试
 
-两个 `.test.ts` 文件可以直接由 Node.js 24 的测试运行器执行（无需先启动 Vite）：
+五个 `.test.ts` 文件可以直接由 Node.js 24 的测试运行器执行（无需先启动 Vite）：
 
 ```sh
 # crates/vein-desktop
 node --test src/graph/graph.test.ts
+node --test src/lib/editorLayout.test.ts
 node --test src/lib/noteStyle.test.ts
+node --test src/lib/noteView.test.ts
+node --test src/lib/updateDisplay.test.ts
 ```
 
+前端 CI 任务会依次执行以上五条命令（Node.js 24）。
+
 Rust 侧的后端、命令层与运行时集成测试随各 crate 提供；为避免文件监听与锁相关用例相互干扰，CI 在所有平台以 `--test-threads=1` 串行运行 workspace 测试。
+
+应用内更新器的单元测试全部使用本地 mock HTTP 服务器，不访问网络。若需在当前网络环境额外验证真实 GitHub 预览发布与安装包下载/校验，可设置可用的 `HTTPS_PROXY`/`HTTP_PROXY` 后运行忽略测试（会临时下载到测试临时目录，不启动安装器）：
+
+```sh
+cargo test -p vein-desktop --lib updater::tests::live_github_preview_check_and_verified_download -- --ignored --test-threads=1
+```
+
+更新状态写入用户配置目录的 `update-state.json`，已验证安装包写入同目录 `updates/`；它们与 `desktop-settings.toml`、`patrol-state.json` 一样都不在 vault 中。这些文件由应用按需创建；不要手动把未校验的文件放入 `updates/`。
 
 ## 4. 构建与打包
 
 ### 开发版桌面可执行文件
 
-在 `crates/vein-desktop` 下：
+在 `crates/vein-desktop` 下（需先构建前端供 Tauri 嵌入；独立构建使用官方 Tauri CLI，直接 `cargo build` 仍会连接开发服务器）：
 
 ```sh
 pnpm tauri build --no-bundle
 ```
 
-输出位于仓库的 `target/release/`（Windows 为 `vein-desktop.exe`，需与同目录的 `WebView2Loader.dll` 一起使用）。普通构建使用 Cargo 包版本 `0.1.0`，运行时的 `channel` 为 `development`；它不是预览发行版。
+输出位于仓库的 `target/release/`（Windows 为 `vein-desktop.exe`，需与同目录的 `WebView2Loader.dll` 一起使用）。普通构建使用 Cargo 包版本 `0.1.0`，运行时的 `channel` 为 `development`；它不是预览发行版。更新器按语义版本比较，因此开发构建 `0.1.0` 不会把较旧的 `0.1.0-preview.N` 当作可用更新而降级；要本地体验真实预览更新，可用 `VEIN_APP_VERSION=0.1.0-preview.7 VEIN_RELEASE_CHANNEL=preview` 注入旧版本后通过官方 CLI 构建。正式预览资产由发布流水线注入当前 `VEIN_APP_VERSION` 与 `VEIN_RELEASE_CHANNEL=preview`。
 
 ### Windows x64 预览便携包
 
@@ -160,7 +173,7 @@ node scripts/build-release.mjs
 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 在推送到 `main`、Pull Request 与手动触发时运行：
 
 - **Rust**（Ubuntu、Windows、macOS）：先构建将被 Tauri 编译期嵌入的前端 `dist`（`pnpm install --frozen-lockfile && pnpm build`），再运行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo test --workspace --all-targets -- --test-threads=1`。干净检出中 `crates/vein-desktop/dist` 不存在，因此这一步不能省略。
-- **Frontend**（Ubuntu）：使用 Node.js 24 与 pnpm 11.21.0，运行 `pnpm typecheck`、`pnpm build`。
+- **Frontend**（Ubuntu）：使用 Node.js 24 与 pnpm 11.21.0，运行 `pnpm typecheck`、五条 `node --test` 纯逻辑测试与 `pnpm build`。
 
 预览版发布使用独立的 `.github/workflows/release.yml`；它会校验 `release/preview.json`，在三个原生 runner 上构建安装包，并仅在标签构建时创建 GitHub Pre-release。详见 [RELEASE.md](RELEASE.md)。
 
@@ -183,6 +196,7 @@ node scripts/build-release.mjs
 ## 7. 排障提示
 
 - 在仓库根目录运行 `pnpm` 会找不到前端脚本：请先 `cd crates/vein-desktop`。
+- 桌面端按应用标识符使用单实例锁（Windows/macOS 可用；Linux 依赖会话 D-Bus，总线不可用时会退化为允许多实例）。重复启动会短暂创建第二个进程来转发激活，随后立即退出，不会打开第二个窗口或留下第二个常驻实例；已有实例（包括最小化或隐藏到托盘的实例）会被唤回。调试时若已有实例在运行，需先退出已有实例才能重新启动；前端演示模式（`pnpm dev`）不受该限制。
 - 原生窗口打开失败或缺少系统库时，先核对 [Tauri Prerequisites](https://v2.tauri.app/start/prerequisites/) 与上面的 Linux 包列表。
 - 索引缓存损坏不会修改 Markdown：在设置中“重建索引”，或运行 `vein --vault "<ABSOLUTE_VAULT_PATH>" reindex`。不要为重建索引而删除 vault 中的笔记。
 - 外部编辑器与桌面端同时修改同一篇笔记时，桌面端可能提示保存冲突；请先在“从磁盘重新加载”和“还原到上次保存”之间做出选择并合并内容，不要强行覆盖。

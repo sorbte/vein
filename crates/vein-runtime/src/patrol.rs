@@ -40,7 +40,7 @@ pub const MAX_TITLES_IN_NOTIFICATION: usize = 5;
 pub const SYSTEM_NOTIFICATION_TITLE: &str = "知脉 巡检";
 
 /// A single deduplicated patrol finding.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PatrolFinding {
     pub key: String,
     pub title: String,
@@ -49,7 +49,7 @@ pub struct PatrolFinding {
 }
 
 /// Result of one patrol run.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PatrolRun {
     pub id: String,
     pub started_at: DateTime<Utc>,
@@ -71,6 +71,11 @@ pub struct InAppNotification {
     pub body: String,
     pub read: bool,
     pub target: crate::settings::NavigationTarget,
+    /// Snapshot of the patrol run that produced this notification, so opening
+    /// older notifications shows their own findings rather than a newer run.
+    /// Missing in pre-snapshot persisted state and tolerated for old data.
+    #[serde(default)]
+    pub run: Option<PatrolRun>,
 }
 
 /// Persisted patrol dedupe/notification state (`patrol-state.json`).
@@ -716,6 +721,7 @@ pub(crate) fn run_patrol_cycle(
                 body: notification_body.clone(),
                 read: false,
                 target,
+                run: Some(run.clone()),
             };
             notifications.insert(0, notification.clone());
             if notifications.len() > MAX_NOTIFICATIONS {
@@ -1213,6 +1219,7 @@ mod tests {
                 body: "b".into(),
                 read: false,
                 target: NavigationTarget::IndexIssue,
+                run: None,
             }],
         };
         save_patrol_state(&path, &state).unwrap();

@@ -2325,6 +2325,29 @@ html[data-theme="light"] .app {
   opacity: 0.4;
 }
 
+/* Below 1285px the full mode tabs and generous header gutters yield to the
+   editor toolbar, so the two rails can still consume their remembered widths
+   on a 1280px laptop. At 1285px and wider the regular spacing returns with
+   enough room for both rails at their maximum and the complete action row. */
+@media (max-width: 1284px) {
+  .paper .editor-bar {
+    gap: 4px;
+    padding: 6px 6px 2px 12px;
+  }
+
+  .paper .mode-switch {
+    margin-right: 0;
+  }
+
+  .paper .mode-btn {
+    padding-inline: 6px;
+  }
+
+  .paper .editor-actions {
+    gap: 4px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .segment-indicator,
   .mode-btn,
@@ -4370,8 +4393,10 @@ html[data-theme="light"] .app {
 
 .outline-item {
   position: relative;
-  display: block;
+  display: flex;
+  align-items: center;
   width: 100%;
+  min-width: 0;
   min-height: 30px;
   padding: 5px 8px 5px 12px;
   border-radius: var(--radius-xs);
@@ -4380,8 +4405,49 @@ html[data-theme="light"] .app {
   font-weight: 450;
   line-height: 1.6;
   text-align: left;
-  overflow-wrap: anywhere;
   transition: background var(--dur-fast), color var(--dur-fast);
+}
+
+.outline-item-label {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outline-item-travel {
+  display: inline;
+}
+
+/* Outline rows stay on one line with an ellipsis at rest. Only an item that
+   hides more than 8px travels, at the library title's 30px/s, after the
+   pointer settles on it or keyboard focus reaches it. The 12px edge fades
+   keep both the clipped tail and the final character readable while moving. */
+.outline-item[data-marquee] .outline-item-label {
+  text-overflow: clip;
+  -webkit-mask-image: linear-gradient(to right, transparent, var(--text) 12px, var(--text) calc(100% - 12px), transparent);
+  mask-image: linear-gradient(to right, transparent, var(--text) 12px, var(--text) calc(100% - 12px), transparent);
+  animation: outline-marquee-arrive 0s var(--note-marquee-duration) forwards;
+}
+
+.outline-item[data-marquee] .outline-item-travel {
+  display: inline-block;
+  animation: outline-marquee-travel var(--note-marquee-duration) linear forwards;
+}
+
+@keyframes outline-marquee-travel {
+  to {
+    transform: translateX(calc(-1 * var(--note-marquee-range)));
+  }
+}
+
+@keyframes outline-marquee-arrive {
+  to {
+    -webkit-mask-image: linear-gradient(to right, transparent, var(--text) 12px);
+    mask-image: linear-gradient(to right, transparent, var(--text) 12px);
+  }
 }
 
 .outline-item:hover {
@@ -4392,6 +4458,26 @@ html[data-theme="light"] .app {
 .outline-item.is-active {
   background: var(--a-023);
   color: var(--ink);
+}
+
+.outline-item:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+  background: var(--a-025);
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .outline-item[data-marquee] .outline-item-label {
+    -webkit-mask-image: linear-gradient(to right, transparent, var(--text) 12px);
+    mask-image: linear-gradient(to right, transparent, var(--text) 12px);
+    animation: none;
+  }
+
+  .outline-item[data-marquee] .outline-item-travel {
+    animation: none;
+    transform: translateX(calc(-1 * var(--note-marquee-range)));
+  }
 }
 
 .outline-empty {

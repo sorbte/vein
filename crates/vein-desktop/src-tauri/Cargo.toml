@@ -26,8 +26,11 @@ vein-runtime = { path = "../../vein-runtime" }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.13.1", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2.5.5"
 ulid.workspace = true
 webbrowser.workspace = true
+sha2 = "0.10.9"
+ureq = { workspace = true, features = ["win-system-proxy"] }
 
 [dev-dependencies]
 tempfile.workspace = true

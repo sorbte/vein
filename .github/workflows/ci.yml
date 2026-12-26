@@ -81,7 +81,7 @@ jobs:
         run: cargo test --workspace --all-targets -- --test-threads=1
 
   frontend:
-    name: Frontend (typecheck, build)
+    name: Frontend (typecheck, tests, build)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -109,6 +109,15 @@ jobs:
       - name: Typecheck
         working-directory: crates/vein-desktop
         run: pnpm typecheck
+
+      - name: Frontend logic tests
+        working-directory: crates/vein-desktop
+        run: |
+          node --test src/graph/graph.test.ts
+          node --test src/lib/editorLayout.test.ts
+          node --test src/lib/noteStyle.test.ts
+          node --test src/lib/noteView.test.ts
+          node --test src/lib/updateDisplay.test.ts
 
       - name: Frontend build
         working-directory: crates/vein-desktop

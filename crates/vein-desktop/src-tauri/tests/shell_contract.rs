@@ -40,6 +40,10 @@ fn manifest_configures_a_frameless_desktop_window() {
     assert_eq!(window["height"], 900);
     assert_eq!(window["decorations"], false);
     assert_eq!(window["resizable"], true);
+    assert_eq!(
+        window["visible"], false,
+        "the window must stay hidden until the backend and tray are ready"
+    );
     assert_eq!(config["build"]["frontendDist"], "../dist");
     assert_eq!(config["build"]["beforeDevCommand"], "pnpm dev");
     assert_eq!(config["build"]["beforeBuildCommand"], "pnpm build");
@@ -134,4 +138,64 @@ fn egui_removed_from_the_desktop_manifest_and_workspace() {
         workspace.matches("crates/vein-desktop/src-tauri").count(),
         1
     );
+}
+
+#[test]
+fn repeated_launch_is_guarded_before_window_and_tray_setup() {
+    let desktop = fs::read_to_string(manifest_dir().join("Cargo.toml")).unwrap();
+    assert!(
+        desktop.contains("tauri-plugin-single-instance"),
+        "the desktop shell must depend on the single-instance plugin"
+    );
+    let native = fs::read_to_string(manifest_dir().join("src/lib.rs")).unwrap();
+    let plugin = native
+        .find(".plugin(tauri_plugin_single_instance::init(")
+        .expect("the shell must register the single-instance plugin");
+    let setup = native
+        .find(".setup(move |app| {")
+        .expect("the shell must keep its tray/window setup hook");
+    assert!(
+        plugin < setup,
+        "single-instance registration must run before tray and window setup"
+    );
+    assert!(
+        !native[..setup].contains("AppState::open("),
+        "the backend must not open before single-instance registration/setup"
+    );
+    assert!(
+        native[setup..].contains("AppState::open(cli, default_vault)"),
+        "the shell must open its backend during app setup"
+    );
+    assert!(
+        native.contains("show_main_window(app);"),
+        "a repeated launch must reactivate the existing window"
+    );
+}
+
+#[test]
+fn toast_feedback_uses_the_design_visible_state() {
+    let frontend = manifest_dir().join("..");
+    let dialogs = fs::read_to_string(frontend.join("src/components/Dialogs.tsx")).unwrap();
+    assert!(
+        dialogs.contains(
+            r#"<div className="toast is-visible" id="toast" role="status" aria-live="polite">{message}</div>"#
+        ),
+        "rendered toast messages must include the CSS visible state and a polite status role"
+    );
+    let styles = fs::read_to_string(frontend.join("src/styles/app.css")).unwrap();
+    assert!(
+        styles.contains(".toast.is-visible {"),
+        "the visible toast style must remain part of the design contract"
+    );
+    let settings = fs::read_to_string(frontend.join("src/components/SettingsModal.tsx")).unwrap();
+    for expected in [
+        "const copyStdioConfig = async () =>",
+        "已复制 stdio 客户端配置",
+        "复制失败，请检查系统剪贴板权限",
+    ] {
+        assert!(
+            settings.contains(expected),
+            "copying the stdio client config must surface feedback: {expected}"
+        );
+    }
 }

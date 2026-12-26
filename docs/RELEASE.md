@@ -8,7 +8,7 @@
 
 | 渠道 | 唯一版本源 | 当前版本 | 版本格式 | 使用场景 |
 |---|---|---|---|---|
-| 预览版 `preview` | [release/preview.json](../release/preview.json) | `0.1.0-preview.8`（以文件为准） | `主.次.修-preview.构建号`，构建号为非零正整数 | 开发调试、公开预览、候选构建 |
+| 预览版 `preview` | [release/preview.json](../release/preview.json) | `0.1.0-preview.9`（以文件为准） | `主.次.修-preview.构建号`，构建号为非零正整数 | 开发调试、公开预览、候选构建 |
 
 规则（由 [scripts/release-meta.mjs](../scripts/release-meta.mjs)、[scripts/package-desktop.mjs](../scripts/package-desktop.mjs) 和 [scripts/build-release.mjs](../scripts/build-release.mjs) 校验）：
 
@@ -68,7 +68,7 @@ node scripts/package-desktop.mjs
 node scripts/package-desktop.mjs preview --dry-run
 ```
 
-该脚本只支持 Windows x64、只构建 preview 渠道，读取 `release/preview.json`，生成未签名、无安装器的便携 ZIP 到 `target/package/preview/`。包内包含 `vein-desktop.exe`、`WebView2Loader.dll`、品牌 SVG、`README.txt`、`release.json` 与 `SHA256SUMS.txt`；发布相关命名使用英文（`product: "Vein"`、`channel: "preview"`、`channelLabel: "Preview"`）。它不生成安装器、不签名、不自动更新，也不提交或推送 Git。`production`/`stable` 参数会被拒绝。
+该脚本只支持 Windows x64、只构建 preview 渠道，读取 `release/preview.json`，生成未签名、无安装器的便携 ZIP 到 `target/package/preview/`。包内包含 `vein-desktop.exe`、`WebView2Loader.dll`、品牌 SVG、`README.txt`、`release.json` 与 `SHA256SUMS.txt`；发布相关命名使用英文（`product: "Vein"`、`channel: "preview"`、`channelLabel: "Preview"`）。打包脚本本身不生成安装器、不签名、不执行更新，也不提交或推送 Git；便携包里的应用仍可检查 GitHub Releases，并需要下载对应的平台安装包后再由用户确认安装。`production`/`stable` 参数会被拒绝。
 
 ### 3.3 发布元数据校验
 
@@ -78,21 +78,22 @@ node scripts/release-meta.mjs
 
 该脚本只读取 `release/preview.json` 并校验预览版本格式与标签一致性，供发布工作流和本地检查使用；传入 production/stable 意图或非预览标签会失败。它只输出 preview 发布元数据，不修改版本文件。
 
-## 4. 未签名、未公证与自动更新
+## 4. 未签名、未公证与预览版应用内更新
 
-- 当前预览产物**未进行代码签名、公证或自动更新**。Windows SmartScreen 与 macOS Gatekeeper 可能提示风险或阻止首次启动。
+- 当前预览产物**未进行代码签名或公证**。Windows SmartScreen 与 macOS Gatekeeper 可能提示风险或阻止首次启动。
 - macOS 未签名应用可在“系统设置 → 隐私与安全性”中允许打开；不同系统版本的具体入口和文案不同，这仅是一般提示，不保证在所有环境都能放行。
-- 当前没有 Tauri updater 或独立的自动更新清单。用户需要手动下载新版本。
+- 应用内更新读取官方 `sorbte/vein` GitHub Releases 的公开列表，不依赖 Tauri updater 或其签名清单。发布资产必须包含当前版本的平台安装包（`vein-<version>-windows-x64-setup.exe`、`vein-<version>-linux-x64.deb`、`vein-<version>-macos-universal.dmg`）及 `SHA256SUMS.txt`，并通过 `release.yml` 以 Pre-release 发布；应用只选择非 draft 的 prerelease 版本，下载地址必须属于官方 GitHub Releases 前缀。
+- 用户可从顶栏“…”→“检查更新…”手动检查，也可在设置→“更新与关于”开启“自动更新”（默认关闭）。自动更新只自动检查和下载，下载完成后仍要用户点击“重启并安装”；安装前会重新核对安装包 SHA-256，然后退出知脉并启动操作系统安装流程（Windows 安装向导、macOS 镜像或 Linux 安装包），不会静默替换可执行文件。校验只能证明包与官方发布清单一致，不能替代代码签名、公证或发布签名链。
 - Windows 安装器依赖 Microsoft Edge WebView2 Runtime（Windows 11 通常已内置）；Linux 安装包需要系统提供 WebKitGTK 等桌面运行环境。
 - 试用前请备份 vault；预览版的数据格式与接口仍可能调整，不应作为唯一副本。开发调试阶段不提供任何生产可用性承诺。
 
 ## 5. 发布前检查清单
 
-1. 三平台 CI（Rust 检查/测试、前端 typecheck/build）通过，且本次变更所需的测试真实执行。
+1. 三平台 CI（Rust 检查/测试、前端 typecheck、纯逻辑测试与构建）通过，且本次变更所需的测试真实执行。
 2. `release/preview.json` 的版本符合 `x.y.z-preview.N`，并与推送的标签 `v<version>` 完全一致；`release/notes/preview.md` 已更新本次预览说明；Release 标题与资产命名使用英文。
 3. 在原生 runner 上完成三端构建；检查 `prepare` / `build` 全部成功，不能以本地单个平台的临时产物替代。
 4. 从 GitHub Release 重新下载每个资产，核对 `SHA256SUMS.txt`；确认 Release 是 Pre-release（绝非 Latest 正式版），且没有把未完成的 Actions artifact 当作发布结果。
-5. 确认未签名/未公证/无自动更新的说明仍在发布说明中；不要在发布说明中声称已完成签名、公证或自动更新；不得把预览版改名或重新标记为正式版。
+5. 确认未签名/未公证、无静默自更新/重启的说明仍在发布说明中；不要声称已完成代码签名、公证或静默自动安装；核对 `SHA256SUMS.txt` 与实际平台资产可供应用内更新使用；不得把预览版改名或重新标记为正式版。
 
 ## 6. 相关文件
 

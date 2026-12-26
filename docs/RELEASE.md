@@ -15,14 +15,14 @@
 - 版本文件只包含 `channel` 与 `version` 字段；渠道必须与文件名一致。两者都不允许 `+build` 元数据，生产版不允许预发布后缀。
 - 根目录 [Cargo.toml](../Cargo.toml)、[crates/vein-desktop/package.json](../crates/vein-desktop/package.json) 与 [tauri.conf.json](../crates/vein-desktop/src-tauri/tauri.conf.json) 中的 `0.1.0` 是开发基线。渠道构建通过 `VEIN_APP_VERSION` 与 `VEIN_RELEASE_CHANNEL` 注入实际版本/渠道；普通 `cargo build` 与 `cargo test` 报告 `development`。
 - 标签构建时，标签必须为 `v<version>`，且与两个渠道版本源之一完全一致；脚本据此选择渠道。预览版标签带 `-preview.N` 后缀并发布为 Pre-release；生产版标签为纯 `v主.次.修` 并发布为 Latest。标签与版本不一致或同时无法匹配时会校验失败，不会开始构建。
-- `workflow_dispatch` 可传入渠道 `preview`（默认）或 `production`，只构建并保存临时 artifacts，不创建 Release；版本源文件本身不修改。
+- `workflow_dispatch` 可传入渠道 `preview`（默认）或 `production`，只构建并保存临时 artifacts，不创建 Release（即使手动触发的 ref 是标签，也要求事件为标签 push 才发布）；版本源文件本身不修改。
 
 ## 2. 发布流水线（预览版与生产版）
 
 [.github/workflows/release.yml](../.github/workflows/release.yml) 在以下情况运行：
 
 - 推送形如 `v*` 的标签：先按标签匹配渠道并校验版本，再在三个原生 runner 上构建；预览标签创建/更新 GitHub **Pre-release**，生产标签创建/更新正式 Release 并标记 Latest，上传全部资产。
-- 任意分支上的 `workflow_dispatch` 手动演练：可选择 `preview` 或 `production` 渠道，只构建并保存临时 Actions artifacts，**不创建 GitHub Release**；`publish` 作业只在标签引用时执行。
+- 任意分支上的 `workflow_dispatch` 手动演练：可选择 `preview` 或 `production` 渠道，只构建并保存临时 Actions artifacts，**不创建 GitHub Release**；`publish` 作业只在标签 push 时执行。
 
 作业结构：
 

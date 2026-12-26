@@ -31,7 +31,8 @@ let requested = "";
 const args = process.argv.slice(2);
 for (let index = 0; index < args.length; index += 1) {
   if (args[index] === "--channel") {
-    requested = args[index + 1] ?? "";
+    if (!args[index + 1]) throw new Error("--channel requires preview or production");
+    requested = args[index + 1];
     index += 1;
   } else {
     throw new Error(`Unknown argument: ${args[index]}`);
@@ -46,7 +47,13 @@ const refType = process.env.GITHUB_REF_TYPE ?? "";
 const refName = process.env.GITHUB_REF_NAME ?? "";
 let channel = requested || "preview";
 if (refType === "tag") {
-  const matching = channels.filter((candidate) => `v${readChannel(candidate).version}` === refName);
+  const matching = channels.filter((candidate) => {
+    try {
+      return `v${readChannel(candidate).version}` === refName;
+    } catch {
+      return false;
+    }
+  });
   if (matching.length !== 1) {
     throw new Error(`Tag ${refName} does not match release/preview.json or release/production.json`);
   }
@@ -58,7 +65,6 @@ if (refType === "tag") {
 
 const { version } = readChannel(channel);
 const tag = `v${version}`;
-const preview = channel === "preview";
 const notes = `release/notes/${channel}.md`;
 if (!fs.existsSync(path.join(root, notes))) throw new Error(`Missing release notes: ${notes}`);
 if (refType === "tag" && refName !== tag) {
@@ -69,8 +75,8 @@ const meta = {
   version,
   tag,
   notes,
-  publish: refType === "tag" ? "true" : "false",
-  prerelease: preview ? "true" : "false",
+  // A tag push publishes; a manual dispatch, even against a tag ref, only builds.
+  publish: refType === "tag" && process.env.GITHUB_EVENT_NAME === "push" ? "true" : "false",
 };
 
 if (process.env.GITHUB_OUTPUT) {

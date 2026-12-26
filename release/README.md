@@ -15,7 +15,7 @@ Vein 使用独立的预览/生产渠道版本源：当前预览版为 **`0.1.0-p
 
 ## 多端发布流水线（体验版/生产版）
 
-`.github/workflows/release.yml` 在 `v*` 标签推送时执行，也支持在任意分支通过 `workflow_dispatch` 手动演练（输入 `channel` 选择 `preview` 或 `production`）。手动演练只构建并保存临时 Actions artifacts，不会创建 GitHub Release；只有标签引用才会进入 `publish` 作业。
+`.github/workflows/release.yml` 在 `v*` 标签推送时执行，也支持在任意分支通过 `workflow_dispatch` 手动演练（输入 `channel` 选择 `preview` 或 `production`）。手动演练只构建并保存临时 Actions artifacts，不会创建 GitHub Release；只有标签 push 事件才会进入 `publish` 作业。
 
 1. `prepare` 校验版本与标签（标签自动决定 preview/production；标签匹配不到或与输入冲突会失败）。
 2. `build` 在原生 runner 上并行构建：

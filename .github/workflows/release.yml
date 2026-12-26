@@ -37,7 +37,6 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       notes: ${{ steps.meta.outputs.notes }}
       publish: ${{ steps.meta.outputs.publish }}
-      prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

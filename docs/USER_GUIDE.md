@@ -1,11 +1,11 @@
 # 用户指南
 
-本指南面向安装和使用知脉（Vein）桌面体验版的用户。当前版本是 **`0.1.0-preview.7`**，请先阅读下面的体验版边界；开发、贡献与架构细节分别见 [DEVELOPMENT.md](DEVELOPMENT.md)、[CONTRIBUTING.md](../CONTRIBUTING.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)。
+本指南面向安装和使用知脉（Vein）桌面端的用户。当前生产渠道是 **`0.1.0` 小范围生产版**（优先 Windows 个人/小团队，Linux/macOS 原生桌面未人工验收），预览渠道是 **`0.1.0-preview.7`**。请先阅读下面的版本边界；开发、贡献与架构细节分别见 [DEVELOPMENT.md](DEVELOPMENT.md)、[CONTRIBUTING.md](../CONTRIBUTING.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-## 1. 体验版边界
+## 1. 版本边界与适用前提
 
-- **预览版仍会变化**：功能、数据格式和 MCP 接口可能调整。升级前请备份 vault，不要把它当作唯一副本。
-- **未签名、未公证、无自动更新**：Windows SmartScreen 或 macOS Gatekeeper 可能拦截首次启动。macOS 可在“系统设置 → 隐私与安全性”中允许打开；不同系统版本的提示不同，无法保证放行。
+- **小范围生产版不是全面 GA**：优先面向 Windows 个人/小团队；真实用户库未由发布方验收，Linux/macOS 安装包虽由原生 CI 构建并通过 CI 回归，但没有在真实桌面硬件上逐项验收安装与渲染。请只先在可恢复的数据上试用，升级前备份 vault 与配置，并保留旧版安装包。预览版的功能、数据格式和 MCP 接口仍可能调整。
+- **未签名、未公证、无自动更新**：生产版与预览版都是如此。Windows SmartScreen 或 macOS Gatekeeper 可能拦截首次启动。macOS 可在“系统设置 → 隐私与安全性”中允许打开；不同系统版本的提示不同，无法保证放行。
 - **安装包不含 `vein` CLI**：当前发布流水线打包桌面安装器。需要使用 stdio MCP、`vein search`、`vein verify` 或 `vein adopt` 等命令行能力时，请从源码构建 CLI（见 [DEVELOPMENT.md](DEVELOPMENT.md)）；桌面安装包可使用桌面托管的本机 HTTP/HTTPS MCP。
 - **没有云同步、账户或移动端**：笔记只保存在本机。索引缓存可删除并重建；桌面设置、HTTP 令牌与 TLS 材料保存在本机用户配置目录，不在 vault 中。
 - **桌面快速搜索不是完整索引检索**：`Ctrl/⌘ + K` 只在当前已载入的笔记中过滤标题、标签和正文。完整 Tantivy 检索通过 `vein search` 或 MCP 的 `vein_search` 使用。
@@ -16,22 +16,21 @@
 
 ### 下载与安装
 
-请从 [GitHub Releases](https://github.com/sorbte/vein/releases) 下载当前体验版及 `SHA256SUMS.txt`。预期的文件名为：
+请从 [GitHub Releases](https://github.com/sorbte/vein/releases) 下载生产版或回退用的预览版及 `SHA256SUMS.txt`。预期的文件名为：
 
-- Windows x64：`vein-0.1.0-preview.7-windows-x64-setup.exe`（NSIS 安装器；需要 WebView2 Runtime，Windows 11 通常已内置）。
-- Linux x64：`vein-0.1.0-preview.7-linux-x64.deb`（Debian/Ubuntu 系；需要桌面已安装 WebKitGTK 运行环境）。
-- macOS（Intel 与 Apple Silicon）：`vein-0.1.0-preview.7-macos-universal.dmg`（未签名、未公证）。
+- 生产版 `0.1.0`（Windows 优先）：Windows x64 `vein-0.1.0-windows-x64-setup.exe`、Linux x64 `vein-0.1.0-linux-x64.deb`、macOS（Intel 与 Apple Silicon）`vein-0.1.0-macos-universal.dmg`。
+- 预览版 `0.1.0-preview.7`（保留作体验/回退）：对应文件名将版本号替换为 `0.1.0-preview.7`，例如 `vein-0.1.0-preview.7-windows-x64-setup.exe`。
 
-下载后先核对校验值，再安装。实际资产名与可用性以 Releases 页面为准。首次启动时：
+Windows 安装器需要 WebView2 Runtime（Windows 11 通常已内置）；Linux 需要桌面已安装 WebKitGTK 运行环境。下载后先核对校验值，再安装。实际资产名、Latest/Pre-release 状态与可用性以 Releases 页面为准。首次启动时：
 
 1. 桌面端会打开默认的用户“文档”目录下的 `Vein` 文件夹；如果只想试用或测试，可在启动时用 `--vault <DIR>` 指定隔离目录，或设置 `VEIN_VAULT`。`vein-desktop --help` 会列出可用启动参数（`--vault`、`--cache-dir`、`--config-dir`、`--hidden`）。
 2. 全新的 vault 会创建 `.vein/config.toml`、`notes/` 与 `assets/`，并生成一篇可直接编辑的 **入门笔记**。已初始化过的空库、或目录中已有未纳管 Markdown 时，不会补写入门笔记。
 3. 入门笔记只是一篇普通受管笔记，可以编辑；不需要时可从笔记“更多操作 → 归档（移出笔记树）”，再到“归档”中确认永久删除。删除后不会因为它曾被自动创建而重新出现。
 4. 当前没有应用内切换 vault 的入口。要换库，请退出应用，用 `--vault` 或 `VEIN_VAULT` 重新启动。索引缓存位于用户缓存目录，首次打开或搜索时按需重建。
 
-### 升级前的备份
+### 升级前的备份与回滚
 
-请复制整个 vault 中的 Markdown 文件、附件与 `.vein/config.toml`。`.vein/locks/`、`.vein/leases/`、`.vein/idempotency/` 是运行时状态，不需要备份，也不应与其他设备同步；独立保存的桌面配置目录包含本机设置、HTTP 令牌与 TLS 私钥，若备份请妥善保护。索引缓存无需备份，删除后会从 Markdown 重建。
+请复制整个 vault 中的 Markdown 文件、附件与 `.vein/config.toml`。`.vein/locks/`、`.vein/leases/`、`.vein/idempotency/` 是运行时状态，不需要备份，也不应与其他设备同步；独立保存的桌面配置目录包含本机设置、HTTP 令牌与 TLS 私钥，若备份请妥善保护。索引缓存无需备份，删除后会从 Markdown 重建。若升级后需要回退：退出应用，恢复备份的 vault 与配置，并重新安装保留的旧版本安装包（例如 `0.1.0-preview.7`）；升级到 `0.1.0` 不能替代备份。
 
 ## 3. 窗口与书库
 

@@ -7,7 +7,7 @@
 - 较大的功能、数据格式、MCP 接口或架构改动，请先在 [GitHub Issues](https://github.com/sorbte/vein/issues) 描述动机与方案，确认方向后再投入实现。
 - 安全漏洞不要通过公开 Issue 或 Pull Request 报告，请按 [SECURITY.md](SECURITY.md) 私下提交。
 - 参与项目即表示你同意遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
-- 使用 AI 编程助手时，请同时阅读仓库中的 [AGENTS.md](AGENTS.md)，并对生成的代码、测试与文档自行核实。
+- 使用 AI 编程助手时，请对生成的代码、测试与文档自行核实。
 
 ## 开发环境与验证
 
@@ -23,11 +23,9 @@ cargo test --workspace --all-targets -- --test-threads=1
 pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm build
-pnpm test:icons
-pnpm test:ui:all
 ```
 
-`pnpm test:ui:all` 会启动 Vite 并依次运行真实浏览器的 UI 回归套件，需要本机可用的 Chrome、Chromium 或 Edge；也可用 `VEIN_BROWSER` 指向浏览器可执行文件。这些套件验证的是浏览器中的前端页面，不等同于打包后的原生窗口验收。提交前请至少运行与改动直接相关的测试；在说明中如实列出运行过的命令、平台和结果，未运行的测试不要写成已通过。
+提交前请至少运行与改动直接相关的测试；在说明中如实列出运行过的命令、平台和结果，未运行的测试不要写成已通过。
 
 ## 改动原则
 

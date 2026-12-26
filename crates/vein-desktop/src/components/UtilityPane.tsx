@@ -20,9 +20,8 @@ interface UtilityPaneProps {
 }
 
 /**
- * 附加功能：仅当前笔记的阅读样式。 Mirrors design/vein-editor #utilityPane:
- * only style controls, no tabs/info/global actions/close button. Global
- * defaults live in Settings → 外观.
+ * 附加功能：仅当前笔记的阅读样式。只有样式控件，没有标签页、信息、全局
+ * 操作或关闭按钮。全局默认值位于 Settings → 外观。
  */
 export function UtilityPane({
   noteStyle,

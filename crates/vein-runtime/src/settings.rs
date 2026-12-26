@@ -451,8 +451,7 @@ pub struct UiSettings {
     pub graph_max_nodes: u16,
     pub editor_mode_default: String,
     /// UI colour theme preference: "system", "dark" (墨台) or "light" (纸白).
-    /// The default follows the DSH-aligned design (`design/vein-editor`), which
-    /// opens in the paper-white light theme.
+    /// The default opens in the paper-white light theme.
     pub theme: String,
     /// Status a note had before it was archived ("active" / "deprecated"),
     /// keyed by stable note ID. 取消归档 restores that status; permanent delete

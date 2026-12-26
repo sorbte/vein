@@ -16,19 +16,19 @@
 
 ## 当前状态
 
-- 当前公开预览版为 **`0.1.0-preview.8`**。项目仍在开发调试阶段，**只发布 preview 渠道预览版，不提供生产版/正式版**；预览版的功能、数据格式和接口仍可能调整，升级前请备份 vault。
+- 当前公开预览版为 **`0.1.0-preview.7`**。项目仍在开发调试阶段，**只发布 preview 渠道预览版，不提供生产版/正式版**；预览版的功能、数据格式和接口仍可能调整，升级前请备份 vault。
 - 预览产物**未进行代码签名或公证，也不包含自动更新**。Windows SmartScreen 或 macOS Gatekeeper 可能拦截首次启动；macOS 上可在“系统设置 → 隐私与安全性”中允许打开，具体提示随系统版本而异，不保证所有环境都能放行。
 - 当前版本不包含遥测或云同步，应用不会主动上传笔记。
 
 ### 下载
 
-请从 [GitHub Releases](https://github.com/sorbte/vein/releases) 获取预览版（GitHub Pre-release，英文标题 `Vein <version> · Preview`）。`0.1.0-preview.8` 的构建产物名称如下，**实际可用资产以 Releases 页面为准**；发布页同时提供 `SHA256SUMS.txt`，下载后请核对。
+请从 [GitHub Releases](https://github.com/sorbte/vein/releases) 获取预览版（GitHub Pre-release，英文标题 `Vein <version> · Preview`）。`0.1.0-preview.7` 的构建产物名称如下，**实际可用资产以 Releases 页面为准**；发布页同时提供 `SHA256SUMS.txt`，下载后请核对。
 
 | 平台 | 预期文件 | 说明 |
 |---|---|---|
-| Windows x64 | `vein-0.1.0-preview.8-windows-x64-setup.exe` | NSIS 安装器；运行需要 WebView2 Runtime（Windows 11 通常已内置） |
-| Linux x64 | `vein-0.1.0-preview.8-linux-x64.deb` | Debian/Ubuntu 系安装包；需要系统提供 WebKitGTK 运行环境 |
-| macOS（Intel 与 Apple Silicon） | `vein-0.1.0-preview.8-macos-universal.dmg` | 通用应用镜像；未签名、未公证 |
+| Windows x64 | `vein-0.1.0-preview.7-windows-x64-setup.exe` | NSIS 安装器；运行需要 WebView2 Runtime（Windows 11 通常已内置） |
+| Linux x64 | `vein-0.1.0-preview.7-linux-x64.deb` | Debian/Ubuntu 系安装包；需要系统提供 WebKitGTK 运行环境 |
+| macOS（Intel 与 Apple Silicon） | `vein-0.1.0-preview.7-macos-universal.dmg` | 通用应用镜像；未签名、未公证 |
 
 这是开发调试阶段的预览版，不是生产/正式版本：请先备份已有知识库，不要把它当作唯一副本。未签名应用的启动提示不代表文件已被验证，请只使用官方发布页的产物并核对校验值。
 
@@ -116,7 +116,6 @@ vein --vault "<ABSOLUTE_VAULT_PATH>" doctor
 | [SECURITY.md](SECURITY.md) | 私密报告漏洞与安全模型 |
 | [SUPPORT.md](SUPPORT.md) | 获取支持、问题报告与数据恢复提示 |
 | [CHANGELOG.md](CHANGELOG.md) | 公开发布的变更记录 |
-| [docs/archive/README.md](docs/archive/README.md) | 早期内部记录未随公开仓库发布的说明 |
 
 ## 参与贡献
 

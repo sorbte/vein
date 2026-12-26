@@ -1,7 +1,6 @@
 //! Tauri desktop shell for 知脉 (Vein).
 //!
-//! The visible UI lives in `../frontend` and follows the repository's
-//! `design/vein-editor` prototype. This crate owns the native window commands
+//! The visible UI lives in `../frontend`. This crate owns the native window commands
 //! and keeps the UI-independent domain logic (browse, editing blocks, session
 //! safety, runtime forms and exports) available for the next integration step.
 
@@ -18,7 +17,7 @@ pub mod security;
 pub mod session;
 
 // The browse read model is UI-independent and lives in vein-core so non-GUI
-// consumers (notably vein-bench) do not have to link Tauri/WebView2.
+// consumers do not have to link Tauri/WebView2.
 pub use vein_core::browse;
 
 use std::path::{Path, PathBuf};

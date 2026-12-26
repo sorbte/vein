@@ -11,7 +11,6 @@
 | 接入 AI 客户端（MCP） | [docs/MCP_CLIENT_SETUP.md](docs/MCP_CLIENT_SETUP.md) |
 | 版本、安装包与发布流程 | [docs/RELEASE.md](docs/RELEASE.md) |
 | 功能与体验版限制 | [README.md](README.md) 与 [CHANGELOG.md](CHANGELOG.md) |
-| 为什么早期内部记录未公开 | [docs/archive/README.md](docs/archive/README.md) |
 
 ## 报告问题
 

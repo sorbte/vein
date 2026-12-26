@@ -4,8 +4,8 @@ import { brandMark } from "./IconMark";
 const MESSAGES = ["正在打开你的知识脉络…", "正在读取本地知识库…", "正在整理索引与连接…"];
 
 /**
- * Centered startup screen from design/vein-editor/launch.html. It is shown
- * only while the shell is preparing its initial view, not as fake slow loading.
+ * Centered startup screen. It is shown only while the shell is preparing its
+ * initial view, not as fake slow loading.
  */
 export function LaunchScreen({ slow = false }: { slow?: boolean }) {
   const [messageIndex, setMessageIndex] = useState(0);

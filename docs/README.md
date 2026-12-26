@@ -34,11 +34,9 @@
 
 ## 历史归档
 
-[archive/README.md](archive/README.md) 说明为什么早期内部流水账、真实模型会话记录与验收记录没有随公开仓库发布。公开变更请看 [CHANGELOG.md](../CHANGELOG.md)；当前行为只以本目录和源码为准。
-
 ## 阅读与维护约定
 
 - 当前行为以源码、测试和本目录的当前文档为准。发现文档与实现冲突时，请按 [CONTRIBUTING.md](../CONTRIBUTING.md) 指出并修正文档或实现，不要默默沿用旧描述。
 - 每份文档只描述一个主题；跨主题请使用相对链接，避免在多个文件复制整段规则。
-- 不要把内部流水账、个人会话记录或过期的旧契约堆进当前文档；面向用户的变更写入 [CHANGELOG.md](../CHANGELOG.md)，`docs/archive/` 只保留不公开早期记录的说明。
+- 不要把内部流水账、个人会话记录或过期的旧契约堆进当前文档；面向用户的变更写入 [CHANGELOG.md](../CHANGELOG.md)。
 - 版本、下载资产与发布状态以 [GitHub Releases](https://github.com/sorbte/vein/releases) 和 [RELEASE.md](RELEASE.md) 为准；本目录不会预先承诺尚未实际发布的产物。

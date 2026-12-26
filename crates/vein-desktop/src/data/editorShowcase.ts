@@ -112,7 +112,7 @@ export const showcaseMetadata: Record<string, DocumentMetadata> = {
     status: "active",
     tags: ["编辑器", "全功能对照"],
     appliesTo: ["编辑器回归"],
-    sources: ["design/vein-editor/editor.html"],
+    sources: ["内置编辑器示例"],
     reviewAfter: "2027-03-18",
     expiresAt: "",
     supersededBy: "",

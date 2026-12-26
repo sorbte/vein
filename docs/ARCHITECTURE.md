@@ -1,6 +1,6 @@
 # 架构
 
-本文描述知脉（Vein）`0.1.0-preview.8` 的实现结构，以及维护本地优先、可迁移数据所需遵守的边界。它是当前实现的说明，不是早期设计目标或路线图；早期内部规格与过程记录未随公开仓库发布，说明见 [archive/README.md](archive/README.md)。
+本文描述知脉（Vein）`0.1.0-preview.7` 的实现结构，以及维护本地优先、可迁移数据所需遵守的边界。它是当前实现的说明，不是早期设计目标或路线图；早期内部规格与过程记录未随公开仓库发布，说明见 [archive/README.md](archive/README.md)。
 
 ## 1. 目标与边界
 
@@ -39,7 +39,6 @@ AI 客户端 ────► │ MCP HTTP(S)       │──►│ 同一套工�
 - **桌面应用**是 Tauri 2 壳加 WebView 中的 React 前端，不是独立的 Web 服务。界面通过 Tauri 命令调用 Rust；`crates/vein-desktop/src/lib/backend.ts` 在 `isTauri()` 为真时调用原生后端，否则退化为仅内存的 Vite 界面演示（不写真实 vault，也不启动 HTTP 或巡检）。
 - **`vein` CLI** 提供 `init`、`search`、`read`、`create`、`update`、`verify`、`trust`、`move`、`delete`、`adopt`、`lease`、`config`、`doctor`、`reindex`、`index status`、`graph`、`backlinks` 与 `mcp`（stdio）等子命令；定义见 [crates/vein-cli/src/main.rs](../crates/vein-cli/src/main.rs)。
 - **MCP stdio** 由客户端启动 `vein mcp --vault <DIR>`，随 stdin EOF 退出；**MCP HTTP/HTTPS** 由桌面应用内的 `vein-runtime` 托管，不能在没有桌面进程时单独运行。二者都复用 [crates/vein-mcp/src/server.rs](../crates/vein-mcp/src/server.rs) 的消息处理与 [tools.rs](../crates/vein-mcp/src/tools.rs) 的工具实现。
-- **`vein-bench`** 是 `publish = false` 的合成基准，不链接桌面壳，不进入发布二进制。
 
 ## 3. 仓库结构
 
@@ -197,10 +196,9 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 - `vein-mcp`：协议与 HTTP 传输测试（鉴权、权限、TLS、请求限制等）；
 - `vein-runtime`：设置校验、HTTP 宿主、巡检流程、监听、导出等；
 - `vein-desktop`：Tauri 命令层、桌面后端与工作区集成测试；
-- 前端：`pnpm typecheck`、`pnpm build`、`pnpm test:icons`、Node 测试与浏览器 CDP 回归套件（`pnpm test:ui:all`）；
-- `vein-bench`：合成性能与检索质量基准，数据完全合成且不访问真实 vault。
+- 前端：`pnpm typecheck`、`pnpm build` 与受版本控制的 Node 纯逻辑测试；
 
-[.github/workflows/ci.yml](../.github/workflows/ci.yml) 在三平台先构建嵌入 Tauri 的前端 `dist`，再运行 Rust 格式、Clippy 与测试；另设前端 typecheck/build/icons 与三平台浏览器 UI 套件。预览发布流水线见 [RELEASE.md](RELEASE.md)。测试命令、浏览器要求与本地运行步骤见 [DEVELOPMENT.md](DEVELOPMENT.md)。
+[.github/workflows/ci.yml](../.github/workflows/ci.yml) 在三平台先构建嵌入 Tauri 的前端 `dist`，再运行 Rust 格式、Clippy 与测试；另设前端 typecheck/build。预览发布流水线见 [RELEASE.md](RELEASE.md)。测试命令与本地运行步骤见 [DEVELOPMENT.md](DEVELOPMENT.md)。
 
 ## 11. 关键入口速查
 

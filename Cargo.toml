@@ -6,7 +6,6 @@ members = [
     "crates/vein-cli",
     "crates/vein-runtime",
     "crates/vein-desktop/src-tauri",
-    "crates/vein-bench",
 ]
 
 [workspace.package]

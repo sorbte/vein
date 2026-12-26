@@ -8,7 +8,7 @@
 
 | 渠道 | 唯一版本源 | 当前版本 | 版本格式 | 使用场景 |
 |---|---|---|---|---|
-| 预览版 `preview` | [release/preview.json](../release/preview.json) | `0.1.0-preview.8`（以文件为准） | `主.次.修-preview.构建号`，构建号为非零正整数 | 开发调试、公开预览、候选构建 |
+| 预览版 `preview` | [release/preview.json](../release/preview.json) | `0.1.0-preview.7`（以文件为准） | `主.次.修-preview.构建号`，构建号为非零正整数 | 开发调试、公开预览、候选构建 |
 
 规则（由 [scripts/release-meta.mjs](../scripts/release-meta.mjs)、[scripts/package-desktop.mjs](../scripts/package-desktop.mjs) 和 [scripts/build-release.mjs](../scripts/build-release.mjs) 校验）：
 
@@ -88,7 +88,7 @@ node scripts/release-meta.mjs
 
 ## 5. 发布前检查清单
 
-1. 三平台 CI（Rust 检查/测试、前端检查、`pnpm test:ui:all`）通过，且本次变更所需的测试真实执行。
+1. 三平台 CI（Rust 检查/测试、前端 typecheck/build）通过，且本次变更所需的测试真实执行。
 2. `release/preview.json` 的版本符合 `x.y.z-preview.N`，并与推送的标签 `v<version>` 完全一致；`release/notes/preview.md` 已更新本次预览说明；Release 标题与资产命名使用英文。
 3. 在原生 runner 上完成三端构建；检查 `prepare` / `build` 全部成功，不能以本地单个平台的临时产物替代。
 4. 从 GitHub Release 重新下载每个资产，核对 `SHA256SUMS.txt`；确认 Release 是 Pre-release（绝非 Latest 正式版），且没有把未完成的 Actions artifact 当作发布结果。

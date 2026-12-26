@@ -9,8 +9,7 @@
 - [ ] `cargo fmt --all -- --check`
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings`
 - [ ] `cargo test --workspace --all-targets -- --test-threads=1`
-- [ ] `cd crates/vein-desktop && pnpm typecheck && pnpm build && pnpm test:icons`
-- [ ] 涉及桌面 UI 时运行 `pnpm test:ui:all`
+- [ ] `cd crates/vein-desktop && pnpm typecheck && pnpm build`
 - [ ] 行为或配置变化已同步文档与测试
 
 ## 风险与边界

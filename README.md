@@ -110,6 +110,7 @@ vein --vault "<ABSOLUTE_VAULT_PATH>" doctor
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 前置条件、开发、构建、测试与 CI |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 组件、vault 数据模型、索引、MCP、权限与安全边界 |
 | [docs/MCP_CLIENT_SETUP.md](docs/MCP_CLIENT_SETUP.md) | AI 客户端接入、工具与权限、HTTP/HTTPS 与 TLS |
+| [skills/vein-knowledge/SKILL.md](skills/vein-knowledge/SKILL.md) | 可移植 AI skill：文章入库、去重、元数据、核实/信任与 wikilink 流程（安装见 [skills/README.md](skills/README.md)） |
 | [docs/RELEASE.md](docs/RELEASE.md) | 预览/生产渠道、版本规则与发布流水线 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献流程、工程约定与许可证 |
 | [SECURITY.md](SECURITY.md) | 私密报告漏洞与安全模型 |

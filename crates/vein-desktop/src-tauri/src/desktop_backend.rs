@@ -366,13 +366,13 @@ fn wire_from_read(read: &ReadResult) -> Result<WireNote, String> {
 fn ui_target(target: NavigationTarget) -> String {
     match target {
         // Runtime patrol notifications always open the secondary patrol detail
-        // dialog over the notification center; the detail dialog presents the
-        // findings and its single "笔记筛选" action performs any library filter.
-        NavigationTarget::ReviewDue | NavigationTarget::Expired | NavigationTarget::BrokenLink => {
-            "patrol:review".to_string()
-        }
-        NavigationTarget::IndexIssue => "patrol:data".to_string(),
-        NavigationTarget::Other => "patrol:inspect".to_string(),
+        // dialog over the notification center. Keep the specific target so the
+        // single "笔记筛选" action selects the matching review category instead
+        // of a broad review-only view that can look unchanged.
+        NavigationTarget::ReviewDue => "patrol:review".to_string(),
+        NavigationTarget::Expired => "patrol:expired".to_string(),
+        NavigationTarget::BrokenLink => "patrol:link".to_string(),
+        NavigationTarget::IndexIssue | NavigationTarget::Other => "patrol:inspect".to_string(),
     }
 }
 
@@ -1268,9 +1268,9 @@ mod tests {
     #[test]
     fn runtime_patrol_targets_use_secondary_detail_prefix() {
         assert_eq!(ui_target(NavigationTarget::ReviewDue), "patrol:review");
-        assert_eq!(ui_target(NavigationTarget::Expired), "patrol:review");
-        assert_eq!(ui_target(NavigationTarget::BrokenLink), "patrol:review");
-        assert_eq!(ui_target(NavigationTarget::IndexIssue), "patrol:data");
+        assert_eq!(ui_target(NavigationTarget::Expired), "patrol:expired");
+        assert_eq!(ui_target(NavigationTarget::BrokenLink), "patrol:link");
+        assert_eq!(ui_target(NavigationTarget::IndexIssue), "patrol:inspect");
         assert_eq!(ui_target(NavigationTarget::Other), "patrol:inspect");
     }
 

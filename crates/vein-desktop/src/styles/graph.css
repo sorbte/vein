@@ -15,6 +15,11 @@
   white-space: nowrap;
 }
 
+.graph-page .graph-stats .graph-archived-count {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .graph-page .graph-canvas .graph-search,
   .graph-page .graph-canvas .graph-search-toggle,

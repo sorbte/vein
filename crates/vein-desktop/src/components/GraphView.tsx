@@ -35,6 +35,10 @@ import {
   panCamera,
 } from "../graph/layout";
 import { findGraphNodeByQuery } from "../graph/search";
+import {
+  graphArchivedSummary,
+  graphNodeDisplayName,
+} from "../graph/archived";
 import { GraphEngine } from "../graph/engine";
 import type {
   CameraState,
@@ -725,7 +729,10 @@ export function GraphView({
     if (!start) return;
     runtime.keyId = start;
     const index = currentView.indexById.get(start);
-    if (index !== undefined) setAnnouncement(`已聚焦：${currentView.nodes[index].title}`);
+    if (index !== undefined) {
+      const node = currentView.nodes[index];
+      setAnnouncement(`已聚焦：${graphNodeDisplayName(node.title, node.archived)}`);
+    }
   };
 
   const handleLayerBlur = () => {
@@ -756,7 +763,10 @@ export function GraphView({
       }
       selectNode(focused, { focusLayer: false });
       const index = currentView.indexById.get(focused);
-      if (index !== undefined) setAnnouncement(`已选中：${currentView.nodes[index].title}`);
+      if (index !== undefined) {
+        const node = currentView.nodes[index];
+        setAnnouncement(`已选中：${graphNodeDisplayName(node.title, node.archived)}`);
+      }
       return;
     }
     const current = order.indexOf(runtime.keyId);
@@ -778,13 +788,19 @@ export function GraphView({
     const index = currentView.indexById.get(nextId);
     if (index !== undefined) {
       const node = currentView.nodes[index];
-      setAnnouncement(`已聚焦：${node.title}，${node.degree} 条链接`);
+      setAnnouncement(
+        `已聚焦：${graphNodeDisplayName(node.title, node.archived)}，${node.degree} 条链接`,
+      );
     }
   };
 
   // ── Derived inspector / summary data ──
   const selectedIndex = selectedId !== null ? view.indexById.get(selectedId) : undefined;
   const selectedNode = selectedIndex !== undefined ? view.nodes[selectedIndex] : null;
+  const visibleArchivedCount = view.nodes.reduce(
+    (count, node) => count + (node.archived ? 1 : 0),
+    0,
+  );
   const selectedLinks = selectedNode && selectedIndex !== undefined ? neighborIds(view, selectedIndex) : [];
   const neighborNodes: GraphNode[] = [];
   for (const id of selectedLinks.slice(0, 10)) {
@@ -795,7 +811,7 @@ export function GraphView({
   const focusedKeyId = runtimeRef.current?.keyId || "";
   const focusedKeyIndex = focusedKeyId ? view.indexById.get(focusedKeyId) : undefined;
   const focusedKeyNode = focusedKeyIndex !== undefined ? view.nodes[focusedKeyIndex] : null;
-  const starsAriaLabel = `笔记节点：当前显示 ${renderedCount} 个 / 上限 ${maxNodes} 个${focusedKeyNode?.title ? `。当前焦点：${focusedKeyNode.title}` : ""}。方向键在当前显示的节点间切换，Enter 或空格查看详情。`;
+  const starsAriaLabel = `笔记节点：当前显示 ${renderedCount} 个 / 上限 ${maxNodes} 个${visibleArchivedCount > 0 ? `，其中 ${visibleArchivedCount} 个已归档` : ""}${focusedKeyNode?.title ? `。当前焦点：${graphNodeDisplayName(focusedKeyNode.title, focusedKeyNode.archived ?? false)}` : ""}。方向键在当前显示的节点间切换，Enter 或空格查看详情。`;
 
   const emptyCopy =
     view.nodes.length > 0
@@ -839,6 +855,9 @@ export function GraphView({
                 {view.totalNodes} 个节点 · {view.edgeCount} 条链接 · 当前显示 {renderedCount} / 上限 {maxNodes}
                 {view.brokenCount > 0 ? ` · ${view.brokenCount} 条未解析引用` : ""}
                 {!showBroken && dataset.brokenCount > 0 ? `（已隐藏 ${dataset.brokenCount} 条）` : ""}
+                {visibleArchivedCount > 0 ? (
+                  <span className="graph-archived-count"> · {graphArchivedSummary(visibleArchivedCount)}</span>
+                ) : null}
               </p>
             </div>
             <div className="graph-actions">
@@ -953,7 +972,7 @@ export function GraphView({
                       onClick={() => selectNode(node.id)}
                     >
                       <Icon name="ic-tabler-link-outline" />
-                      <span>{node.title}</span>
+                      <span>{graphNodeDisplayName(node.title, node.archived)}</span>
                     </button>
                   ))}
                   {hiddenNeighborCount > 0 ? (

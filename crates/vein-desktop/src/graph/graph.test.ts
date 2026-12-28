@@ -8,6 +8,7 @@
 // synthetic demo nodes/edges can reappear in a production dataset.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { graphArchivedSummary, graphNodeDisplayName, graphNodeLabel } from "./archived.ts";
 import {
   GRAPH_SPARSE_THRESHOLD,
   buildGraphDataset,
@@ -702,4 +703,13 @@ test("palette helpers stay opaque and theme-aware", () => {
   const darkTokens = buildGraphPalette("dark", { background: "#17181A", textSoft: "#FEFFFF" });
   assert.deepEqual(darkTokens.background, [23, 24, 26]);
   assert.deepEqual(darkTokens.labelSoft, [254, 255, 255]);
+});
+
+test("archived graph notes are explicitly labelled and summarized, active notes are unchanged", () => {
+  assert.equal(graphNodeLabel("每周回顾", true), "已归档 · 每周回顾");
+  assert.equal(graphNodeLabel("把知识写进一张网", false), "把知识写进一张网");
+  assert.equal(graphNodeDisplayName("每周回顾", true), "每周回顾（已归档）");
+  assert.equal(graphNodeDisplayName("把知识写进一张网", false), "把知识写进一张网");
+  assert.equal(graphArchivedSummary(2), "含 2 篇已归档（空心圆）");
+  assert.equal(graphArchivedSummary(0), "");
 });

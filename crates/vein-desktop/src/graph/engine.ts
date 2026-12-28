@@ -9,6 +9,7 @@ import {
 } from "./layout";
 import type { ProjectOptions } from "./layout";
 import { buildGraphPalette, createGlowSprite, mixRgb, rgb } from "./palette";
+import { graphNodeLabel } from "./archived";
 import type { DrawState, GraphPalette, GraphViewData, ThemeName, VisiblePoint } from "./types";
 
 /**
@@ -152,10 +153,11 @@ export class GraphEngine {
         .filter((point) => (blurActive ? crisp(point.index) : true))
         .filter(
           (point) =>
-            (point.node.degree || 0) >= 4 ||
-            point.node.id === focusId ||
-            point.node.id === selectedId ||
-            point.node.isFocus,
+            !point.node.archived &&
+            ((point.node.degree || 0) >= 4 ||
+              point.node.id === focusId ||
+              point.node.id === selectedId ||
+              point.node.isFocus),
         )
         .sort((a, b) => (a.node.degree || 0) - (b.node.degree || 0) || b.depth - a.depth);
       for (const point of haloPoints) {
@@ -239,6 +241,21 @@ export class GraphEngine {
           target.setLineDash([2.5 * point.s, 2 * point.s]);
           target.stroke();
           target.setLineDash([]);
+          continue;
+        }
+        if (node.archived) {
+          // Archived notes remain in the graph so their links resolve, but a
+          // hollow solid ring plus the muted "已归档 ·" label distinguishes
+          // them from active solid dots and from dashed unresolved references.
+          target.beginPath();
+          target.arc(point.x, point.y, point.radius, 0, GRAPH_TAU);
+          target.fillStyle = rgb(palette.background);
+          target.fill();
+          target.beginPath();
+          target.arc(point.x, point.y, point.radius, 0, GRAPH_TAU);
+          target.strokeStyle = rgb(palette.labelSoft);
+          target.lineWidth = Math.max(1.15, 1.45 * point.s);
+          target.stroke();
           continue;
         }
         target.beginPath();
@@ -376,7 +393,13 @@ export class GraphEngine {
         (a.node.id < b.node.id ? -1 : a.node.id > b.node.id ? 1 : 0),
     );
     const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
-    const chosen: Array<{ point: VisiblePoint; strong: boolean; labelY: number }> = [];
+    const chosen: Array<{
+      point: VisiblePoint;
+      strong: boolean;
+      label: string;
+      maxWidth: number;
+      labelY: number;
+    }> = [];
     const lineHeight = palette.labelSize * 1.45;
     // While the bottom-centre gesture hint is visible, keep ordinary landmark
     // labels out of its band so canvas text and DOM chrome never overlap.
@@ -395,7 +418,9 @@ export class GraphEngine {
     for (const point of byPriority) {
       const strong = strongFor(point);
       ctx.font = `${strong ? 500 : 400} ${palette.labelSize}px ${palette.labelFont}`;
-      const textWidth = Math.min(180, ctx.measureText(point.node.title).width);
+      const label = graphNodeLabel(point.node.title, point.node.archived);
+      const maxWidth = point.node.archived ? 220 : 180;
+      const textWidth = Math.min(maxWidth, ctx.measureText(label).width);
       const centerX = point.x;
       const labelY = point.y + point.radius + 4;
       const left = centerX - textWidth / 2 - 5;
@@ -420,15 +445,17 @@ export class GraphEngine {
         continue;
       }
       placed.push({ left, right, top, bottom });
-      chosen.push({ point, strong, labelY });
+      chosen.push({ point, strong, label, maxWidth, labelY });
     }
     // Strong labels are painted last so they sit above their neighbours.
     chosen.sort((a, b) => Number(a.strong) - Number(b.strong));
     for (const item of chosen) {
       ctx.font = `${item.strong ? 500 : 400} ${palette.labelSize}px ${palette.labelFont}`;
-      ctx.fillStyle = rgb(item.strong ? palette.text : palette.labelSoft);
-      ctx.strokeText(item.point.node.title, item.point.x, item.labelY, 180);
-      ctx.fillText(item.point.node.title, item.point.x, item.labelY, 180);
+      ctx.fillStyle = rgb(
+        item.strong && !item.point.node.archived ? palette.text : palette.labelSoft,
+      );
+      ctx.strokeText(item.label, item.point.x, item.labelY, item.maxWidth);
+      ctx.fillText(item.label, item.point.x, item.labelY, item.maxWidth);
     }
     ctx.restore();
   }

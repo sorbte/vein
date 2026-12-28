@@ -14,6 +14,7 @@ import { NotificationsModal } from "./components/NotificationsModal";
 import { AboutDialog, UpdateDialog } from "./components/UpdateCenter";
 import { PatrolDetailDialog, type PatrolDetailNotice } from "./components/PatrolDetailDialog";
 import { useUpdater } from "./lib/useUpdater";
+import { patrolFilterPlan } from "./lib/patrolFilter";
 import { SearchOverlay } from "./components/SearchOverlay";
 import {
   AiAccessModal,
@@ -2113,6 +2114,7 @@ export default function App() {
         body: item.body,
         kind: item.kind,
         time: item.time,
+        target: item.target,
         run: item.patrolRun ?? null,
       });
       setModal("notifications");
@@ -2157,13 +2159,14 @@ export default function App() {
   };
 
   const applyPatrolFilter = () => {
+    const plan = patrolFilterPlan(patrolDetail?.target);
     setPatrolDetail(null);
     setPinnedPatrolNoticeId(null);
     setModal(null);
     setReviewOnly(true);
-    setReviewCategory(null);
+    setReviewCategory(plan.category);
     setLibraryVisible(true);
-    toast("已在书库中筛选待复核笔记");
+    toast(plan.toast);
     window.requestAnimationFrame(() => {
       document.getElementById("workspaceFilterBtn")?.focus({ preventScroll: true });
     });

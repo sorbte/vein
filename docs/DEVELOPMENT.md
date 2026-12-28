@@ -107,7 +107,7 @@ pnpm build
 
 ### 前端纯逻辑测试
 
-五个 `.test.ts` 文件可以直接由 Node.js 24 的测试运行器执行（无需先启动 Vite）：
+六个 `.test.ts` 文件可以直接由 Node.js 24 的测试运行器执行（无需先启动 Vite）：
 
 ```sh
 # crates/vein-desktop
@@ -116,9 +116,10 @@ node --test src/lib/editorLayout.test.ts
 node --test src/lib/noteStyle.test.ts
 node --test src/lib/noteView.test.ts
 node --test src/lib/updateDisplay.test.ts
+node --test src/lib/patrolFilter.test.ts
 ```
 
-前端 CI 任务会依次执行以上五条命令（Node.js 24）。
+前端 CI 任务会依次执行以上六条命令（Node.js 24）。
 
 Rust 侧的后端、命令层与运行时集成测试随各 crate 提供；为避免文件监听与锁相关用例相互干扰，CI 在所有平台以 `--test-threads=1` 串行运行 workspace 测试。
 
@@ -173,7 +174,7 @@ node scripts/build-release.mjs
 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 在推送到 `main`、Pull Request 与手动触发时运行：
 
 - **Rust**（Ubuntu、Windows、macOS）：先构建将被 Tauri 编译期嵌入的前端 `dist`（`pnpm install --frozen-lockfile && pnpm build`），再运行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo test --workspace --all-targets -- --test-threads=1`。干净检出中 `crates/vein-desktop/dist` 不存在，因此这一步不能省略。
-- **Frontend**（Ubuntu）：使用 Node.js 24 与 pnpm 11.21.0，运行 `pnpm typecheck`、五条 `node --test` 纯逻辑测试与 `pnpm build`。
+- **Frontend**（Ubuntu）：使用 Node.js 24 与 pnpm 11.21.0，运行 `pnpm typecheck`、六条 `node --test` 纯逻辑测试与 `pnpm build`。
 
 预览版发布使用独立的 `.github/workflows/release.yml`；它会校验 `release/preview.json`，在三个原生 runner 上构建安装包，并仅在标签构建时创建 GitHub Pre-release。详见 [RELEASE.md](RELEASE.md)。
 

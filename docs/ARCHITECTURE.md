@@ -1,6 +1,6 @@
 # 架构
 
-本文描述知脉（Vein）`0.1.0-preview.9` 的实现结构，以及维护本地优先、可迁移数据所需遵守的边界。它是当前实现的说明，不是早期设计目标或路线图；早期内部规格与过程记录未随公开仓库发布，说明见 [archive/README.md](archive/README.md)。
+本文描述知脉（Vein）`0.1.0-preview.10` 的实现结构，以及维护本地优先、可迁移数据所需遵守的边界。它是当前实现的说明，不是早期设计目标或路线图；早期内部规格与过程记录未随公开仓库发布，说明见 [archive/README.md](archive/README.md)。
 
 ## 1. 目标与边界
 
@@ -169,7 +169,7 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 
 ## 8. 桌面端与运行时
 
-- **界面**：`crates/vein-desktop/src/App.tsx` 管理书库、标签页、元数据/信任/归档/移动弹窗与设置；`PaperEditor.tsx` 实现块编辑、阅读、大纲、反向链接和单篇阅读样式；`GraphView.tsx` + `graph/` 实现图谱；`SettingsModal.tsx` 负责六个设置分类（含“更新与关于”）；`UpdateCenter.tsx` 渲染“…”应用菜单、软件更新弹窗与“关于知脉”；`PatrolDetailDialog.tsx` 在通知中心之上渲染二级巡检详情，`useUpdater.ts`/`updaterClient.ts` 协调更新状态、自动检查/下载与浏览器演示后端。绝大多数可见标签为中文，`README.md` 提供英文概览，`README.zh.md` 提供中文版。
+- **界面**：`crates/vein-desktop/src/App.tsx` 管理书库、标签页、元数据/信任/归档/移动弹窗与设置；`PaperEditor.tsx` 实现块编辑、阅读、大纲、反向链接和单篇阅读样式；`GraphView.tsx` + `graph/` 实现图谱，其中 `graph/archived.ts` 统一归档笔记的标签、摘要与无障碍文案：`engine.ts` 把归档节点画成空心实线圆环并使用弱化标签颜色，活跃节点为实心点，未解析引用为虚线空心环，归档节点不参与光晕；`SettingsModal.tsx` 负责六个设置分类（含“更新与关于”）；`UpdateCenter.tsx` 渲染“…”应用菜单、软件更新弹窗与“关于知脉”；`PatrolDetailDialog.tsx` 在通知中心之上渲染二级巡检详情，`useUpdater.ts`/`updaterClient.ts` 协调更新状态、自动检查/下载与浏览器演示后端。绝大多数可见标签为中文，`README.md` 提供英文概览，`README.zh.md` 提供中文版。
 - **编辑器布局与提示**：`PaperEditor.tsx` 按实测可用宽度与 `src/lib/editorLayout.ts` 的纯公式决定将哪些尾部工具移入“更多编辑操作”（保留固定的块类型、标题级别、插入链接入口，工具栏至少保留 260 px，窗口不超过 1284 px 时收紧间距）；`App.tsx` 用同一工具栏预算实测头部与页面/边缘 gutter，约束左右栏拖拽、键盘调整、隐藏重开与窗口缩放，避免 CSS 过渡期间侵入顶栏。大纲以单行省略显示，悬停/键盘焦点滚动，ResizeObserver 重测并处理减少动态效果；复制 stdio 配置等反馈通过 `Dialogs.tsx` 的可见 Toast（`is-visible`）呈现。
 - **Tauri 命令层**：`src-tauri/src/lib.rs` 暴露 `workspace_bootstrap`、`vein_create/save/verify_personal/trust_review/set_status/delete/read/rename`、`runtime_*`、`update_*` 与窗口命令。`desktop_backend.rs` 将请求映射到 `NoteService` 与 `DesktopRuntime`，在首次打开真正的新 vault 时调用 `bootstrap` 并只写入一次入门笔记；既有空库或含未纳管 Markdown 的目录不注入。
 - **应用内更新**：`src-tauri/src/updater.rs` 提供 `UpdateManager`。它请求官方仓库 `https://github.com/sorbte/vein/releases` 的公开 Release 列表，按渠道选择最高语义版本（预览构建使用 prerelease 发布，不提供不高于当前版本的发布），并按当前平台选择安装包与 `SHA256SUMS.txt`；下载地址必须匹配官方发布前缀。下载在后台线程流式写入配置目录 `updates/` 的按下载代次命名暂存文件，同时计算 SHA-256，与校验清单核对大小和摘要。取消会立即将状态恢复为可重新下载，并令旧代次线程的进度、成功或错误结果全部失效；旧线程只清理自己的暂存文件，不能覆盖新下载。失败会清理未完成文件。成功的安装包及摘要保存在 `update-state.json`（自动更新开关、上次检查时间、待安装包）；重启时仅在待安装版本仍高于当前版本且属于当前渠道时恢复“已下载并通过校验”，已升级到该版本或更高版本后自动清理旧包，避免重复安装、阻塞后续更新或降级。前端点击“重启并安装”会先等待或保存尚未落盘的笔记修改，保存失败/冲突时取消安装；安装命令会再次核对版本、本地文件摘要，然后启动系统安装程序并退出应用；不执行无确认的安装或重启，不替换应用可执行文件。自动更新仅自动检查与下载，默认关闭；手动检查、下载与安装始终由顶栏“…”应用菜单或更新弹窗触发。预览版更新也不依赖 Tauri updater 插件或发布侧签名清单。
@@ -177,7 +177,7 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 - **启动可见性**：主窗口在配置中以隐藏状态创建，后端与托盘就绪后才由 setup 调用 `show_main_window` 显示，避免初始化期间出现空白窗口。`StartupVisibility` 记录启动是否完成及是否收到再次启动请求；`--hidden` 开机自启在托盘可用时保持隐藏，但初始化期间到达的再次启动请求仍会在就绪后唤回窗口；托盘不可用时回退为显示窗口。
 - **保存与并发**：前端在编辑后约 700 ms 自动保存，`Ctrl/⌘ + S` 立即保存；每次保存携带载入时的 revision。若源文件被外部修改，`REVISION_CONFLICT` 会显示冲突提示，需从磁盘重新加载并合并。运行时会通过 `notify` 记录 vault 变化，但当前桌面端不会因外部编辑自动重载正在显示的笔记；请使用“从磁盘重新加载”或重新打开笔记。正确性来自每次操作的对账与 revision。
 - **运行时**：`DesktopRuntime`（[crates/vein-runtime/src/lib.rs](../crates/vein-runtime/src/lib.rs)）组合设置、HTTP/HTTPS 宿主、递归监听、巡检调度、系统通知、自启与托盘驻留。设置持久化到本机 `desktop-settings.toml`，巡检状态与通知中心在 `patrol-state.json`；两者不在 vault。HTTP/HTTPS、自启和巡检开关默认关闭，应用内通知默认开启。
-- **巡检**：调度器读取 `PatrolSchedule`（本地时间五段 Cron，兼容旧的 Daily/Interval 值），按 `PatrolScope`（时效/信任、链接结构、索引健康）调用只读 `doctor`；按稳定 finding key 去重：新出现通知一次，持续存在不重复，消失后再出现重新通知。巡检只写用户配置目录的状态，不写 Markdown，不调用 AI。系统通知失败只记录到巡检结果，不影响笔记或索引。每条应用内巡检通知保存产生它的 `PatrolRun` 快照（`run`，随 `patrol-state.json` 持久化；旧状态没有该字段时按缺失兼容），因此打开较旧通知仍展示那一次巡检的发现。桌面端把运行时巡检通知的目标映射为 `patrol:*`：点击“查看”在通知中心上方打开二级巡检详情，显示该通知携带的巡检快照（旧数据回退到 `recentPatrol`）；只有“笔记筛选”会关闭通知中心与详情并切换书库筛选。二级详情打开期间，对应已读通知即使处于“未读”筛选也保持挂载，关闭时焦点回到原“查看”按钮。旧演示通知的 `filter:review`、`note:*`、`settings:*` 目标保留直接跳转语义。
+- **巡检**：调度器读取 `PatrolSchedule`（本地时间五段 Cron，兼容旧的 Daily/Interval 值），按 `PatrolScope`（时效/信任、链接结构、索引健康）调用只读 `doctor`；按稳定 finding key 去重：新出现通知一次，持续存在不重复，消失后再出现重新通知。巡检只写用户配置目录的状态，不写 Markdown，不调用 AI。系统通知失败只记录到巡检结果，不影响笔记或索引。每条应用内巡检通知保存产生它的 `PatrolRun` 快照（`run`，随 `patrol-state.json` 持久化；旧状态没有该字段时按缺失兼容），因此打开较旧通知仍展示那一次巡检的发现。桌面端把运行时巡检通知的目标映射为带具体类别的 `patrol:*`（`patrol:review`、`patrol:expired`、`patrol:link`、`patrol:inspect`）：点击“查看”在通知中心上方打开二级巡检详情，显示该通知携带的巡检快照（旧数据回退到 `recentPatrol`）；只有“笔记筛选”会关闭通知中心与详情，并按通知目标切换书库的评审分类（断链/引用、待复核或已过期；`patrol:inspect` 回退为全部评审相关笔记），不会停留在一个看起来没有变化的宽泛视图上。二级详情打开期间，对应已读通知即使处于“未读”筛选也保持挂载，关闭时焦点回到原“查看”按钮。旧演示通知的 `filter:review`、`note:*`、`settings:*` 目标保留直接跳转语义。
 - **后台驻留**：只有开启“关闭窗口时驻留系统托盘”且系统托盘可用时，关闭窗口才会隐藏到托盘并继续运行 HTTP 与巡检等后台服务；否则关闭窗口会退出应用并停止这些运行时服务。显式退出始终会停止监听、调度器与 HTTP 宿主。开机自启注册 `--hidden --vault <abs> --cache-dir <abs> --config-dir <abs>`，不携带任何令牌。
 - **导出**：`vein-runtime` 的 `export_note_html` 提供不执行脚本、无远程资源、带 CSP 与协议检查的单篇 HTML 输出；桌面“更多操作 → 导出为独立 HTML”当前由前端根据当前笔记内容生成并下载 HTML，不写回 vault。两者都不应被视为对原始 Markdown 的替代备份。
 
@@ -200,7 +200,7 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 - `vein-mcp`：协议与 HTTP 传输测试（鉴权、权限、TLS、请求限制等）；
 - `vein-runtime`：设置校验、HTTP 宿主、巡检流程、监听、导出等；
 - `vein-desktop`：Tauri 命令层、桌面后端、单实例/Toast 壳契约与工作区集成测试；`updater.rs` 的单元测试用本地 mock HTTP 覆盖版本选择、校验清单、完整下载/摘要校验/持久化、校验失败与取消/错误路径，另有需网络的手动忽略测试验证真实 GitHub 预览发布；
-- 前端：`pnpm typecheck`、`pnpm build` 与受版本控制的 Node 纯逻辑测试（含 `editorLayout.test.ts` 的顶栏收纳、侧栏预算与大纲滚动节奏，`noteView.test.ts` 的默认阅读/编辑模式与脉络状态，以及 `updateDisplay.test.ts` 的自动检查周期、体积/时间格式与错误标题）；
+- 前端：`pnpm typecheck`、`pnpm build` 与受版本控制的 Node 纯逻辑测试（含 `editorLayout.test.ts` 的顶栏收纳、侧栏预算与大纲滚动节奏，`noteView.test.ts` 的默认阅读/编辑模式与脉络状态，`updateDisplay.test.ts` 的自动检查周期、体积/时间格式与错误标题，`patrolFilter.test.ts` 的巡检目标到评审分类映射，以及 `graph.test.ts` 中归档节点标签/摘要等回归断言）；
 
 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 在三平台先构建嵌入 Tauri 的前端 `dist`，再运行 Rust 格式、Clippy 与测试；另设前端 typecheck、纯逻辑测试与构建。预览发布流水线见 [RELEASE.md](RELEASE.md)。测试命令与本地运行步骤见 [DEVELOPMENT.md](DEVELOPMENT.md)。
 

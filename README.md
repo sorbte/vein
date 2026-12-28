@@ -8,19 +8,19 @@ Vein keeps your notes as ordinary Markdown files on your computer. YAML frontmat
 
 ## Status
 
-- Current public preview: **`0.1.0-preview.9`**. During development Vein publishes **preview builds only**; production/stable releases are disabled. Preview features, data formats and interfaces may change; back up your vault before upgrading.
+- Current public preview: **`0.1.0-preview.10`**. During development Vein publishes **preview builds only**; production/stable releases are disabled. Preview features, data formats and interfaces may change; back up your vault before upgrading.
 - Preview builds are **not code-signed or notarized**. Windows SmartScreen or macOS Gatekeeper may block the first launch. On macOS you can allow the app under “System Settings → Privacy & Security”; the exact prompt depends on your OS version and is not guaranteed to succeed. The app can check official GitHub Releases manually or automatically (off by default), download the platform installer in the background and verify its SHA-256 against `SHA256SUMS.txt`; installation or restart always requires your confirmation and is never silent.
 - No telemetry or cloud sync is included; the app does not upload your notes.
 
 ### Download
 
-Get preview builds from [GitHub Releases](https://github.com/sorbte/vein/releases). Releases use English names (title `Vein <version> · Preview`, assets `vein-<version>-...`). The expected assets for `0.1.0-preview.9` are listed below; **check the Releases page for the assets that are actually available**, together with `SHA256SUMS.txt`.
+Get preview builds from [GitHub Releases](https://github.com/sorbte/vein/releases). Releases use English names (title `Vein <version> · Preview`, assets `vein-<version>-...`). The expected assets for `0.1.0-preview.10` are listed below; **check the Releases page for the assets that are actually available**, together with `SHA256SUMS.txt`.
 
 | Platform | Expected file | Notes |
 |---|---|---|
-| Windows x64 | `vein-0.1.0-preview.9-windows-x64-setup.exe` | NSIS installer; requires the WebView2 Runtime (usually present on Windows 11) |
-| Linux x64 | `vein-0.1.0-preview.9-linux-x64.deb` | Debian/Ubuntu package; requires the system WebKitGTK runtime |
-| macOS (Intel and Apple Silicon) | `vein-0.1.0-preview.9-macos-universal.dmg` | Universal app image; unsigned and not notarized |
+| Windows x64 | `vein-0.1.0-preview.10-windows-x64-setup.exe` | NSIS installer; requires the WebView2 Runtime (usually present on Windows 11) |
+| Linux x64 | `vein-0.1.0-preview.10-linux-x64.deb` | Debian/Ubuntu package; requires the system WebKitGTK runtime |
+| macOS (Intel and Apple Silicon) | `vein-0.1.0-preview.10-macos-universal.dmg` | Universal app image; unsigned and not notarized |
 
 This is a development preview, not a production/stable release. Back up your vault and do not treat it as your only copy. A warning from SmartScreen or Gatekeeper does not mean the file was verified; use only assets from the official release page and check their checksums.
 

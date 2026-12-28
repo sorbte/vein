@@ -8,6 +8,8 @@ export interface PatrolDetailNotice {
   body: string;
   kind: string;
   time: string;
+  /** Runtime notification target (`patrol:link`, `patrol:review`, …). */
+  target: string;
   run?: RuntimePatrolRun | null;
 }
 

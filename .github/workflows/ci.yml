@@ -118,6 +118,7 @@ jobs:
           node --test src/lib/noteStyle.test.ts
           node --test src/lib/noteView.test.ts
           node --test src/lib/updateDisplay.test.ts
+          node --test src/lib/patrolFilter.test.ts
 
       - name: Frontend build
         working-directory: crates/vein-desktop

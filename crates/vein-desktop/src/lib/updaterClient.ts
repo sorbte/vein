@@ -29,13 +29,12 @@ export const nativeUpdaterApi: UpdaterApi = {
 /* Browser-only preview backend. The packaged desktop app always uses the
    native Rust updater above; this keeps the static frontend demo interactive
    without ever contacting the network or touching files. */
-const DEMO_VERSION = "0.1.0-preview.8";
-const DEMO_NEXT_VERSION = "0.1.0-preview.9";
+const DEMO_VERSION = "0.1.0-preview.9";
+const DEMO_NEXT_VERSION = "0.1.0-preview.10";
 const DEMO_TOTAL_BYTES = 60_817_408;
 const DEMO_RELEASE_NOTES = [
-  "新增检查更新、自动更新设置与“关于知脉”窗口。",
-  "支持后台下载与 SHA-256 校验，安装或重启前始终确认。",
-  "修复巡检通知“查看”无反馈，以及大纲栏宽变化后的滚动重测。",
+  "修复巡检详情“笔记筛选”的类别映射，断链、待复核与已过期通知会筛选对应笔记。",
+  "图谱中归档笔记改为空心圆环与“已归档”标签，不再与活跃笔记混淆。",
 ];
 
 function demoInitialState(): UpdateStateDto {
@@ -88,7 +87,7 @@ const demoUpdaterApi: UpdaterApi = {
       tag: `v${DEMO_NEXT_VERSION}`,
       publishedAt: "2026-12-28",
       notes: [...DEMO_RELEASE_NOTES],
-      assetName: "vein-0.1.0-preview.9-windows-x64-setup.exe",
+      assetName: "vein-0.1.0-preview.10-windows-x64-setup.exe",
       assetSize: DEMO_TOTAL_BYTES,
     };
     return demoSnapshot();

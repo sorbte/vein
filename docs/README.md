@@ -21,6 +21,8 @@
 | [../skills/vein-knowledge/SKILL.md](../skills/vein-knowledge/SKILL.md) | AI 客户端用户 | 文章/笔记入库、去重、高权重元数据、核实/信任、精确 wikilink、写后检索自测的可移植 Agent Skill；安装说明见 [skills/README.md](../skills/README.md) |
 | [RELEASE.md](RELEASE.md) | 维护者 | 仅 preview 的版本规则、英文发布命名、当前 Windows 便携打包与多端预发布流水线 |
 | [mcp-client-config.example.json](mcp-client-config.example.json) | AI 客户端用户 | MCP 客户端 stdio 配置占位示例 |
+| [mcp-http-client-config.example.json](mcp-http-client-config.example.json) | AI 客户端用户 | MCP 客户端 Streamable HTTP 配置占位示例（含 Bearer 占位符） |
+| [mcp-https-client-config.example.json](mcp-https-client-config.example.json) | AI 客户端用户 | MCP 客户端 HTTPS 配置占位示例（含 Bearer 占位符） |
 
 ## 社区与项目治理
 

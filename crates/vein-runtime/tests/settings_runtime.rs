@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use common::*;
+use vein_core::config::McpWriteMode;
 use vein_runtime::settings::PatrolSchedule;
 use vein_runtime::{
     DesktopRuntime, DesktopSettings, HttpRuntimeStatus, RuntimeEvent, RuntimePaths,
@@ -23,6 +24,8 @@ fn settings_update_persists_token_only_in_config_dir_and_reloads() {
     let mut next = runtime.settings().clone();
     next.http.bearer_token = Some(token.to_string());
     next.http.port = 8123;
+    next.https.bearer_token = Some("https-token-for-persistence-9876543210".to_string());
+    next.https.port = 8443;
     next.ui.graph_layout = "grid".into();
     next.ui.graph_tag_filter = "rust".into();
     next.background.patrol.schedule = PatrolSchedule::Interval { minutes: 15 };
@@ -35,10 +38,16 @@ fn settings_update_persists_token_only_in_config_dir_and_reloads() {
         !format!("{:?}", runtime.settings()).contains(token),
         "Debug output of runtime settings must redact the bearer token"
     );
+    assert!(
+        !format!("{:?}", runtime.settings()).contains("https-token-for-persistence-9876543210"),
+        "Debug output of runtime settings must redact the HTTPS bearer token"
+    );
     assert!(runtime.is_background_required());
 
     let text = fs::read_to_string(env.config_file()).unwrap();
     assert!(text.contains(token), "token saved in local config");
+    assert!(text.contains("https-token-for-persistence-9876543210"));
+    assert!(text.contains("[https]"), "{text}");
     assert!(text.contains("graph_layout = \"grid\""), "{text}");
     assert!(text.contains("minutes = 15"), "{text}");
 
@@ -88,6 +97,7 @@ fn unknown_settings_fields_are_preserved_by_runtime_updates() {
     assert!(text.contains("[future_section]"), "{text}");
     assert!(text.contains("answer = 42"), "{text}");
     assert!(text.contains("graph_layout = \"grid\""), "{text}");
+    assert!(text.contains("[https]"), "{text}");
 
     let reloaded = DesktopRuntime::with_backends(
         env.note.clone(),
@@ -108,7 +118,6 @@ fn invalid_settings_are_rejected_before_any_side_effect() {
     // Enabled HTTP without token.
     let mut bad = old.clone();
     bad.http.enabled = true;
-    bad.http.http_enabled = true;
     bad.background.autostart = true;
     let err = runtime.update_settings(bad).unwrap_err().to_string();
     assert!(err.contains("bearer_token"), "{err}");
@@ -139,14 +148,12 @@ fn invalid_settings_are_rejected_before_any_side_effect() {
     // Port zero.
     let mut bad = old.clone();
     bad.http.enabled = true;
-    bad.http.http_enabled = true;
     bad.http.port = 0;
     assert!(runtime.update_settings(bad).is_err());
 
     // Token never appears in errors.
     let mut bad = old.clone();
     bad.http.enabled = true;
-    bad.http.http_enabled = true;
     bad.http.bearer_token = Some("secret-token-not-in-error".into());
     bad.http.bind_addr = "0.0.0.0".into();
     let err = runtime.update_settings(bad).unwrap_err().to_string();
@@ -154,6 +161,36 @@ fn invalid_settings_are_rejected_before_any_side_effect() {
     assert!(err.contains("HTTPS") || err.contains("TLS"), "{err}");
     assert_eq!(runtime.settings(), &old);
     assert!(!env.config_file().exists());
+
+    // HTTPS candidate failures happen before any persistence or autostart
+    // side effect and never leak the token. (A missing TLS pair is completed
+    // automatically before validation, so use an invalid port here.)
+    let mut bad = old.clone();
+    bad.https.enabled = true;
+    bad.https.bearer_token = Some("secret-https-token-not-in-error".into());
+    bad.https.port = 0;
+    bad.background.autostart = true;
+    let err = runtime.update_settings(bad).unwrap_err().to_string();
+    assert!(err.contains("端口"), "{err}");
+    assert!(!err.contains("secret-https-token-not-in-error"), "{err}");
+    assert_eq!(runtime.settings(), &old);
+    assert!(!env.config_file().exists());
+    assert!(env.autostart.calls().is_empty());
+
+    // A partial TLS pair is rejected rather than silently replaced by an
+    // auto-generated certificate.
+    let mut bad = old.clone();
+    bad.https.enabled = true;
+    bad.https.bearer_token = Some("half-tls-token-not-in-error".into());
+    bad.https.tls_cert_pem =
+        Some("-----BEGIN CERTIFICATE-----\nCERT\n-----END CERTIFICATE-----".into());
+    bad.background.autostart = true;
+    let err = runtime.update_settings(bad).unwrap_err().to_string();
+    assert!(err.contains("TLS"), "{err}");
+    assert!(!err.contains("half-tls-token-not-in-error"), "{err}");
+    assert_eq!(runtime.settings(), &old);
+    assert!(!env.config_file().exists());
+    assert!(env.autostart.calls().is_empty());
 }
 
 #[test]
@@ -254,7 +291,6 @@ fn graph_max_nodes_out_of_range_is_rejected_without_changing_persisted_settings(
         bad.ui.graph_max_nodes = invalid;
         bad.background.autostart = true;
         bad.http.enabled = true;
-        bad.http.http_enabled = true;
         bad.http.port = free_port();
         bad.http.bearer_token = Some("graph-limit-token".into());
         let err = runtime.update_settings(bad).unwrap_err().to_string();
@@ -382,11 +418,10 @@ fn autostart_failure_keeps_old_settings_and_reports_error() {
     env.autostart.clear_calls();
     let mut next = old.clone();
     next.background.autostart = true;
-    next.http.enabled = true;
-    next.http.https_enabled = true;
-    next.http.bearer_token = Some("token-1".into());
-    next.http.tls_cert_path = Some("missing-cert.pem".into());
-    next.http.tls_key_path = Some("missing-key.pem".into());
+    next.https.enabled = true;
+    next.https.bearer_token = Some("token-1".into());
+    next.https.tls_cert_path = Some("missing-cert.pem".into());
+    next.https.tls_key_path = Some("missing-key.pem".into());
     let err = runtime.update_settings(next).unwrap_err().to_string();
     assert!(err.contains("TLS") || err.contains("HTTP"), "{err}");
     assert_eq!(runtime.settings(), &old);
@@ -399,6 +434,7 @@ fn autostart_failure_keeps_old_settings_and_reports_error() {
         toml::from_str(&fs::read_to_string(env.config_file()).unwrap()).unwrap();
     assert_eq!(on_disk["background"]["autostart"].as_bool(), Some(false));
     assert_eq!(on_disk["http"]["enabled"].as_bool(), Some(false));
+    assert_eq!(on_disk["https"]["enabled"].as_bool(), Some(false));
 }
 
 #[test]
@@ -500,13 +536,24 @@ fn background_required_flag_follows_settings() {
     let port = free_port();
     next.http = vein_runtime::HttpSettings {
         enabled: true,
-        http_enabled: true,
         port,
         bearer_token: Some("token-bg".into()),
         ..Default::default()
     };
     runtime.update_settings(next.clone()).unwrap();
     assert!(runtime.is_background_required());
+    next.http = Default::default();
+    next.https = vein_runtime::HttpsSettings {
+        enabled: true,
+        port: free_port(),
+        bearer_token: Some("token-https-bg".into()),
+        ..Default::default()
+    };
+    runtime.update_settings(next).unwrap();
+    assert!(
+        runtime.is_background_required(),
+        "an enabled HTTPS endpoint also requires the background runtime"
+    );
     runtime.update_settings(DesktopSettings::default()).unwrap();
     assert!(!runtime.is_background_required());
 }
@@ -682,4 +729,103 @@ fn autostart_spec_quotes_spaced_absolute_paths_and_never_contains_bearer_token()
         assert!(!content.contains(secret));
     }
     runtime.shutdown();
+}
+
+#[test]
+fn allow_delete_defaults_false_and_persists_only_with_read_write() {
+    let env = TestEnv::new();
+    fs::create_dir_all(&env.paths.config_dir).unwrap();
+    // Split settings written before allow_delete existed must load as false.
+    fs::write(
+        env.config_file(),
+        "[http]\nenabled = false\nwrite_mode = \"read-write\"\n[https]\nenabled = false\nwrite_mode = \"read-write\"\n",
+    )
+    .unwrap();
+    let mut runtime = env.runtime();
+    assert!(!runtime.settings().http.allow_delete);
+    assert!(!runtime.settings().https.allow_delete);
+    assert_eq!(runtime.settings().http.write_mode, McpWriteMode::ReadWrite);
+    assert_eq!(runtime.settings().https.write_mode, McpWriteMode::ReadWrite);
+
+    // Explicit opt-in on both read-write endpoints roundtrips through disk.
+    let mut next = runtime.settings().clone();
+    next.http.allow_delete = true;
+    next.https.allow_delete = true;
+    let applied = runtime.update_settings(next.clone()).unwrap();
+    assert_eq!(applied, next);
+    assert!(applied.http.allow_delete && applied.https.allow_delete);
+    let on_disk: toml::Table =
+        toml::from_str(&fs::read_to_string(env.config_file()).unwrap()).unwrap();
+    assert_eq!(on_disk["http"]["allow_delete"].as_bool(), Some(true));
+    assert_eq!(on_disk["https"]["allow_delete"].as_bool(), Some(true));
+    runtime.shutdown();
+
+    let mut runtime = env.runtime();
+    assert_eq!(runtime.settings(), &next);
+    assert!(runtime.settings().http.allow_delete);
+    assert!(runtime.settings().https.allow_delete);
+
+    // Downgrading HTTP clears its permission (even when the candidate leaves
+    // a stale allow_delete=true) without touching HTTPS.
+    let mut downgraded = runtime.settings().clone();
+    downgraded.http.write_mode = McpWriteMode::CreateOnly;
+    downgraded.http.write_enabled = true;
+    downgraded.http.allow_delete = true;
+    let applied = runtime.update_settings(downgraded).unwrap();
+    assert_eq!(applied.http.write_mode, McpWriteMode::CreateOnly);
+    assert!(!applied.http.write_enabled);
+    assert!(!applied.http.allow_delete);
+    assert!(applied.https.allow_delete);
+    assert_eq!(runtime.settings(), &applied);
+    let on_disk: toml::Table =
+        toml::from_str(&fs::read_to_string(env.config_file()).unwrap()).unwrap();
+    assert_eq!(on_disk["http"]["allow_delete"].as_bool(), Some(false));
+    assert_eq!(on_disk["https"]["allow_delete"].as_bool(), Some(true));
+
+    // Downgrading HTTPS to read-only clears the remaining permission too.
+    let mut down = runtime.settings().clone();
+    down.https.write_mode = McpWriteMode::ReadOnly;
+    down.https.allow_delete = true;
+    let applied = runtime.update_settings(down).unwrap();
+    assert!(!applied.https.allow_delete);
+    assert!(!applied.https.write_enabled);
+    assert!(!applied.http.allow_delete);
+    runtime.shutdown();
+
+    let runtime = env.runtime();
+    assert_eq!(runtime.settings(), &applied);
+    assert!(!runtime.settings().http.allow_delete);
+    assert!(!runtime.settings().https.allow_delete);
+}
+
+#[test]
+fn legacy_shared_settings_never_enable_allow_delete() {
+    let env = TestEnv::new();
+    fs::create_dir_all(&env.paths.config_dir).unwrap();
+    fs::write(
+        env.config_file(),
+        "[http]\nenabled = false\nhttp_enabled = false\nhttps_enabled = false\nwrite_mode = \"read-write\"\nwrite_enabled = true\nallow_delete = true\n",
+    )
+    .unwrap();
+    let mut runtime = env.runtime();
+    assert_eq!(runtime.settings().http.write_mode, McpWriteMode::ReadWrite);
+    assert_eq!(runtime.settings().https.write_mode, McpWriteMode::ReadWrite);
+    assert!(
+        !runtime.settings().http.allow_delete && !runtime.settings().https.allow_delete,
+        "legacy shared config must migrate allow_delete as false"
+    );
+
+    let mut next = runtime.settings().clone();
+    next.ui.theme = "dark".into();
+    runtime.update_settings(next.clone()).unwrap();
+    let on_disk: toml::Table =
+        toml::from_str(&fs::read_to_string(env.config_file()).unwrap()).unwrap();
+    assert_eq!(on_disk["http"]["allow_delete"].as_bool(), Some(false));
+    assert_eq!(on_disk["https"]["allow_delete"].as_bool(), Some(false));
+    runtime.shutdown();
+
+    let runtime = env.runtime();
+    assert_eq!(runtime.settings(), &next);
+    assert!(!runtime.settings().http.allow_delete);
+    assert!(!runtime.settings().https.allow_delete);
 }

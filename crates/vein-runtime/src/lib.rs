@@ -30,7 +30,7 @@ use crate::http_host::{HttpHost, HttpLaunchSpec};
 use crate::notifier::{DesktopNotifier, SystemNotifier};
 use crate::patrol::{PatrolRuntimeConfig, RuntimeShared, load_patrol_state, save_patrol_state};
 use crate::settings::{
-    generate_self_signed_tls, has_tls_material, load_settings, save_settings, validate_settings,
+    generate_self_signed_tls, has_any_tls_material, load_settings, save_settings, validate_settings,
 };
 
 pub use crate::error::{Result, RuntimeError};
@@ -38,8 +38,8 @@ pub use crate::export::{export_note_html, export_note_html_path, render_html};
 pub use crate::http_host::HttpRuntimeStatus;
 pub use crate::patrol::{InAppNotification, PatrolFinding, PatrolRun, findings_from_report};
 pub use crate::settings::{
-    BackgroundSettings, DesktopSettings, HttpSettings, NavigationTarget, NoteStyleSettings,
-    PatrolSchedule, PatrolScope, PatrolSettings, RuntimePaths, UiSettings,
+    BackgroundSettings, DesktopSettings, HttpSettings, HttpsSettings, NavigationTarget,
+    NoteStyleSettings, PatrolSchedule, PatrolScope, PatrolSettings, RuntimePaths, UiSettings,
 };
 
 /// Events emitted by background services and delivered by
@@ -158,8 +158,8 @@ impl DesktopRuntime {
         }
 
         let mut http = HttpHost::new();
-        if settings.http.enabled {
-            let _ = http.start(&note, &settings.http);
+        if settings.http.enabled || settings.https.enabled {
+            let _ = http.start(&note, &settings.http, &settings.https);
             shared.push_event(RuntimeEvent::HttpStatusChanged(http.status().clone()));
         }
 
@@ -248,30 +248,35 @@ impl DesktopRuntime {
         validate_settings(settings)
     }
 
-    /// Validate, persist, then apply new settings atomically: HTTP is
-    /// started/stopped/restarted as needed, autostart is only touched when its
-    /// value changes, and patrol scheduling picks up the new configuration.
-    /// On any failure the previous settings, autostart state and HTTP service
-    /// are restored (the returned error explains any rollback failure).
+    /// Validate, persist, then apply new settings atomically: the independent
+    /// HTTP and HTTPS endpoints are started/stopped/restarted as needed,
+    /// autostart is only touched when its value changes, and patrol scheduling
+    /// picks up the new configuration. On any failure the previous settings,
+    /// autostart state and HTTP/HTTPS services are restored (the returned
+    /// error explains any rollback failure).
     pub fn update_settings(&mut self, mut settings: DesktopSettings) -> Result<DesktopSettings> {
         if self.shut_down {
             return Err(RuntimeError::new("运行时已关闭，无法更新设置"));
         }
-        // First-time HTTPS use: default to an automatically generated local
-        // self-signed certificate. Replacing it with a user certificate simply
-        // supplies both PEM fields (and clears tls_auto_generated).
-        if settings.http.enabled && settings.http.https_enabled && !has_tls_material(&settings.http)
-        {
+        // Normalize the compatibility mirrors and delete permissions before
+        // validating/persisting so in-memory settings, disk and snapshots
+        // always agree with write_mode.
+        settings.http.normalize_permissions();
+        settings.https.normalize_permissions();
+        // First-time HTTPS use with no TLS material configured: generate a
+        // local self-signed pair. A partial pair is rejected by validation
+        // instead of being overwritten.
+        if settings.https.enabled && !has_any_tls_material(&settings.https) {
             let (cert, key) = generate_self_signed_tls()?;
-            settings.http.tls_cert_pem = Some(cert);
-            settings.http.tls_key_pem = Some(key);
-            settings.http.tls_auto_generated = true;
+            settings.https.tls_cert_pem = Some(cert);
+            settings.https.tls_key_pem = Some(key);
+            settings.https.tls_auto_generated = true;
         }
         validate_settings(&settings)?;
         let old = self.settings.clone();
         let autostart_changed = settings.background.autostart != old.background.autostart;
-        let http_spec_changed = HttpLaunchSpec::from_settings(&settings.http)
-            != HttpLaunchSpec::from_settings(&old.http);
+        let http_spec_changed = HttpLaunchSpec::from_settings(&settings.http, &settings.https)
+            != HttpLaunchSpec::from_settings(&old.http, &old.https);
         let prev_http_status = self.http.status().clone();
 
         // 1. Autostart has external side effects; apply it first so a failure
@@ -295,12 +300,10 @@ impl DesktopRuntime {
             return Err(err);
         }
 
-        // 3. Apply HTTP: stop, start, restart or leave running as appropriate.
-        let any_http_protocol =
-            settings.http.enabled && (settings.http.http_enabled || settings.http.https_enabled);
-        let old_any_http_protocol =
-            old.http.enabled && (old.http.http_enabled || old.http.https_enabled);
-        let http_result: Result<()> = if !any_http_protocol {
+        // 3. Apply HTTP/HTTPS: stop, start, restart or leave running as needed.
+        let any_endpoint = settings.http.enabled || settings.https.enabled;
+        let old_any_endpoint = old.http.enabled || old.https.enabled;
+        let http_result: Result<()> = if !any_endpoint {
             self.http.stop();
             Ok(())
         } else if !http_spec_changed && self.http.is_running() {
@@ -310,7 +313,9 @@ impl DesktopRuntime {
             // released the listener, and a failed start must leave nothing
             // half-started behind.
             self.http.stop();
-            self.http.start(&self.note, &settings.http).map(|_| ())
+            self.http
+                .start(&self.note, &settings.http, &settings.https)
+                .map(|_| ())
         };
 
         if let Err(err) = http_result {
@@ -322,13 +327,15 @@ impl DesktopRuntime {
             // Restore the previous HTTP service. If the previous spec is the
             // one that just failed to start, retrying it would fail again; the
             // status already carries that failure.
-            let same_spec = HttpLaunchSpec::from_settings(&old.http)
-                == HttpLaunchSpec::from_settings(&settings.http);
-            let restore_result = if old_any_http_protocol && same_spec {
+            let same_spec = HttpLaunchSpec::from_settings(&old.http, &old.https)
+                == HttpLaunchSpec::from_settings(&settings.http, &settings.https);
+            let restore_result = if old_any_endpoint && same_spec {
                 Ok(())
-            } else if old_any_http_protocol {
+            } else if old_any_endpoint {
                 self.http.stop();
-                self.http.start(&self.note, &old.http).map(|_| ())
+                self.http
+                    .start(&self.note, &old.http, &old.https)
+                    .map(|_| ())
             } else {
                 self.http.stop();
                 // Keep the failure readable in status while rolled back to a
@@ -516,6 +523,7 @@ impl DesktopRuntime {
     /// last window closes.
     pub fn is_background_required(&self) -> bool {
         self.settings.http.enabled
+            || self.settings.https.enabled
             || self.settings.background.patrol.enabled
             || self.settings.background.autostart
             || self.settings.background.tray_resident

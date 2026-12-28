@@ -7,6 +7,7 @@ import {
 } from "react";
 import { Icon } from "./Icon";
 import { DateInput } from "./DateTimePicker";
+import { folderInputProblem } from "../lib/folders";
 import {
   POPUP_CLOSED,
   placePopup,
@@ -193,6 +194,7 @@ export function NoteInfoModal({ currentNoteId, noteTitle, metadata, noteChoices,
   const [summary, setSummary] = useState(metadata.summary);
   const [kind, setKind] = useState<NoteKind>(metadata.kind);
   const [status, setStatus] = useState<NoteStatus>(metadata.status);
+  const [folder, setFolder] = useState(metadata.folder ?? "");
   const [tags, setTags] = useState(metadata.tags.join(", "));
   const [reviewAfter, setReviewAfter] = useState(metadata.reviewAfter);
   const [expiresAt, setExpiresAt] = useState(metadata.expiresAt);
@@ -202,6 +204,7 @@ export function NoteInfoModal({ currentNoteId, noteTitle, metadata, noteChoices,
   const [error, setError] = useState("");
   const [invalidField, setInvalidField] = useState<string | null>(null);
   const summaryRef = useRef<HTMLTextAreaElement>(null);
+  const folderRef = useRef<HTMLInputElement>(null);
   const reviewRef = useRef<HTMLInputElement>(null);
   const expiresRef = useRef<HTMLInputElement>(null);
 
@@ -231,11 +234,17 @@ export function NoteInfoModal({ currentNoteId, noteTitle, metadata, noteChoices,
       fail("请选择另一篇笔记。", "supersededBy", summaryRef);
       return;
     }
+    const folderProblem = folderInputProblem(folder);
+    if (folderProblem) {
+      fail(folderProblem, "folder", folderRef);
+      return;
+    }
     setInvalidField(null);
     const draft: DocumentMetadata = {
       summary: summary.trim(),
       kind,
       status,
+      folder: folder.trim(),
       tags: splitTags(tags),
       appliesTo: splitLines(appliesTo),
       sources: splitLines(sources),
@@ -301,6 +310,22 @@ export function NoteInfoModal({ currentNoteId, noteTitle, metadata, noteChoices,
                 />
               </div>
             </div>
+            <label className="info-field" htmlFor="infoFolder">
+              <span className="info-field-label">文件夹</span>
+              <input
+                ref={folderRef}
+                id="infoFolder"
+                type="text"
+                autoComplete="off"
+                placeholder="留空则按标签映射（默认归入「草稿」）"
+                value={folder}
+                aria-invalid={invalidField === "folder"}
+                aria-describedby="infoFolderHint"
+                onChange={(event) => setFolder(event.target.value)}
+                disabled={busy}
+              />
+              <span className="info-field-hint" id="infoFolderHint">书库按文件夹分组；输入新名称即可新建文件夹。</span>
+            </label>
             <label className="info-field" htmlFor="infoTags">
               <span className="info-field-label">标签</span>
               <input

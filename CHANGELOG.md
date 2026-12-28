@@ -2,6 +2,38 @@
 
 本文件记录面向用户公开发布的版本。项目仍在开发调试阶段，**只发布 preview 预览版，不发布生产版或任何正式版本**；Release 标题与资产命名使用英文。此前未公开发布的内部迭代与内部会话记录不再逐条列出，也不随公开仓库发布。实际发布日期、下载文件与校验值以 [GitHub Releases](https://github.com/sorbte/vein/releases) 为准。
 
+## 0.1.0-preview.11 — Preview（2026-12-28）
+
+### 新增与改进
+
+- **MCP 笔记规范与 `/skill` 提示词**：MCP 服务在 `initialize` 中声明 `prompts` 能力并提供 `skill` 提示词（客户端常见入口 `/skill` 或 `/mcp__vein__skill`，返回与 `skills/vein-knowledge/SKILL.md` 一致的正文，可附带任务文本）；`instructions` 与工具描述声明 11 个 `vein_*` 工具、笔记元数据字段、`folder` 选择规则与标题/正文规范。MCP 写入现在以 `INVALID_INPUT` 拒绝正文中的一级标题（含块引用/列表项内 H1 与顶级 Setext H1，忽略代码块与 HTML 注释）及误塞入的 YAML frontmatter，避免把 `title` 重复写进正文。
+- **笔记文件夹归属**：frontmatter 新增可选 `folder` 字段作为书库展示分组（旧笔记无该字段时仍按标签映射，最后兜底「草稿」）；新增只读 MCP 工具 `vein_folders` 列出内置/现有文件夹与未归档笔记数，`vein_create` / `vein_update` 支持 `folder`（可传已有名称或新名称创建分组，`null`/空字符串清空）。CLI `create` / `update` 新增 `--folder`。桌面书库改为优先按显式 `folder` 归组，笔记信息弹窗新增文件夹字段；桌面后端向 UI 透传 `folder`（旧客户端省略该字段时保留原值）。
+- **独立的 HTTP / HTTPS 访问方式与客户端配置**：桌面托管的本机 MCP 拆为「HTTP 访问方式」与「HTTPS 访问方式」两个完全独立的区块：各自有独立开关（点击开启后才展开设置）、独立 Bearer 访问令牌（首次开启自动生成，各自可生成/轮换/复制）、独立写权限（界面为「创建 / 修改 / 删除」多选，全不选为只读；后端按 `write_mode` + `allow_delete` 保存）、独立监听地址与端口（HTTPS 另有独立 TLS 证书，可自动生成自签名证书）；各自提供独立的「HTTP 客户端配置 / HTTPS 客户端配置」弹窗与复制按钮，只包含本协议地址（HTTP 为 `http://…:8790/mcp`，HTTPS 为 `https://…:8843/mcp`），令牌以 `<访问令牌>` 占位并提示替换。移除原来的共用总开关、共用令牌与共用写权限。`desktop-settings.toml` 改为分别写入 `[http]` 与 `[https]` 两表（每表含 `write_mode` 与 `write_enabled` 兼容镜像）；旧版共用单表配置读取时自动迁移（旧共享令牌与写权限复制给两个端点，旧总开关/协议开关映射为各自启用状态，冲突按只读保守处理），下次保存写出新结构并清理旧键。
+- **MCP 永久删除保护**：新增只读工具 `vein_delete_preview`（按 id 返回将删除的标题、路径、文件夹、revision、不可逆警告、租约摘要与短期 `preview_token`；不修改笔记，annotation 为 `readOnlyHint: true`）；`vein_delete` 新增必填 `preview_token`，绑定 id 与 revision、10 分钟内有效。删除前必须先调用 `vein_delete_preview`，向用户展示确认卡并等待用户下一条明确确认，再带 `preview_token` 调用 `vein_delete`；令牌过期、目标或 revision 不一致时须重新预览并再次确认。令牌只校验预览与版本，不代表人工同意。新增独立于写权限模式的 `allow_delete` 能力：stdio 的 `[mcp.stdio].allow_delete`（CLI `vein config set-stdio --enabled true --mode read-write --allow-delete true`，省略 `--allow-delete` 时保留当前值）与桌面 `desktop-settings.toml` 的 `[http]`/`[https].allow_delete` 默认均为 `false`，仅 `read-write` 下生效；通过 CLI 或桌面写权限切到只读/仅创建会清空，旧配置读入 `false`，旧版共用单表配置迁移时不继承，升级后已有的 `read-write` 端点同样默认不包含删除，需用户在写权限中勾选。桌面设置将删除并入写权限多选：选项为「创建」「修改」「删除」，全不选为只读，勾选「修改/删除」自动包含前置权限，不再有独立删除开关。未开启删除时 `vein_delete_preview` 与 `vein_delete` 返回 `READ_ONLY`（`details.reason` 为 `write_mode` 或 `delete_disabled`，带 `hint`/`retryable`）。删除仍受 revision、租约与幂等约束，附件不删除；重试删除使用同一 `idempotency_key` 与 `preview_token`，成功后幂等重放返回 `already_deleted: true` 与回执。
+- **MCP 写工具回执与错误指引**：`vein_create`、`vein_update`、`vein_verify`、`vein_trust`、`vein_move`、`vein_delete`、`vein_lease` 成功时在 `structuredContent.receipt` 返回统一回执，含 `tool`、`ok`、`summary`（中文一行）、`target`、`changed`、`warnings`，并按工具提供 `revision_before`、`revision_after` 与 `state`（`status`、`verified`、`trust`、`freshness`）；租约回执不含令牌，顶层仍返回租约令牌（`token`）。工具错误在保留 `code`/`message`/`current_revision`/`expires_at`/`details` 的同时新增 `hint`（下一步建议）、`retryable`（仅 `REVISION_CONFLICT`、`LEASE_HELD`、`BUSY`、`INDEX_UNAVAILABLE` 为 `true`）与 `field`（能判断时），文本结果同步带出 `hint`/`retryable`；权限错误不会建议用 CLI 或直接改文件绕过。
+- **MCP 工具定义与 schema 收紧**：每个工具新增 `title` 与 `annotations`（`readOnlyHint`、`destructiveHint`、`idempotentHint`，`openWorldHint=false`）；输入 schema 新增 `additionalProperties: false` 与约束（`vein_read` 的 id/path `oneOf`、`vein_create` 的 verified/review 条件、`vein_update` 的 body/append 互斥、`vein_verify` 的 review 互斥、`vein_lease` 的 renew/release 条件必填 `lease_token`）。传入工具不接受的参数现在返回 `INVALID_INPUT`（含 `field` 与 `details.unknown_arguments`），不再被静默忽略。
+- **首次启动选择笔记库位置，并可在设置中更换**：没有保存过位置时显示固定 **680 × 520** 的「选择笔记库位置」小窗口（不可调整大小或最大化，标题栏只保留最小化/关闭，不显示品牌标识也没有底部分割线；内容与操作栏四周统一 32px 留白）。默认候选为“文档/Vein”，可选择空文件夹或已有笔记库；只有点击「创建并打开笔记库」/「打开这个笔记库」才会写入或打开文件，不再自动新建空库。非空且不是知脉笔记库的目录会被拒绝；记住的位置无法访问时进入恢复页，可重试或改选。所选位置保存在本机配置目录的 `vault-location.json`；之后可在 **设置 → 数据与索引 → 笔记库位置 → 更改位置…** 更换：空目标「复制并切换」且保留原库，已有知脉笔记库「切换到此笔记库」；切换前先保存当前修改并停止旧运行时，失败回滚继续使用原位置。`--vault` / `VEIN_VAULT` 仍可直接指定。
+- **「笔记库」文件夹创建、空文件夹持久化与拖拽换组**：书库改名为「笔记库」，视图选项（筛选）按钮右侧新增「新建文件夹」；弹窗校验空名、60 字符、路径分隔符/控制字符与重名。自定义文件夹（包括空文件夹）保存在 `.vein/folders.toml`，不创建磁盘目录；新增 Tauri 命令 `vein_folders`、`vein_create_folder`、`vein_delete_folder`。可按住笔记行拖到其他文件夹或空文件夹并保存新的 `folder` 分组，拖动时显示 ghost/目标高亮/「松开移至此处」并支持边缘自动滚动；成功后 6.5 秒内可撤销，保存失败只回滚分组并提示原因。删除文件夹只取消分组归属，不删除笔记；内置分组清空后仍会以空分组保留并提示。
+- **全局悬浮滚动条**：书库、正文、右侧栏、设置与弹窗等滚动区域改用不占布局宽度的悬浮滚动条；滚动时显示，约 1.1 秒后淡出，支持悬停显示、拖动滑块与点击轨道，并覆盖运行中新增的弹层与 portal。
+- **并发读写性能**：按 id 读取与写入定位改为经元数据校验的内存 id→路径缓存：每次只扫描文件元数据，未变文件复用缓存的 id，新增/变更文件才重新读取；命中候选仍从磁盘读取并重新核对 id，重复 id、外部改名/删除会通过校验发现，陈旧快照会失效重建，连续竞争时回退全量扫描。按 id 读取仍不获取 vault 写锁（未命中重试一次以容纳并发创建/移动），`reconcile`/`search`/`graph`/`backlinks`/`reindex`/`index_status` 使用独立的 `.vein/locks/index.lock`，不阻塞 Markdown 写入。写操作提交并释放 vault 锁后只在索引锁立即可用时才尝试刷新索引，忙时立即返回 `index_deferred`，不再排队等待 Tantivy 提交。`search` 在索引锁空闲时对账后查询；若锁正被其他更新占用，则直接查询最近一次已提交的索引快照，并在 `warnings` 中说明结果可能暂未包含并发更新（来源笔记仍逐一重读校验，稍后重试即可追平）。MCP 协议层遇到 `BUSY` 会自动做最多两次带抖动的短暂重试，仍失败才返回可重试错误。Windows 原子替换在目标文件正被无锁读者打开时会短暂重试并回退到原子重命名，避免并发读取偶发导致写入 `permission denied`。同一本机 DSH 多会话压测（6 写者、3 读者、3 搜索者，12 秒，合成小库）中，108/108 写入、28,658/28,658 读取、965/965 搜索全部成功且无 `BUSY`；读取 p95 1.6–1.8 ms、写入 p50 18–54 ms、搜索 p95 9.4–19.4 ms（本机合成参考，不是跨设备承诺）。搜索空闲提交时仍受 Tantivy 多文件同步耗时影响，个别长尾约 0.2–1.3 s。
+
+### 破坏性变化
+
+- `vein_delete` 现在必须携带 `vein_delete_preview` 为该 id 与 `expected_revision` 签发的 `preview_token`（以及原有的 `idempotency_key`）；缺少令牌或令牌不匹配返回 `INVALID_INPUT`。依赖旧调用方式或“直接删除”流程的提示词、脚本与技能需先预览并等待用户确认。
+- `allow_delete` 默认关闭：升级后已有的 stdio `read-write` 配置与 HTTP/HTTPS `read-write` 端点也不能删除笔记，需用户在 CLI、配置或桌面设置中显式开启；`--allow-delete` 省略时保留当前值（升级后为 `false`），降级到非 `read-write` 会清空该许可。
+- 未知工具参数不再被忽略，而返回 `INVALID_INPUT`；此前带有多余字段或拼错字段的调用会被拒绝。
+- 工具错误对象新增 `hint`/`retryable`/`field`，工具列表由 9 个增至 11 个（新增 `vein_folders` 与 `vein_delete_preview`）；读取 `structuredContent.error` 或 `tools/list` 的客户端可按需适配（新增字段为向后兼容的增量）。
+
+### 修复
+
+- **`vein_trust` 省略 `trusted` 时静默撤销信任**：MCP 入口现在要求 `trusted` 必须显式为布尔值，缺失、`null` 或非布尔值返回 `INVALID_INPUT`（`field: trusted`）且不改变现有信任评审。
+- **stdio 配置一处手改导致 vault 无法打开**：`[mcp.stdio]` 在非 `read-write` 模式下残留 `allow_delete = true` 时，读取会按失败关闭在内存中归一为 `false`（下次保存写回），不再让 CLI、桌面端或 `config set-stdio` 因配置校验失败全部不可用。
+
+- **旧版回写导致 HTTP 重新可写**：读取 `desktop-settings.toml` 时，`write_mode=read-write` 与旧镜像 `write_enabled=false` 冲突按只读处理；`create-only` 不会被旧布尔值放宽。
+- **笔记 `folder` 读路径**：手工编辑的不合法 `folder`（超长、含 `/`、`\\` 或控制字符）在读取与 `vein_folders` 中按缺失处理并回退旧标签映射/草稿，不再原样进入输出。
+- **反向链接不显示，且无法回到引用位置**：反向链接面板此前只显示笔记里预设的静态记录，新写下的 `[[…]]` 链接不会出现。现在从当前载入笔记的正文实时派生所有已解析的 wikilink：显示来源、类型（引用/标题引用/块引用）、引文与所在小节；尚未解析到笔记的目标忽略。点击反向链接会打开来源笔记并滚动到对应链接所在块、短暂高亮；按住 `Ctrl/⌘` 点击强制在新标签页打开（来源已在标签栏时聚焦），同样定位。正文中的 wikilink 在阅读模式下点击可直接打开；`目标#标题` 会按标题文本或标题 slug 匹配并滚动到唯一标题高亮，重复标题不猜测定位；编辑模式下普通点击用于放置光标、`Ctrl/⌘` 点击打开。目标解析与 core 一致：带 `/` 的按 Markdown 相对路径后缀，不带 `/` 的按文件名 stem、标题或 frontmatter 别名；歧义或多篇命中视为未解析，只有 Markdown 规则零命中时才回退前端 id。面板页签与“有 N 篇笔记”按去重后的来源笔记数显示，列表仍保留每处引用，演示模式不再显示静态的旧种子反向链接。若跳转尚未完成就切走标签，旧的定位请求会被清除，之后重进不会意外滚动。
+- **切换标签页后编辑态与内容状态被重置**：切换标签页、关闭标签或从链接返回时不再一律套用“已有笔记默认阅读”的默认值，而是为每个标签页保存并恢复编辑/阅读模式、右侧脉络/附加功能开合、大纲/反向链接选择、当前活动标题与正文滚动位置；未保存的正文编辑保持在标签状态中，普通切换与链接定位不会把保存的阅读位置误套到跳转上，只有关闭重开才回到默认（新标签/新笔记重置为大纲与空活动标题）。新建笔记或归档的异步请求尚未完成就切换标签时，结果回来不再覆盖这期间新开的标签或抢回焦点；归档非当前笔记也不会重挂当前编辑器。重复点击新建在首个请求完成前不会并发创建多篇。
+
 ## 0.1.0-preview.10 — Preview（2026-12-28）
 
 ### 修复

@@ -315,3 +315,17 @@ fn trust_digest_binding_and_review_policies() {
         vec!["ops", "rust"]
     );
 }
+
+#[test]
+fn yaml_frontmatter_detection_requires_a_mapping_block() {
+    use vein_core::markdown::has_yaml_frontmatter;
+
+    assert!(has_yaml_frontmatter(
+        "---\ntitle: X\nfolder: Y\n---\n\n正文"
+    ));
+    // Horizontal rules around ordinary prose are not frontmatter.
+    assert!(!has_yaml_frontmatter("---\n\nintro\n\n---\n"));
+    assert!(!has_yaml_frontmatter("正文 ---"));
+    assert!(!has_yaml_frontmatter("---\ntitle: unclosed\n\n正文"));
+    assert!(!has_yaml_frontmatter("---\n- just\n- a list\n---\n"));
+}

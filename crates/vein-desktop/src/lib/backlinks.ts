@@ -1,0 +1,306 @@
+// Derive incoming links (反向链接) from the notes currently loaded in memory.
+//
+// The legacy demo seeds carry hand-written backlink records; real vaults are
+// built from actual note bodies. Keeping derivation in the renderer means a
+// link becomes visible as soon as its source note has been edited, without a
+// second disk round-trip. Records also retain the source note id, the raw
+// wikilink target, and the occurrence number so a click can find the exact
+// link in the source article again.
+
+import type { Block } from "../data/workspace";
+
+export interface DerivedBacklink {
+  source: string;
+  type: string;
+  quote: string;
+  context: string;
+  /** Frontend id of the note containing the link. */
+  sourceId: string;
+  /** Raw data-link target, including any #heading / #^block suffix. */
+  target: string;
+  /** Zero-based occurrence of this raw target within the source note. */
+  occurrence: number;
+}
+
+export interface WikilinkNoteIdentity {
+  id: string;
+  title: string;
+  /** Vault-relative Markdown path (`notes/title.md`) when the backend supplied it. */
+  path?: string;
+  aliases?: string[];
+}
+
+export interface BacklinkSourceNote extends WikilinkNoteIdentity {
+  blocks: Block[];
+}
+
+export interface ParsedWikilinkTarget {
+  name: string;
+  anchor: string;
+}
+
+export interface ResolvedWikilinkTarget {
+  noteId: string;
+  anchor: string;
+}
+
+export interface LinkRevealRequest {
+  id: number;
+  noteId: string;
+  kind: "occurrence" | "anchor";
+  target?: string;
+  occurrence?: number;
+  anchor?: string;
+}
+
+interface ExtractedLink {
+  target: string;
+  label: string;
+}
+
+const LINK_ANCHOR = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+const TAG = /<[^>]*>/g;
+
+function decodeHtml(value: string): string {
+  return value
+    .replace(/&#x([0-9a-f]+);/gi, (_match, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : _match;
+    })
+    .replace(/&#([0-9]+);/g, (_match, dec: string) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : _match;
+    })
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&");
+}
+
+function attribute(attributes: string, name: string): string | null {
+  const match = new RegExp(
+    `(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>` + "`" + `]+))`,
+    "i",
+  ).exec(attributes);
+  if (!match) return null;
+  return decodeHtml(match[1] ?? match[2] ?? match[3] ?? "");
+}
+
+function plainText(html: string): string {
+  return decodeHtml(html.replace(/<br\s*\/?>/gi, " ").replace(TAG, " "))
+    .replace(/\s+/g, " ")
+    .replace(/\s+([，。；：、！？）】」』])/g, "$1")
+    .replace(/([（【「『])\s+/g, "$1")
+    .trim();
+}
+
+export function extractWikilinks(html: string): ExtractedLink[] {
+  const links: ExtractedLink[] = [];
+  LINK_ANCHOR.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = LINK_ANCHOR.exec(html))) {
+    const attributes = match[1] ?? "";
+    const className = attribute(attributes, "class") ?? "";
+    if (!/(?:^|\s)wikilink(?:\s|$)/.test(className)) continue;
+    const label = plainText(match[2] ?? "");
+    const target = (attribute(attributes, "data-link") ?? label).trim();
+    if (!target) continue;
+    links.push({ target, label });
+  }
+  return links;
+}
+
+function normalizeLookup(value: string): string {
+  return value.trim().replace(/\\/g, "/").toLowerCase();
+}
+
+function normalizedLinkName(value: string): string {
+  return value.trim().replace(/\\/g, "/").replace(/\.md$/i, "").toLowerCase();
+}
+
+function truncate(value: string, max: number): string {
+  const chars = Array.from(value);
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : value;
+}
+
+function blockHtmlParts(block: Block): string[] {
+  switch (block.type) {
+    case "lead":
+    case "p":
+    case "quote":
+    case "callout":
+    case "list":
+      return [block.html];
+    case "tasks":
+      return block.items.map((item) => item.html);
+    default:
+      return [];
+  }
+}
+
+function splitTarget(raw: string): { name: string; anchor: string } {
+  const { name, anchor } = parseWikilinkTarget(raw);
+  return { name, anchor };
+}
+
+/** Split `笔记#标题`, `笔记#^块` or `笔记|别名` into its note and anchor parts. */
+export function parseWikilinkTarget(raw: string): ParsedWikilinkTarget {
+  const withoutAlias = raw.split("|")[0] ?? "";
+  const hash = withoutAlias.indexOf("#");
+  if (hash < 0) return { name: withoutAlias.trim(), anchor: "" };
+  return {
+    name: withoutAlias.slice(0, hash).trim(),
+    anchor: withoutAlias.slice(hash + 1).trim(),
+  };
+}
+
+/**
+ * Resolve a wikilink target with the same precedence as core's link graph:
+ * path-qualified targets match by path suffix; plain targets match file stem,
+ * title or alias. Multiple matches are ambiguous and stay unresolved. The
+ * frontend id is only consulted when the Markdown rules find no target, so a
+ * stale path can never override a real title/alias/stem match.
+ */
+export function resolveWikilinkTarget(
+  notes: readonly WikilinkNoteIdentity[],
+  rawTarget: string,
+): ResolvedWikilinkTarget | null {
+  const parsed = parseWikilinkTarget(rawTarget);
+  if (!parsed.name) return null;
+  const wanted = normalizedLinkName(parsed.name);
+  if (!wanted) return null;
+  const hasSlash = wanted.includes("/");
+  const wantedStem = wanted.split("/").pop() ?? "";
+  const matched = new Set<string>();
+  for (const note of notes) {
+    const path = (note.path ?? "").trim().replace(/\\/g, "/").toLowerCase();
+    const pathNoExt = path.replace(/\.md$/i, "");
+    const stem = path ? (pathNoExt.split("/").pop() ?? "") : "";
+    if (hasSlash) {
+      if (!stem || stem !== wantedStem) continue;
+      if (pathNoExt === wanted || pathNoExt.endsWith(`/${wanted}`)) {
+        matched.add(note.id);
+      }
+      continue;
+    }
+    if (
+      (stem && stem === wanted) ||
+      normalizeLookup(note.title || "未命名笔记") === wanted ||
+      (note.aliases ?? []).some((alias) => normalizeLookup(alias) === wanted)
+    ) {
+      matched.add(note.id);
+    }
+  }
+  if (matched.size === 1) {
+    return { noteId: Array.from(matched)[0], anchor: parsed.anchor };
+  }
+  if (matched.size > 1) return null;
+  // Compatibility fallback for links written against a frontend note id.
+  const idMatches = notes.filter((note) => normalizeLookup(note.id) === wantedStem);
+  if (idMatches.length !== 1) return null;
+  return { noteId: idMatches[0].id, anchor: parsed.anchor };
+}
+
+/** Mirrors core's `heading_slug`: lowercase alphanumerics/underscore kept,
+ *  hyphen/whitespace runs become a single `-`, other punctuation is dropped. */
+export function headingSlug(text: string): string {
+  let slug = "";
+  let lastDash = false;
+  for (const ch of text.trim().toLowerCase()) {
+    if (/[\p{Alphabetic}\p{N}_]/u.test(ch)) {
+      slug += ch;
+      lastDash = false;
+    } else if ((ch === "-" || /\s/u.test(ch)) && slug.length > 0 && !lastDash) {
+      slug += "-";
+      lastDash = true;
+    }
+  }
+  return slug.replace(/^-+|-+$/g, "");
+}
+
+/** Resolve a `#heading` anchor to exactly one heading block, matching either
+ *  the trimmed heading text or its slug. Ambiguous anchors stay unresolved,
+ *  mirroring core rather than silently picking the first duplicate. */
+export function findHeadingForAnchor(
+  blocks: readonly Block[],
+  anchor: string,
+): Block | null {
+  const trimmed = anchor.trim().replace(/^#+/, "");
+  if (!trimmed) return null;
+  const lowered = trimmed.toLowerCase();
+  const slug = headingSlug(trimmed);
+  const matches = blocks.filter(
+    (block) =>
+      block.type === "heading" &&
+      (block.text.trim().toLowerCase() === lowered ||
+        headingSlug(block.text) === slug ||
+        headingSlug(block.text) === lowered),
+  );
+  return matches.length === 1 ? matches[0] : null;
+}
+
+/** True when link-resolution identity differs from the saved snapshot. */
+export function linkIdentityChanged(
+  current: WikilinkNoteIdentity,
+  saved: WikilinkNoteIdentity,
+): boolean {
+  if ((current.path ?? "") !== (saved.path ?? "")) return true;
+  const left = current.aliases ?? [];
+  const right = saved.aliases ?? [];
+  return left.length !== right.length || left.some((value, index) => value !== right[index]);
+}
+
+/**
+ * Build the incoming-link panel for every target note in one pass.
+ * Links whose target cannot be resolved to a currently loaded note are
+ * ignored (they remain visible as unresolved references in the editor).
+ */
+export function deriveBacklinks(
+  notes: readonly BacklinkSourceNote[],
+): Record<string, DerivedBacklink[]> {
+  const result: Record<string, DerivedBacklink[]> = {};
+  for (const source of notes) {
+    const occurrences = new Map<string, number>();
+    let heading = "";
+    for (const block of source.blocks) {
+      if (block.type === "heading") {
+        heading = block.text.trim();
+        continue;
+      }
+      const parts = blockHtmlParts(block);
+      for (const html of parts) {
+        for (const link of extractWikilinks(html)) {
+          const { anchor } = splitTarget(link.target);
+          const resolved = resolveWikilinkTarget(notes, link.target);
+          if (!resolved) continue;
+          const targetId = resolved.noteId;
+          const occurrence = occurrences.get(link.target) ?? 0;
+          occurrences.set(link.target, occurrence + 1);
+          const excerpt = truncate(plainText(html) || link.label, 88);
+          const type = anchor ? (anchor.startsWith("^") ? "块引用" : "标题引用") : "引用";
+          const backlink: DerivedBacklink = {
+            source: source.title.trim() || "未命名笔记",
+            type,
+            quote: excerpt ? `“${excerpt}”` : "",
+            context: heading ? `来自「${heading}」` : "提到了这篇笔记",
+            sourceId: source.id,
+            target: link.target,
+            occurrence,
+          };
+          (result[targetId] ??= []).push(backlink);
+        }
+      }
+    }
+  }
+  return result;
+}
+
+/** Convenience wrapper for one target note. */
+export function backlinksForNote(
+  notes: readonly BacklinkSourceNote[],
+  targetId: string,
+): DerivedBacklink[] {
+  return deriveBacklinks(notes)[targetId] ?? [];
+}

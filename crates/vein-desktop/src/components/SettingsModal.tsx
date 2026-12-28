@@ -4,11 +4,31 @@ import { SettingsSelect, type SettingsSelectOption } from "./SettingsSelect";
 import { openSettingsPreview } from "../lib/desktop";
 import {
   backendOpenRuntimeConfig,
+  vaultPickFolder,
+  vaultProbe,
   type RuntimeDesktopSettings,
   type RuntimePatrolRun,
   type RuntimeSnapshot,
+  type VaultProbe,
 } from "../lib/backend";
 import { downloadTextFile } from "../editor/markdown";
+import {
+  endpointClientConfigHint,
+  endpointClientConfigText,
+  normalizeHttpWriteMode,
+  type ClientConfigProtocol,
+} from "../lib/httpClientConfig";
+import {
+  WRITE_PERMISSION_OPTIONS,
+  accessFromPermissions,
+  accessLabel,
+  formatPermissionSelection,
+  permissionSummary,
+  permissionSummaryFromAccess,
+  permissionsFromAccess,
+  toggleWritePermission,
+  type WritePermission,
+} from "../lib/writePermissions";
 import type { NotificationItem, ThemePreference } from "../data/workspace";
 import type { GraphPreferences } from "../graph/types";
 import {
@@ -48,6 +68,7 @@ interface SettingsModalProps {
   onSaveStdio?: (
     enabled: boolean,
     mode: "read-only" | "create-only" | "read-write",
+    allowDelete: boolean,
   ) => Promise<RuntimeSnapshot>;
   onRunPatrolNow?: () => Promise<RuntimeSnapshot>;
   onRebuildIndex?: () => Promise<RuntimeSnapshot>;
@@ -55,23 +76,23 @@ interface SettingsModalProps {
   appVersion?: string;
   autoUpdate?: boolean;
   onToggleAutoUpdate?: () => void;
+  onChangeVaultLocation?: (target: string) => Promise<void>;
 }
 
-type StdioMode = "read-only" | "create-only" | "read-write";
 type ScopeId = "review" | "links" | "index";
 type Scopes = Record<ScopeId, boolean>;
-type SubModal = "stdio" | "httpListen" | "httpsListen" | "tls" | "patrol" | null;
+type SubModal = "stdio" | "httpConfig" | "httpsConfig" | "httpListen" | "httpsListen" | "tls" | "patrol" | null;
+type EndpointProtocol = ClientConfigProtocol;
 
-interface HttpDraftState {
+interface EndpointDraftState {
   enabled: boolean;
-  httpEnabled: boolean;
-  httpsEnabled: boolean;
-  httpBindAddr: string;
-  httpPort: string;
-  httpsBindAddr: string;
-  httpsPort: string;
-  write: boolean;
+  bindAddr: string;
+  port: string;
+  permissions: WritePermission[];
   token: string;
+}
+
+interface HttpsDraftState extends EndpointDraftState {
   tlsCert: string;
   tlsKey: string;
   tlsAuto: boolean;
@@ -115,12 +136,6 @@ const NAV: Array<{ id: SettingsTab; label: string; icon: string }> = [
   { id: "update", label: "更新与关于", icon: "ic-tabler-download-outline" },
 ];
 
-const STDIO_MODE_OPTIONS: SettingsSelectOption[] = [
-  { value: "read-only", label: "只读" },
-  { value: "create-only", label: "仅创建" },
-  { value: "read-write", label: "读写" },
-];
-
 const INSPECT_SCOPE_IDS: ScopeId[] = ["review", "links", "index"];
 const INSPECT_SCOPE_OPTIONS: SettingsSelectOption[] = [
   { value: "review", label: "待复核 / 已过期 / 信任失效" },
@@ -128,20 +143,22 @@ const INSPECT_SCOPE_OPTIONS: SettingsSelectOption[] = [
   { value: "index", label: "索引健康" },
 ];
 
-function stdioModeLabel(mode: StdioMode): string {
-  return mode === "read-only" ? "只读" : mode === "create-only" ? "仅创建" : "读写";
-}
-
-function initialHttpDraft(): HttpDraftState {
+function initialHttpDraft(): EndpointDraftState {
   return {
     enabled: false,
-    httpEnabled: false,
-    httpsEnabled: false,
-    httpBindAddr: "127.0.0.1",
-    httpPort: "8790",
-    httpsBindAddr: "127.0.0.1",
-    httpsPort: "8843",
-    write: false,
+    bindAddr: "127.0.0.1",
+    port: "8790",
+    permissions: [],
+    token: "",
+  };
+}
+
+function initialHttpsDraft(): HttpsDraftState {
+  return {
+    enabled: false,
+    bindAddr: "127.0.0.1",
+    port: "8843",
+    permissions: [],
     token: "",
     tlsCert: "",
     tlsKey: "",
@@ -149,20 +166,32 @@ function initialHttpDraft(): HttpDraftState {
   };
 }
 
-function draftFromHttp(http: RuntimeDesktopSettings["http"]): HttpDraftState {
+function draftFromHttpEndpoint(http: RuntimeDesktopSettings["http"]): EndpointDraftState {
   return {
     enabled: Boolean(http.enabled),
-    httpEnabled: Boolean(http.http_enabled),
-    httpsEnabled: Boolean(http.https_enabled),
-    httpBindAddr: http.bind_addr || "127.0.0.1",
-    httpPort: String(http.port || 8790),
-    httpsBindAddr: http.https_bind_addr || "127.0.0.1",
-    httpsPort: String(http.https_port || 8843),
-    write: Boolean(http.write_enabled),
+    bindAddr: http.bind_addr || "127.0.0.1",
+    port: String(http.port || 8790),
+    permissions: permissionsFromAccess(
+      normalizeHttpWriteMode(http.write_mode, http.write_enabled),
+      Boolean(http.allow_delete),
+    ),
     token: http.bearer_token ?? "",
-    tlsCert: http.tls_cert_pem ?? "",
-    tlsKey: http.tls_key_pem ?? "",
-    tlsAuto: Boolean(http.tls_auto_generated),
+  };
+}
+
+function draftFromHttpsEndpoint(https: RuntimeDesktopSettings["https"]): HttpsDraftState {
+  return {
+    enabled: Boolean(https.enabled),
+    bindAddr: https.bind_addr || "127.0.0.1",
+    port: String(https.port || 8843),
+    permissions: permissionsFromAccess(
+      normalizeHttpWriteMode(https.write_mode, https.write_enabled),
+      Boolean(https.allow_delete),
+    ),
+    token: https.bearer_token ?? "",
+    tlsCert: https.tls_cert_pem ?? "",
+    tlsKey: https.tls_key_pem ?? "",
+    tlsAuto: Boolean(https.tls_auto_generated),
   };
 }
 
@@ -238,40 +267,39 @@ function validateCronExpression(value: string): string {
   return "";
 }
 
-function validateHttpDraft(draft: HttpDraftState): string {
+function validateEndpointDraft(draft: EndpointDraftState, protocol: EndpointProtocol): string {
   if (!draft.enabled) return "";
-  const httpOn = draft.httpEnabled;
-  const httpsOn = draft.httpsEnabled;
-  if (!httpOn && !httpsOn) return "";
-  if (httpOn) {
-    const bind = draft.httpBindAddr.trim().toLowerCase();
-    if (!bind) return "HTTP 监听地址不能为空。";
+  const bind = draft.bindAddr.trim().toLowerCase();
+  if (!bind) return `${protocol === "https" ? "HTTPS" : "HTTP"} 监听地址不能为空。`;
+  if (protocol === "http") {
     const loopback =
       bind === "localhost" ||
       bind === "::1" ||
       bind === "[::1]" ||
       /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(bind);
     if (!loopback) return "HTTP 协议仅支持本机监听地址；非本机访问请使用 HTTPS。";
-    const port = Number(draft.httpPort);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) return "端口须为 1–65535 的整数。";
   }
-  if (httpsOn) {
-    if (!draft.httpsBindAddr.trim()) return "HTTPS 监听地址不能为空。";
-    const port = Number(draft.httpsPort);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) return "端口须为 1–65535 的整数。";
-    const cert = draft.tlsCert.trim();
-    const key = draft.tlsKey.trim();
+  const port = Number(draft.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return "端口须为 1–65535 的整数。";
+  if (!draft.token.trim()) return "请填写或生成访问令牌。";
+  if (protocol === "https" && "tlsCert" in draft) {
+    const https = draft as HttpsDraftState;
+    const cert = https.tlsCert.trim();
+    const key = https.tlsKey.trim();
     if (Boolean(cert) !== Boolean(key)) return "TLS 公钥与私钥需成对配置。";
   }
+  return "";
+}
+
+function validateEndpointPair(http: EndpointDraftState, https: HttpsDraftState): string {
   if (
-    httpOn &&
-    httpsOn &&
-    draft.httpBindAddr.trim() === draft.httpsBindAddr.trim() &&
-    draft.httpPort.trim() === draft.httpsPort.trim()
+    http.enabled &&
+    https.enabled &&
+    http.bindAddr.trim() === https.bindAddr.trim() &&
+    http.port.trim() === https.port.trim()
   ) {
     return "HTTP 与 HTTPS 不能使用相同的监听地址和端口。";
   }
-  if (!draft.token.trim()) return "请填写或生成访问令牌。";
   return "";
 }
 
@@ -308,10 +336,12 @@ export function SettingsModal({
   appVersion = "0.1.0",
   autoUpdate = false,
   onToggleAutoUpdate,
+  onChangeVaultLocation,
 }: SettingsModalProps) {
   const [stdio, setStdio] = useState(false);
-  const [stdioMode, setStdioMode] = useState<StdioMode>("read-write");
-  const [httpDraft, setHttpDraft] = useState<HttpDraftState>(() => initialHttpDraft());
+  const [stdioPermissions, setStdioPermissions] = useState<WritePermission[]>(["create", "modify"]);
+  const [httpDraft, setHttpDraft] = useState<EndpointDraftState>(() => initialHttpDraft());
+  const [httpsDraft, setHttpsDraft] = useState<HttpsDraftState>(() => initialHttpsDraft());
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [patrolEnabled, setPatrolEnabled] = useState(true);
   const [cronInput, setCronInput] = useState(DEFAULT_CRON);
@@ -344,11 +374,21 @@ export function SettingsModal({
   const [subDraft, setSubDraft] = useState<ListenDraft | PatrolDraft | { cert: string; key: string } | null>(null);
   const [subError, setSubError] = useState("");
   const [subSaving, setSubSaving] = useState(false);
+  const [vaultLocationOpen, setVaultLocationOpen] = useState(false);
+  const [vaultLocationTarget, setVaultLocationTarget] = useState<string | null>(null);
+  const [vaultLocationProbe, setVaultLocationProbe] = useState<VaultProbe | null>(null);
+  const [vaultLocationBusy, setVaultLocationBusy] = useState(false);
+  const [vaultLocationChecking, setVaultLocationChecking] = useState(false);
+  const [vaultLocationError, setVaultLocationError] = useState("");
+  const vaultLocationReturnFocusRef = useRef<HTMLElement | null>(null);
+  const vaultLocationPanelRef = useRef<HTMLElement | null>(null);
   const hydratedRef = useRef(false);
   const runtimeRef = useRef<RuntimeSnapshot | null>(runtime);
   runtimeRef.current = runtime;
   const httpDraftRef = useRef(httpDraft);
   httpDraftRef.current = httpDraft;
+  const httpsDraftRef = useRef(httpsDraft);
+  httpsDraftRef.current = httpsDraft;
   const mountedRef = useRef(true);
   const themeTimerRef = useRef<number | null>(null);
   const mcpSeqRef = useRef(0);
@@ -358,11 +398,16 @@ export function SettingsModal({
   const subPanelRef = useRef<HTMLElement | null>(null);
 
   const syncMcpFromSnapshot = (snapshot: RuntimeSnapshot) => {
-    const nextDraft = draftFromHttp(snapshot.settings.http);
-    httpDraftRef.current = nextDraft;
-    setHttpDraft(nextDraft);
+    const nextHttp = draftFromHttpEndpoint(snapshot.settings.http);
+    const nextHttps = draftFromHttpsEndpoint(snapshot.settings.https);
+    httpDraftRef.current = nextHttp;
+    setHttpDraft(nextHttp);
+    httpsDraftRef.current = nextHttps;
+    setHttpsDraft(nextHttps);
     setStdio(snapshot.stdioEnabled);
-    setStdioMode(snapshot.stdioMode);
+    setStdioPermissions(
+      permissionsFromAccess(snapshot.stdioMode, Boolean(snapshot.stdioAllowDelete)),
+    );
   };
 
   const syncBackgroundFromSnapshot = (snapshot: RuntimeSnapshot) => {
@@ -484,14 +529,16 @@ export function SettingsModal({
   };
 
   const describeMcp = (snapshot: RuntimeSnapshot): string => {
-    const parts = [`stdio ${snapshot.stdioEnabled ? `已开启（${stdioModeLabel(snapshot.stdioMode)}）` : "已关闭"}`];
+    const parts = [
+      `stdio ${snapshot.stdioEnabled ? `已开启（${permissionSummaryFromAccess(snapshot.stdioMode, Boolean(snapshot.stdioAllowDelete))}）` : "已关闭"}`,
+    ];
     const status = snapshot.httpStatus;
     if (status.http_running) parts.push(`HTTP 运行中 ${status.http_bound_addr ?? ""}`);
     else if (status.http_error) parts.push(`HTTP 启动失败：${status.http_error}`);
-    else if (snapshot.settings.http.http_enabled && snapshot.settings.http.enabled) parts.push("HTTP 已停止");
+    else if (snapshot.settings.http.enabled) parts.push("HTTP 已停止");
     if (status.https_running) parts.push(`HTTPS 运行中 ${status.https_bound_addr ?? ""}`);
     else if (status.https_error) parts.push(`HTTPS 启动失败：${status.https_error}`);
-    else if (snapshot.settings.http.https_enabled && snapshot.settings.http.enabled) parts.push("HTTPS 已停止");
+    else if (snapshot.settings.https.enabled) parts.push("HTTPS 已停止");
     return parts.join(" · ");
   };
 
@@ -503,7 +550,11 @@ export function SettingsModal({
     if (latest) syncMcpFromSnapshot(latest);
   };
 
-  const applyStdio = (nextEnabled: boolean, nextMode: StdioMode) => {
+  const applyStdio = (
+    nextEnabled: boolean,
+    nextPermissions: WritePermission[],
+  ) => {
+    const nextAccess = accessFromPermissions(nextPermissions);
     setMcpError("");
     setMcpNotice("");
     const seq = ++mcpSeqRef.current;
@@ -516,13 +567,13 @@ export function SettingsModal({
       window.setTimeout(() => {
         finish(false);
         if (seq === mcpSeqRef.current) {
-          setMcpNotice(`已即时生效（界面演示）：本地 stdio ${nextEnabled ? `已开启（${stdioModeLabel(nextMode)}）` : "已关闭"}。`);
+          setMcpNotice(`已即时生效（界面演示）：本地 stdio ${nextEnabled ? `已开启（${permissionSummary(nextPermissions)}）` : "已关闭"}。`);
           onToast(nextEnabled ? "本地 stdio 已即时开启（界面演示）" : "本地 stdio 已即时关闭（界面演示）");
         }
       }, 120);
       return;
     }
-    void onSaveStdio(nextEnabled, nextMode)
+    void onSaveStdio(nextEnabled, nextAccess.writeMode, nextAccess.allowDelete)
       .then((snapshot) => {
         runtimeRef.current = snapshot;
         finish(false);
@@ -545,19 +596,30 @@ export function SettingsModal({
   const toggleStdio = () => {
     const next = !stdio;
     setStdio(next);
-    applyStdio(next, stdioMode);
+    applyStdio(next, stdioPermissions);
   };
 
-  const httpSettingsPayload = (draft: HttpDraftState): RuntimeDesktopSettings["http"] => ({
-    enabled: draft.enabled,
-    http_enabled: draft.httpEnabled,
-    https_enabled: draft.httpsEnabled,
-    bind_addr: draft.httpBindAddr.trim(),
-    port: Number(draft.httpPort),
-    https_bind_addr: draft.httpsBindAddr.trim(),
-    https_port: Number(draft.httpsPort),
-    write_enabled: draft.write,
-    bearer_token: draft.token.trim() || null,
+  const toggleStdioPermission = (permission: WritePermission) => {
+    const next = toggleWritePermission(stdioPermissions, permission);
+    setStdioPermissions(next);
+    applyStdio(stdio, next);
+  };
+
+  const endpointPayload = (draft: EndpointDraftState): RuntimeDesktopSettings["http"] => {
+    const access = accessFromPermissions(draft.permissions);
+    return {
+      enabled: draft.enabled,
+      bind_addr: draft.bindAddr.trim(),
+      port: Number(draft.port),
+      write_mode: access.writeMode,
+      write_enabled: access.writeMode === "read-write",
+      allow_delete: access.allowDelete,
+      bearer_token: draft.token.trim() || null,
+    };
+  };
+
+  const httpsPayload = (draft: HttpsDraftState): RuntimeDesktopSettings["https"] => ({
+    ...endpointPayload(draft),
     tls_cert_pem: draft.tlsCert.trim() || null,
     tls_key_pem: draft.tlsKey.trim() || null,
     tls_auto_generated: draft.tlsAuto,
@@ -565,43 +627,58 @@ export function SettingsModal({
     tls_key_path: null,
   });
 
-  const commitHttp = async (
-    candidate: HttpDraftState,
-    toastText = "MCP 设置已即时生效",
+  const commitEndpoint = async (
+    protocol: EndpointProtocol,
+    candidateHttp: EndpointDraftState,
+    candidateHttps: HttpsDraftState,
+    toastText: string,
   ): Promise<{ ok: boolean; error?: string }> => {
-    const validation = validateHttpDraft(candidate);
+    const validation =
+      validateEndpointDraft(protocol === "http" ? candidateHttp : candidateHttps, protocol) ||
+      validateEndpointDraft(
+        protocol === "http" ? candidateHttps : candidateHttp,
+        protocol === "http" ? "https" : "http",
+      ) ||
+      validateEndpointPair(candidateHttp, candidateHttps);
     if (validation) {
       setMcpError(validation);
       setMcpNotice("");
       return { ok: false, error: validation };
     }
     const seq = ++mcpSeqRef.current;
-    httpDraftRef.current = candidate;
-    setHttpDraft(candidate);
+    if (protocol === "http") {
+      httpDraftRef.current = candidateHttp;
+      setHttpDraft(candidateHttp);
+    } else {
+      httpsDraftRef.current = candidateHttps;
+      setHttpsDraft(candidateHttps);
+    }
     setMcpError("");
     setMcpNotice("");
     setMcpPending((value) => value + 1);
     if (!runtimeRef.current || !onUpdateRuntimeSettings) {
       await sleep(120);
-      let finalDraft = { ...candidate };
-      if (finalDraft.enabled && finalDraft.httpsEnabled && !finalDraft.tlsCert.trim() && !finalDraft.tlsKey.trim()) {
-        finalDraft = { ...finalDraft, tlsCert: DEMO_AUTO_CERT, tlsKey: DEMO_AUTO_KEY, tlsAuto: true };
+      let finalHttps = candidateHttps;
+      if (finalHttps.enabled && !finalHttps.tlsCert.trim() && !finalHttps.tlsKey.trim()) {
+        finalHttps = { ...finalHttps, tlsCert: DEMO_AUTO_CERT, tlsKey: DEMO_AUTO_KEY, tlsAuto: true };
       }
       if (seq === mcpSeqRef.current) {
-        httpDraftRef.current = finalDraft;
-        setHttpDraft(finalDraft);
+        httpDraftRef.current = candidateHttp;
+        setHttpDraft(candidateHttp);
+        httpsDraftRef.current = finalHttps;
+        setHttpsDraft(finalHttps);
         setMcpPending((value) => Math.max(0, value - 1));
         setMcpNotice("已即时生效（界面演示）：MCP 设置在界面中更新，不写入本机配置。");
         onToast(`${toastText}（界面演示）`);
       }
       return { ok: true };
     }
-    const nextHttp = httpSettingsPayload(candidate);
     try {
-      const snapshot = await onUpdateRuntimeSettings((latest) => ({
-        ...latest,
-        http: { ...latest.http, ...nextHttp },
-      }));
+      const snapshot = await onUpdateRuntimeSettings((latest) =>
+        protocol === "http"
+          ? { ...latest, http: { ...latest.http, ...endpointPayload(candidateHttp) } }
+          : { ...latest, https: { ...latest.https, ...httpsPayload(candidateHttps) } },
+      );
       runtimeRef.current = snapshot;
       if (seq === mcpSeqRef.current) {
         syncMcpFromSnapshot(snapshot);
@@ -623,68 +700,91 @@ export function SettingsModal({
     }
   };
 
-  const toggleMasterHttp = () => {
-    const current = httpDraftRef.current;
-    if (current.enabled) {
-      void commitHttp(
-        { ...current, enabled: false, httpEnabled: false, httpsEnabled: false },
-        "本机 HTTP 服务已关闭",
+  const toggleEndpoint = (protocol: EndpointProtocol) => {
+    if (protocol === "http") {
+      const current = httpDraftRef.current;
+      const next = current.enabled
+        ? { ...current, enabled: false }
+        : { ...current, enabled: true, token: current.token.trim() ? current.token : makeToken() };
+      void commitEndpoint(
+        "http",
+        next,
+        httpsDraftRef.current,
+        current.enabled ? "本机 HTTP 服务已关闭" : "本机 HTTP 服务已开启",
       );
       return;
     }
-    const anyOn = current.httpEnabled || current.httpsEnabled;
-    const token = current.token.trim() ? current.token : makeToken();
-    void commitHttp(
-      {
-        ...current,
-        enabled: true,
-        httpEnabled: anyOn ? current.httpEnabled : true,
-        httpsEnabled: anyOn ? current.httpsEnabled : false,
-        token,
-      },
-      "本机 HTTP 服务已开启",
+    const current = httpsDraftRef.current;
+    const next = current.enabled
+      ? { ...current, enabled: false }
+      : { ...current, enabled: true, token: current.token.trim() ? current.token : makeToken() };
+    void commitEndpoint(
+      "https",
+      httpDraftRef.current,
+      next,
+      current.enabled ? "本机 HTTPS 服务已关闭" : "本机 HTTPS 服务已开启",
     );
   };
 
-  const toggleProtocol = (protocol: "httpEnabled" | "httpsEnabled") => {
-    const current = httpDraftRef.current;
-    if (!current.enabled) return;
-    const next = !current[protocol];
-    const token = next && !current.token.trim() ? makeToken() : current.token;
-    void commitHttp(
-      { ...current, [protocol]: next, token },
-      protocol === "httpEnabled"
-        ? next ? "HTTP 协议已开启" : "HTTP 协议已关闭"
-        : next ? "HTTPS 协议已开启" : "HTTPS 协议已关闭",
+  const toggleEndpointPermission = (
+    protocol: EndpointProtocol,
+    permission: WritePermission,
+  ) => {
+    const label = protocol === "http" ? "HTTP" : "HTTPS";
+    if (protocol === "http") {
+      const current = httpDraftRef.current;
+      const permissions = toggleWritePermission(current.permissions, permission);
+      void commitEndpoint(
+        "http",
+        { ...current, permissions },
+        httpsDraftRef.current,
+        `${label} 写权限已更新为「${permissionSummary(permissions)}」`,
+      );
+      return;
+    }
+    const current = httpsDraftRef.current;
+    const permissions = toggleWritePermission(current.permissions, permission);
+    void commitEndpoint(
+      "https",
+      httpDraftRef.current,
+      { ...current, permissions },
+      `${label} 写权限已更新为「${permissionSummary(permissions)}」`,
     );
   };
 
-  const toggleWrite = () => {
-    const current = httpDraftRef.current;
-    void commitHttp(
-      { ...current, write: !current.write },
-      !current.write ? "已允许 HTTP 写入工具" : "已禁止 HTTP 写入工具",
-    );
-  };
-
-  const commitToken = (value: string) => {
-    const current = httpDraftRef.current;
+  const commitToken = (protocol: EndpointProtocol, value: string) => {
+    const label = protocol === "http" ? "HTTP" : "HTTPS";
+    if (protocol === "http") {
+      const current = httpDraftRef.current;
+      if (value === current.token) return;
+      void commitEndpoint("http", { ...current, token: value }, httpsDraftRef.current, `${label} 访问令牌已更新`);
+      return;
+    }
+    const current = httpsDraftRef.current;
     if (value === current.token) return;
-    void commitHttp({ ...current, token: value }, "访问令牌已更新");
+    void commitEndpoint("https", httpDraftRef.current, { ...current, token: value }, `${label} 访问令牌已更新`);
   };
 
-  const generateToken = (rotate: boolean) => {
-    const current = httpDraftRef.current;
-    void commitHttp({ ...current, token: makeToken() }, rotate ? "已轮换访问令牌" : "已生成访问令牌");
+  const generateToken = (protocol: EndpointProtocol, rotate: boolean) => {
+    const label = protocol === "http" ? "HTTP" : "HTTPS";
+    const toastText = rotate ? `已轮换 ${label} 访问令牌` : `已生成 ${label} 访问令牌`;
+    if (protocol === "http") {
+      const current = httpDraftRef.current;
+      void commitEndpoint("http", { ...current, token: makeToken() }, httpsDraftRef.current, toastText);
+      return;
+    }
+    const current = httpsDraftRef.current;
+    void commitEndpoint("https", httpDraftRef.current, { ...current, token: makeToken() }, toastText);
   };
 
-  const copyToken = async () => {
-    if (!httpDraftRef.current.token.trim()) {
+  const copyToken = async (protocol: EndpointProtocol) => {
+    const current = protocol === "http" ? httpDraftRef.current : httpsDraftRef.current;
+    if (!current.token.trim()) {
       onToast("当前没有令牌");
       return;
     }
     try {
-      await navigator.clipboard.writeText(httpDraftRef.current.token);
+      await navigator.clipboard.writeText(current.token);
       onToast("已复制令牌");
     } catch {
       onToast("复制失败，请检查系统剪贴板权限");
@@ -696,13 +796,14 @@ export function SettingsModal({
     subReturnFocusRef.current = active;
     setSubError("");
     setSubSaving(false);
-    const current = httpDraftRef.current;
+    const http = httpDraftRef.current;
+    const https = httpsDraftRef.current;
     if (kind === "httpListen") {
-      setSubDraft({ bindAddr: current.httpBindAddr, port: current.httpPort });
+      setSubDraft({ bindAddr: http.bindAddr, port: http.port });
     } else if (kind === "httpsListen") {
-      setSubDraft({ bindAddr: current.httpsBindAddr, port: current.httpsPort });
+      setSubDraft({ bindAddr: https.bindAddr, port: https.port });
     } else if (kind === "tls") {
-      setSubDraft({ cert: current.tlsCert, key: current.tlsKey });
+      setSubDraft({ cert: https.tlsCert, key: https.tlsKey });
     } else if (kind === "patrol") {
       setSubDraft({ cron: cronInput, scopes: { ...scopes } });
     } else {
@@ -733,13 +834,17 @@ export function SettingsModal({
       const selector =
         subModal === "stdio"
           ? "#stdioConfigCopyBtn"
-          : subModal === "httpListen"
-            ? "#httpBindAddr"
-            : subModal === "httpsListen"
-              ? "#httpsBindAddr"
-              : subModal === "tls"
-                ? "#mcpTlsCert"
-                : "#inspectCronInput";
+          : subModal === "httpConfig"
+            ? "#httpConfigCopyBtn"
+            : subModal === "httpsConfig"
+              ? "#httpsConfigCopyBtn"
+              : subModal === "httpListen"
+                ? "#httpBindAddr"
+                : subModal === "httpsListen"
+                  ? "#httpsBindAddr"
+                  : subModal === "tls"
+                    ? "#mcpTlsCert"
+                    : "#inspectCronInput";
       const target = panel.querySelector<HTMLElement>(selector) ?? panel;
       target.focus({ preventScroll: true });
     });
@@ -801,16 +906,32 @@ export function SettingsModal({
     }
   };
 
+  const httpConfigText = endpointClientConfigText("http", httpDraft);
+  const httpConfigHint = endpointClientConfigHint("http", httpDraft);
+  const httpsConfigText = endpointClientConfigText("https", httpsDraft);
+  const httpsConfigHint = endpointClientConfigHint("https", httpsDraft);
+  const copyEndpointConfig = async (protocol: EndpointProtocol) => {
+    const draft = protocol === "http" ? httpDraftRef.current : httpsDraftRef.current;
+    try {
+      await navigator.clipboard.writeText(endpointClientConfigText(protocol, draft));
+      onToast("已复制配置");
+    } catch {
+      onToast("复制失败，请检查系统剪贴板权限");
+    }
+  };
+
   const saveHttpListen = async () => {
     if (!subDraft || !("bindAddr" in subDraft)) return;
     const isHttps = subModal === "httpsListen";
     const bindAddr = subDraft.bindAddr.trim();
     const port = String(subDraft.port).replace(/\D/g, "").slice(0, 5);
-    const current = httpDraftRef.current;
-    const candidate: HttpDraftState = isHttps
-      ? { ...current, httpsBindAddr: bindAddr, httpsPort: port || current.httpsPort }
-      : { ...current, httpBindAddr: bindAddr, httpPort: port || current.httpPort };
-    const validation = validateHttpDraft(candidate);
+    let http = httpDraftRef.current;
+    let https = httpsDraftRef.current;
+    if (isHttps) https = { ...https, bindAddr, port: port || https.port };
+    else http = { ...http, bindAddr, port: port || http.port };
+    const validation =
+      validateEndpointDraft(isHttps ? https : http, isHttps ? "https" : "http") ||
+      validateEndpointPair(http, https);
     if (validation) {
       setSubError(validation);
       const field = validation.includes("端口") || validation.includes("相同") ? (isHttps ? "#httpsPort" : "#httpPort") : isHttps ? "#httpsBindAddr" : "#httpBindAddr";
@@ -818,7 +939,7 @@ export function SettingsModal({
       return;
     }
     setSubSaving(true);
-    const result = await commitHttp(candidate, isHttps ? "HTTPS 监听配置已保存" : "HTTP 监听配置已保存");
+    const result = await commitEndpoint(isHttps ? "https" : "http", http, https, isHttps ? "HTTPS 监听配置已保存" : "HTTP 监听配置已保存");
     setSubSaving(false);
     if (result.ok) closeSubModal();
     else setSubError(result.error ?? "监听配置未保存。");
@@ -833,8 +954,8 @@ export function SettingsModal({
       return;
     }
     setSubSaving(true);
-    const candidate = { ...httpDraftRef.current, tlsCert: cert, tlsKey: key, tlsAuto: false };
-    const result = await commitHttp(candidate, "TLS 证书已保存并应用");
+    const candidate = { ...httpsDraftRef.current, tlsCert: cert, tlsKey: key, tlsAuto: false };
+    const result = await commitEndpoint("https", httpDraftRef.current, candidate, "TLS 证书已保存并应用");
     setSubSaving(false);
     if (result.ok) closeSubModal();
     else setSubError(result.error ?? "TLS 证书未保存，请检查后重试。");
@@ -1042,19 +1163,22 @@ export function SettingsModal({
       ui: {
         themePreference,
         stdio,
-        stdioMode,
+        stdioPermissions,
         http: {
           enabled: httpDraft.enabled,
-          httpEnabled: httpDraft.httpEnabled,
-          httpsEnabled: httpDraft.httpsEnabled,
-          httpBindAddr: httpDraft.httpBindAddr,
-          httpPort: httpDraft.httpPort,
-          httpsBindAddr: httpDraft.httpsBindAddr,
-          httpsPort: httpDraft.httpsPort,
-          writeEnabled: httpDraft.write,
+          bindAddr: httpDraft.bindAddr,
+          port: httpDraft.port,
+          permissions: httpDraft.permissions,
           tokenConfigured: Boolean(httpDraft.token.trim()),
-          tlsConfigured: Boolean(httpDraft.tlsCert.trim() && httpDraft.tlsKey.trim()),
-          tlsAutoGenerated: httpDraft.tlsAuto,
+        },
+        https: {
+          enabled: httpsDraft.enabled,
+          bindAddr: httpsDraft.bindAddr,
+          port: httpsDraft.port,
+          permissions: httpsDraft.permissions,
+          tokenConfigured: Boolean(httpsDraft.token.trim()),
+          tlsConfigured: Boolean(httpsDraft.tlsCert.trim() && httpsDraft.tlsKey.trim()),
+          tlsAutoGenerated: httpsDraft.tlsAuto,
         },
         patrol: {
           enabled: patrolEnabled,
@@ -1088,43 +1212,68 @@ export function SettingsModal({
 
   // ---- MCP derived presentation -------------------------------------------------
   const effectiveHttp = runtime?.settings.http;
+  const effectiveHttps = runtime?.settings.https;
   const httpRunning = runtime
-    ? Boolean(runtime.httpStatus.http_running && effectiveHttp?.enabled && effectiveHttp?.http_enabled)
-    : Boolean(httpDraft.enabled && httpDraft.httpEnabled);
+    ? Boolean(runtime.httpStatus.http_running && effectiveHttp?.enabled)
+    : Boolean(httpDraft.enabled);
   const httpsRunning = runtime
-    ? Boolean(runtime.httpStatus.https_running && effectiveHttp?.enabled && effectiveHttp?.https_enabled)
-    : Boolean(
-        httpDraft.enabled &&
-          httpDraft.httpsEnabled &&
-          httpDraft.tlsCert.trim() &&
-          httpDraft.tlsKey.trim(),
-      );
-  const activeWrite = runtime ? Boolean(effectiveHttp?.write_enabled) : httpDraft.write;
-  const httpProtoDesc = httpRunning
-    ? `运行中 · http://${runtime?.httpStatus.http_bound_addr ?? `${httpDraft.httpBindAddr}:${httpDraft.httpPort}`} · ${activeWrite ? "可写" : "只读"}`
-    : "已停止。";
-  const httpsProtoDesc = httpsRunning
-    ? `运行中 · https://${runtime?.httpStatus.https_bound_addr ?? `${httpDraft.httpsBindAddr}:${httpDraft.httpsPort}`} · ${activeWrite ? "可写" : "只读"}`
-    : httpDraft.enabled && httpDraft.httpsEnabled && mcpPending > 0 && (!httpDraft.tlsCert.trim() || !httpDraft.tlsKey.trim())
-      ? "正在准备自签名证书…"
+    ? Boolean(runtime.httpStatus.https_running && effectiveHttps?.enabled)
+    : Boolean(httpsDraft.enabled);
+  const activeHttpAccess =
+    runtime && effectiveHttp
+      ? {
+          writeMode: normalizeHttpWriteMode(effectiveHttp.write_mode, effectiveHttp.write_enabled),
+          allowDelete: Boolean(effectiveHttp.allow_delete),
+        }
+      : accessFromPermissions(httpDraft.permissions);
+  const activeHttpsAccess =
+    runtime && effectiveHttps
+      ? {
+          writeMode: normalizeHttpWriteMode(effectiveHttps.write_mode, effectiveHttps.write_enabled),
+          allowDelete: Boolean(effectiveHttps.allow_delete),
+        }
+      : accessFromPermissions(httpsDraft.permissions);
+  const activeHttpPermissions = permissionsFromAccess(
+    activeHttpAccess.writeMode,
+    activeHttpAccess.allowDelete,
+  );
+  const activeHttpsPermissions = permissionsFromAccess(
+    activeHttpsAccess.writeMode,
+    activeHttpsAccess.allowDelete,
+  );
+  const stdioAccess = accessFromPermissions(stdioPermissions);
+  const activeHttpLabel = accessLabel(activeHttpAccess.writeMode, activeHttpAccess.allowDelete);
+  const activeHttpsLabel = accessLabel(activeHttpsAccess.writeMode, activeHttpsAccess.allowDelete);
+  const stdioLabel = accessLabel(stdioAccess.writeMode, stdioAccess.allowDelete);
+  const httpServiceDesc = !httpDraft.enabled
+    ? "默认关闭；开启后在该协议地址上提供 MCP 服务。"
+    : httpRunning
+      ? `运行中 · http://${runtime?.httpStatus.http_bound_addr ?? `${httpDraft.bindAddr}:${httpDraft.port}`} · ${activeHttpLabel}`
       : "已停止。";
-  const tlsPairReady = Boolean(httpDraft.tlsCert.trim() && httpDraft.tlsKey.trim());
+  const httpsServiceDesc = !httpsDraft.enabled
+    ? "默认关闭；开启后使用 TLS 提供 MCP 服务。"
+    : httpsRunning
+      ? `运行中 · https://${runtime?.httpStatus.https_bound_addr ?? `${httpsDraft.bindAddr}:${httpsDraft.port}`} · ${activeHttpsLabel}`
+      : mcpPending > 0 && (!httpsDraft.tlsCert.trim() || !httpsDraft.tlsKey.trim())
+        ? "正在准备自签名证书…"
+        : "已停止。";
+  const tlsPairReady = Boolean(httpsDraft.tlsCert.trim() && httpsDraft.tlsKey.trim());
   const tlsSummary = tlsPairReady
-    ? httpDraft.tlsAuto
+    ? httpsDraft.tlsAuto
       ? "已自动生成自签名证书，可替换为自己的证书。"
       : "已配置公钥与私钥，用于 HTTPS 协议。"
-    : Boolean(httpDraft.tlsCert.trim()) !== Boolean(httpDraft.tlsKey.trim())
+    : Boolean(httpsDraft.tlsCert.trim()) !== Boolean(httpsDraft.tlsKey.trim())
       ? "配置未完成，请补齐公钥与私钥。"
       : "未配置，开启 HTTPS 时将自动生成自签名证书。";
   const badgeParts: string[] = [];
-  if (stdio) badgeParts.push(`stdio ${stdioModeLabel(stdioMode)}`);
-  if (httpDraft.enabled && httpDraft.httpEnabled) badgeParts.push(`HTTP ${activeWrite ? "可写" : "只读"}`);
-  if (httpDraft.enabled && httpDraft.httpsEnabled) badgeParts.push(`HTTPS ${activeWrite ? "可写" : "只读"}`);
+  if (stdio) badgeParts.push(`stdio ${stdioLabel}`);
+  if (httpDraft.enabled) badgeParts.push(`HTTP ${activeHttpLabel}`);
+  if (httpsDraft.enabled) badgeParts.push(`HTTPS ${activeHttpsLabel}`);
   const stateBadge = mcpPending > 0 ? "正在应用…" : badgeParts.length ? badgeParts.join(" · ") : "已关闭";
   const statusParts: string[] = [];
-  if (stdio) statusParts.push(`stdio ${stdioModeLabel(stdioMode)}`);
-  if (httpDraft.enabled && httpDraft.httpEnabled) statusParts.push(`HTTP ${httpRunning ? (activeWrite ? "可写" : "只读") : "已停止"}`);
-  if (httpDraft.enabled && httpDraft.httpsEnabled) statusParts.push(`HTTPS ${httpsRunning ? (activeWrite ? "可写" : "只读") : "已停止"}`);
+  if (stdio) statusParts.push(`stdio ${stdioLabel}`);
+  if (httpDraft.enabled) statusParts.push(`HTTP ${httpRunning ? activeHttpLabel : "已停止"}`);
+  if (httpsDraft.enabled) statusParts.push(`HTTPS ${httpsRunning ? activeHttpsLabel : "已停止"}`);
   const httpErrors = [runtime?.httpStatus.http_error, runtime?.httpStatus.https_error].filter(Boolean);
   const mcpStatusText =
     mcpPending > 0
@@ -1133,13 +1282,192 @@ export function SettingsModal({
         ? `启动失败：${httpErrors.join("；")}`
         : statusParts.length
           ? `当前：${statusParts.join(" · ")}`
-          : "只读 · 两个入口均未开启";
+          : "只读 · 所有入口均未开启";
   const backgroundSummaryText = `当前：托盘驻留 ${trayResident ? "开" : "关"} · 开机自启 ${autostart ? "开" : "关"} · 后台巡检 ${patrolEnabled ? `开（${cronInput || DEFAULT_CRON}）` : "关"} · 通知${notificationsPaused ? "已暂停" : "开启"}。`;
 
   const stopBackdrop = (event: ReactMouseEvent<HTMLDivElement>) => {
     event.stopPropagation();
     if (event.target === event.currentTarget) closeSubModal();
   };
+
+  const runtimeVaultPath = vaultPathForDisplay(runtime?.vault ?? "");
+  const vaultNoteCount = runtime?.indexDocuments ?? 0;
+  const vaultTargetKind = vaultLocationProbe?.kind ?? null;
+  const vaultTargetSame =
+    Boolean(vaultLocationTarget && runtimeVaultPath) &&
+    comparableVaultPaths(vaultLocationTarget ?? "", runtimeVaultPath);
+  const vaultTargetReady = Boolean(
+    vaultLocationTarget &&
+      vaultLocationProbe &&
+      !vaultTargetSame &&
+      (vaultTargetKind === "new" || vaultTargetKind === "existing"),
+  );
+  const vaultTargetHint = vaultLocationChecking
+    ? "正在检查…"
+    : !vaultLocationTarget
+      ? "尚未选择"
+      : vaultTargetSame
+        ? "与当前位置相同"
+        : !vaultLocationProbe
+          ? "正在检查…"
+          : vaultTargetKind === "new"
+            ? "空文件夹 · 可复制并切换"
+            : vaultTargetKind === "existing"
+              ? "已有知脉笔记库 · 直接切换"
+              : vaultTargetKind === "nonEmpty"
+                ? "非空且不是知脉笔记库"
+                : "无法访问";
+  const vaultTargetMeta = !vaultLocationTarget
+    ? "请选择一个文件夹作为新位置"
+    : !vaultLocationProbe
+      ? "正在检查所选位置…"
+      : vaultTargetSame
+        ? "目标位置就是当前笔记库"
+        : vaultTargetKind === "new"
+          ? "目标为空或尚不存在"
+          : vaultTargetKind === "existing"
+            ? `已有笔记库 · ${vaultLocationProbe.noteCount} 篇笔记`
+            : vaultTargetKind === "nonEmpty"
+              ? "此文件夹不是空的，也不是知脉笔记库"
+              : vaultLocationProbe.message || "无法访问该位置";
+  const vaultModalDescription = !vaultLocationTarget
+    ? "先为当前笔记库选择一个新的位置。"
+    : vaultTargetKind === "new"
+      ? "目标为空或尚不存在：复制到新位置，再切换过去。"
+      : vaultTargetKind === "existing"
+        ? "目标已是知脉笔记库：直接切换过去。"
+        : "这个位置不能用作新的笔记库位置。";
+  const vaultActionLabel = vaultTargetKind === "existing" ? "切换到此笔记库" : "复制并切换";
+  const vaultTargetInvalidMessage =
+    !vaultLocationTarget || vaultLocationChecking || !vaultLocationProbe
+      ? ""
+      : vaultTargetSame
+        ? "目标位置就是当前笔记库，请选择其他位置。"
+        : vaultTargetKind === "nonEmpty"
+          ? "目标非空且不是知脉笔记库，无法作为新位置。请选择空文件夹或已有知脉笔记库所在的文件夹。"
+          : vaultTargetKind === "unavailable"
+            ? vaultLocationProbe.message || "无法访问这个位置。"
+            : "";
+
+  const openVaultLocation = () => {
+    if (!runtime || !onChangeVaultLocation) return;
+    vaultLocationReturnFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setVaultLocationTarget(null);
+    setVaultLocationProbe(null);
+    setVaultLocationError("");
+    setVaultLocationBusy(false);
+    setVaultLocationChecking(false);
+    setVaultLocationOpen(true);
+  };
+
+  const closeVaultLocation = (restoreFocus = true) => {
+    if (vaultLocationBusy) return;
+    const trigger = vaultLocationReturnFocusRef.current;
+    vaultLocationReturnFocusRef.current = null;
+    setVaultLocationOpen(false);
+    setVaultLocationTarget(null);
+    setVaultLocationProbe(null);
+    setVaultLocationError("");
+    setVaultLocationChecking(false);
+    if (restoreFocus && trigger) {
+      window.requestAnimationFrame(() => {
+        if (mountedRef.current && document.contains(trigger)) trigger.focus({ preventScroll: true });
+      });
+    }
+  };
+
+  const chooseVaultLocationTarget = async () => {
+    if (vaultLocationBusy || vaultLocationChecking) return;
+    setVaultLocationError("");
+    setVaultLocationChecking(true);
+    try {
+      const picked = await vaultPickFolder(vaultLocationTarget ?? runtime?.vault ?? null);
+      if (!picked) return;
+      setVaultLocationTarget(picked);
+      setVaultLocationProbe(null);
+      const probe = await vaultProbe(picked);
+      if (mountedRef.current) setVaultLocationProbe(probe);
+    } catch (error) {
+      if (mountedRef.current) {
+        setVaultLocationError(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      if (mountedRef.current) setVaultLocationChecking(false);
+    }
+  };
+
+  const confirmVaultLocationChange = async () => {
+    if (
+      !onChangeVaultLocation ||
+      !vaultLocationTarget ||
+      !vaultLocationProbe ||
+      vaultLocationBusy ||
+      vaultLocationChecking ||
+      vaultTargetSame ||
+      !vaultTargetReady
+    ) {
+      return;
+    }
+    setVaultLocationBusy(true);
+    setVaultLocationError("");
+    try {
+      await onChangeVaultLocation(vaultLocationTarget);
+      window.location.reload();
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setVaultLocationBusy(false);
+      setVaultLocationError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  useEffect(() => {
+    if (!vaultLocationOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      vaultLocationPanelRef.current?.focus({ preventScroll: true });
+    });
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (vaultLocationBusy) return;
+        const trigger = vaultLocationReturnFocusRef.current;
+        vaultLocationReturnFocusRef.current = null;
+        setVaultLocationOpen(false);
+        setVaultLocationTarget(null);
+        setVaultLocationProbe(null);
+        setVaultLocationError("");
+        setVaultLocationChecking(false);
+        if (trigger) {
+          window.requestAnimationFrame(() => {
+            if (mountedRef.current && document.contains(trigger)) trigger.focus({ preventScroll: true });
+          });
+        }
+        return;
+      }
+      if (event.key !== "Tab" || !vaultLocationPanelRef.current) return;
+      const focusables = Array.from(
+        vaultLocationPanelRef.current.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden");
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", handleKey, true);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", handleKey, true);
+    };
+  }, [vaultLocationOpen, vaultLocationBusy]);
 
   const subListen = subDraft && "bindAddr" in subDraft ? subDraft : null;
   const subTls = subDraft && "cert" in subDraft ? subDraft : null;
@@ -1202,17 +1530,19 @@ export function SettingsModal({
                       <div className="setting-row" id="stdioModeRow">
                         <div className="setting-copy">
                           <h3 id="stdioModeLabel">stdio 写权限模式</h3>
-                          <p>限制 AI 的写入范围。</p>
+                          <p>可多选，全不选为只读；读取与检索始终允许。修改/删除会自动包含前置权限，取消前置项会一并取消。</p>
                         </div>
                         <SettingsSelect
                           id="stdioModeSelect"
                           labelId="stdioModeLabel"
-                          value={stdioMode}
-                          options={STDIO_MODE_OPTIONS}
+                          multiple
+                          value={stdioPermissions}
+                          options={WRITE_PERMISSION_OPTIONS}
+                          emptyLabel="只读"
+                          formatSummary={formatPermissionSelection}
                           onChange={(next) => {
-                            if (next === "read-only" || next === "create-only" || next === "read-write") {
-                              setStdioMode(next);
-                              applyStdio(stdio, next);
+                            if (next === "create" || next === "modify" || next === "delete") {
+                              toggleStdioPermission(next);
                             }
                           }}
                         />
@@ -1239,12 +1569,32 @@ export function SettingsModal({
                   <div className="setting-row">
                     <div className="setting-copy">
                       <h3>本机 HTTP 服务</h3>
-                      <p>总开关，开启后可配置 HTTP / HTTPS。</p>
+                      <p>{httpServiceDesc}</p>
                     </div>
-                    <Switch checked={httpDraft.enabled} label="本机 HTTP 服务" onToggle={toggleMasterHttp} />
+                    <Switch checked={httpDraft.enabled} label="本机 HTTP 服务" onToggle={() => toggleEndpoint("http")} />
                   </div>
                   {httpDraft.enabled ? (
-                    <div className="http-config" id="mcpHttpConfig" role="group" aria-label="本机服务设置">
+                    <div className="http-config" id="mcpHttpConfig" role="group" aria-label="HTTP 协议设置">
+                      <div className="http-config-row" id="httpWriteModeRow">
+                        <div className="setting-copy">
+                          <h3 id="httpWriteModeLabel">HTTP 写权限模式</h3>
+                          <p>可多选，全不选为只读；读取与检索始终允许。修改/删除会自动包含前置权限，取消前置项会一并取消。</p>
+                        </div>
+                        <SettingsSelect
+                          id="httpWriteModeSelect"
+                          labelId="httpWriteModeLabel"
+                          multiple
+                          value={httpDraft.permissions}
+                          options={WRITE_PERMISSION_OPTIONS}
+                          emptyLabel="只读"
+                          formatSummary={formatPermissionSelection}
+                          onChange={(next) => {
+                            if (next === "create" || next === "modify" || next === "delete") {
+                              toggleEndpointPermission("http", next);
+                            }
+                          }}
+                        />
+                      </div>
                       <div className="http-config-row setting-row-stack">
                         <div className="setting-copy">
                           <h3>Bearer 访问令牌</h3>
@@ -1267,79 +1617,161 @@ export function SettingsModal({
                               httpDraftRef.current = next;
                               setHttpDraft(next);
                             }}
-                            onBlur={(event) => commitToken(event.target.value)}
+                            onBlur={(event) => commitToken("http", event.target.value)}
                             onKeyDown={(event) => {
                               if (event.key === "Enter") {
                                 event.preventDefault();
-                                commitToken(event.currentTarget.value);
+                                commitToken("http", event.currentTarget.value);
                               }
                             }}
                             autoComplete="off"
                             spellCheck={false}
-                            aria-label="Bearer 访问令牌"
+                            aria-label="HTTP Bearer 访问令牌"
                             placeholder="开启服务时自动生成令牌，也可粘贴自定义令牌"
                           />
-                          <div className="token-icon-actions" role="group" aria-label="令牌操作">
-                            <button className="page-action small token-icon-btn" type="button" data-setting-action="generate-token" title="生成令牌" aria-label="生成令牌" onClick={() => generateToken(false)}>
+                          <div className="token-icon-actions" role="group" aria-label="HTTP 令牌操作">
+                            <button className="page-action small token-icon-btn" type="button" data-setting-action="generate-token" data-token-kind="http" title="生成令牌" aria-label="生成 HTTP 令牌" onClick={() => generateToken("http", false)}>
                               <Icon name="ic-tabler-lock-outline" />
                             </button>
-                            <button className="page-action small token-icon-btn" type="button" data-setting-action="rotate-token" title="轮换令牌" aria-label="轮换令牌" onClick={() => generateToken(true)}>
+                            <button className="page-action small token-icon-btn" type="button" data-setting-action="rotate-token" data-token-kind="http" title="轮换令牌" aria-label="轮换 HTTP 令牌" onClick={() => generateToken("http", true)}>
                               <Icon name="ic-tabler-repeat-outline" />
                             </button>
-                            <button className="page-action small token-icon-btn" type="button" data-setting-action="copy-token" title="复制令牌" aria-label="复制令牌" onClick={() => void copyToken()}>
+                            <button className="page-action small token-icon-btn" type="button" data-setting-action="copy-token" data-token-kind="http" title="复制令牌" aria-label="复制 HTTP 令牌" onClick={() => void copyToken("http")}>
                               <Icon name="ic-tabler-copy-outline" />
                             </button>
                           </div>
                         </form>
                       </div>
-                      <div className="http-write-row">
+                      <div className="http-config-row" id="httpListenRow">
                         <div className="setting-copy">
-                          <h3>允许 HTTP 写入工具</h3>
-                          <p>允许 AI 修改笔记。</p>
+                          <h3>HTTP 监听地址与端口</h3>
+                          <p>仅本机监听，非本机访问请使用 HTTPS。</p>
                         </div>
-                        <Switch checked={httpDraft.write} label="允许 HTTP 写入工具" onToggle={toggleWrite} />
+                        <button className="page-action small" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("httpListen", event.currentTarget)}>配置</button>
                       </div>
-                      <div className="http-config-row" id="mcpHttpProtoRow">
+                      <div className="http-config-row" id="httpClientConfigRow">
                         <div className="setting-copy">
-                          <h3>HTTP 协议</h3>
-                          <p id="mcpHttpProtoDesc">{httpProtoDesc}</p>
+                          <h3>HTTP 客户端配置</h3>
+                          <p>粘贴到 AI 客户端配置中。</p>
                         </div>
-                        <Switch checked={httpDraft.httpEnabled} label="HTTP 协议" onToggle={() => toggleProtocol("httpEnabled")} />
+                        <button
+                          className="page-action small"
+                          type="button"
+                          aria-haspopup="dialog"
+                          onClick={(event) => openSubModal("httpConfig", event.currentTarget)}
+                        >
+                          <Icon name="ic-tabler-code-outline" /><span>查看配置</span>
+                        </button>
                       </div>
-                      {httpDraft.httpEnabled ? (
-                        <div className="http-config-row" id="httpListenRow">
-                          <div className="setting-copy">
-                            <h3>HTTP 监听地址与端口</h3>
-                            <p>仅本机监听，非本机访问请使用 HTTPS。</p>
-                          </div>
-                          <button className="page-action small" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("httpListen", event.currentTarget)}>配置</button>
-                        </div>
-                      ) : null}
-                      <div className="http-config-row" id="mcpHttpsProtoRow">
+                    </div>
+                  ) : null}
+                </div>
+                <p className="settings-section-label">HTTPS 访问方式</p>
+                <div className="settings-card" id="httpsServiceCard" role="group" aria-label="本机 HTTPS 服务设置">
+                  <div className="setting-row">
+                    <div className="setting-copy">
+                      <h3>本机 HTTPS 服务</h3>
+                      <p>{httpsServiceDesc}</p>
+                    </div>
+                    <Switch checked={httpsDraft.enabled} label="本机 HTTPS 服务" onToggle={() => toggleEndpoint("https")} />
+                  </div>
+                  {httpsDraft.enabled ? (
+                    <div className="http-config" id="mcpHttpsConfig" role="group" aria-label="HTTPS 协议设置">
+                      <div className="http-config-row" id="httpsWriteModeRow">
                         <div className="setting-copy">
-                          <h3>HTTPS 协议</h3>
-                          <p id="mcpHttpsDesc">{httpsProtoDesc}</p>
+                          <h3 id="httpsWriteModeLabel">HTTPS 写权限模式</h3>
+                          <p>可多选，全不选为只读；读取与检索始终允许。修改/删除会自动包含前置权限，取消前置项会一并取消。</p>
                         </div>
-                        <Switch checked={httpDraft.httpsEnabled} label="HTTPS 协议" onToggle={() => toggleProtocol("httpsEnabled")} />
+                        <SettingsSelect
+                          id="httpsWriteModeSelect"
+                          labelId="httpsWriteModeLabel"
+                          multiple
+                          value={httpsDraft.permissions}
+                          options={WRITE_PERMISSION_OPTIONS}
+                          emptyLabel="只读"
+                          formatSummary={formatPermissionSelection}
+                          onChange={(next) => {
+                            if (next === "create" || next === "modify" || next === "delete") {
+                              toggleEndpointPermission("https", next);
+                            }
+                          }}
+                        />
                       </div>
-                      {httpDraft.httpsEnabled ? (
-                        <>
-                          <div className="http-config-row" id="httpsTlsRow">
-                            <div className="setting-copy">
-                              <h3>TLS 证书</h3>
-                              <p id="mcpTlsSummary">{tlsSummary}</p>
-                            </div>
-                            <button className="page-action small" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("tls", event.currentTarget)}>配置</button>
+                      <div className="http-config-row setting-row-stack">
+                        <div className="setting-copy">
+                          <h3>Bearer 访问令牌</h3>
+                          <p>仅保存在本机，不写入笔记。</p>
+                        </div>
+                        <form
+                          className="token-input-line"
+                          id="mcpHttpsTokenForm"
+                          autoComplete="off"
+                          noValidate
+                          onSubmit={(event) => event.preventDefault()}
+                        >
+                          <input
+                            className="setting-input token-input"
+                            id="mcpHttpsTokenInput"
+                            type="password"
+                            value={httpsDraft.token}
+                            onChange={(event) => {
+                              const next = { ...httpsDraftRef.current, token: event.target.value };
+                              httpsDraftRef.current = next;
+                              setHttpsDraft(next);
+                            }}
+                            onBlur={(event) => commitToken("https", event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter") {
+                                event.preventDefault();
+                                commitToken("https", event.currentTarget.value);
+                              }
+                            }}
+                            autoComplete="off"
+                            spellCheck={false}
+                            aria-label="HTTPS Bearer 访问令牌"
+                            placeholder="开启服务时自动生成令牌，也可粘贴自定义令牌"
+                          />
+                          <div className="token-icon-actions" role="group" aria-label="HTTPS 令牌操作">
+                            <button className="page-action small token-icon-btn" type="button" data-setting-action="generate-token" data-token-kind="https" title="生成令牌" aria-label="生成 HTTPS 令牌" onClick={() => generateToken("https", false)}>
+                              <Icon name="ic-tabler-lock-outline" />
+                            </button>
+                            <button className="page-action small token-icon-btn" type="button" data-setting-action="rotate-token" data-token-kind="https" title="轮换令牌" aria-label="轮换 HTTPS 令牌" onClick={() => generateToken("https", true)}>
+                              <Icon name="ic-tabler-repeat-outline" />
+                            </button>
+                            <button className="page-action small token-icon-btn" type="button" data-setting-action="copy-token" data-token-kind="https" title="复制令牌" aria-label="复制 HTTPS 令牌" onClick={() => void copyToken("https")}>
+                              <Icon name="ic-tabler-copy-outline" />
+                            </button>
                           </div>
-                          <div className="http-config-row" id="httpsListenRow">
-                            <div className="setting-copy">
-                              <h3>HTTPS 监听地址与端口</h3>
-                              <p>独立于 HTTP 的监听地址与端口。</p>
-                            </div>
-                            <button className="page-action small" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("httpsListen", event.currentTarget)}>配置</button>
-                          </div>
-                        </>
-                      ) : null}
+                        </form>
+                      </div>
+                      <div className="http-config-row" id="httpsListenRow">
+                        <div className="setting-copy">
+                          <h3>HTTPS 监听地址与端口</h3>
+                          <p>独立于 HTTP 的监听地址与端口。</p>
+                        </div>
+                        <button className="page-action small" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("httpsListen", event.currentTarget)}>配置</button>
+                      </div>
+                      <div className="http-config-row" id="httpsTlsRow">
+                        <div className="setting-copy">
+                          <h3>TLS 证书</h3>
+                          <p id="mcpTlsSummary">{tlsSummary}</p>
+                        </div>
+                        <button className="page-action small" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("tls", event.currentTarget)}>配置</button>
+                      </div>
+                      <div className="http-config-row" id="httpsClientConfigRow">
+                        <div className="setting-copy">
+                          <h3>HTTPS 客户端配置</h3>
+                          <p>粘贴到 AI 客户端配置中。</p>
+                        </div>
+                        <button
+                          className="page-action small"
+                          type="button"
+                          aria-haspopup="dialog"
+                          onClick={(event) => openSubModal("httpsConfig", event.currentTarget)}
+                        >
+                          <Icon name="ic-tabler-code-outline" /><span>查看配置</span>
+                        </button>
+                      </div>
                     </div>
                   ) : null}
                 </div>
@@ -1350,7 +1782,7 @@ export function SettingsModal({
                 {detailsOpen ? (
                   <div className="settings-details" id="mcpDetailsPanel">
                     <p id="mcpDetailsEffective">
-                      {`当前生效：HTTP ${httpDraft.enabled && effectiveHttp?.http_enabled ? "已开启" : "已关闭"}；HTTPS ${httpDraft.enabled && effectiveHttp?.https_enabled ? "已开启" : "已关闭"}；stdio ${stdio ? "已开启" : "已关闭"}（${stdioModeLabel(stdioMode)}）。`}
+                      {`当前生效：HTTP ${httpDraft.enabled && effectiveHttp?.enabled ? "已开启" : "已关闭"}；HTTPS ${httpsDraft.enabled && effectiveHttps?.enabled ? "已开启" : "已关闭"}；HTTP 写权限：${permissionSummary(activeHttpPermissions)}；HTTPS 写权限：${permissionSummary(activeHttpsPermissions)}；stdio ${stdio ? "已开启" : "已关闭"}，写权限：${permissionSummary(stdioPermissions)}。`}
                     </p>
                     {runtime ? (
                       <>
@@ -1465,6 +1897,37 @@ export function SettingsModal({
                 <div className="settings-panel-head">
                   <h2 className="settings-panel-title">数据与索引</h2>
                   <span className="settings-state">{indexBusy ? "正在重建" : "索引健康"}</span>
+                </div>
+                <p className="settings-section-label">笔记库位置</p>
+                <div className="settings-card vault-location-card">
+                  <div className="setting-row vault-location-row">
+                    <div className="setting-copy">
+                      <div className="vault-location-title-line">
+                        <h3>当前路径</h3>
+                        <code
+                          className="vault-location-path"
+                          title={runtimeVaultPath || undefined}
+                        >
+                          {runtimeVaultPath || "示例工作区（未接入）"}
+                        </code>
+                      </div>
+                      <p className="vault-location-meta">
+                        {runtime
+                          ? `共 ${vaultNoteCount} 篇笔记 · Markdown 原文件保存在这里。`
+                          : "当前为界面示例，未读取本机笔记库。"}
+                      </p>
+                    </div>
+                    <button
+                      className="page-action small"
+                      id="changeVaultLocationBtn"
+                      type="button"
+                      disabled={!runtime || !onChangeVaultLocation}
+                      onClick={openVaultLocation}
+                    >
+                      <Icon name="ic-tabler-folder-open-outline" />
+                      <span>更改位置…</span>
+                    </button>
+                  </div>
                 </div>
                 <p className="settings-section-label">本地索引</p>
                 <div className="settings-card">
@@ -1807,6 +2270,44 @@ export function SettingsModal({
             </section>
           ) : null}
 
+          {subModal === "httpConfig" ? (
+            <section className="app-modal settings-sub-modal sub-modal-config" id="subHttpConfigModal" data-submodal-panel="httpConfig" role="dialog" aria-modal="true" aria-labelledby="subHttpConfigTitle" tabIndex={-1} ref={subPanelRef}>
+              <header className="sub-modal-head">
+                <div>
+                  <h2 className="sub-modal-title" id="subHttpConfigTitle">HTTP 客户端配置</h2>
+                  <p className="sub-modal-desc">粘贴到 AI 客户端的 MCP 配置中。请把 <code className="inline-code">&lt;访问令牌&gt;</code> 替换为 HTTP 的「Bearer 访问令牌」；含真实令牌的配置请勿分享。</p>
+                </div>
+                <button className="modal-close-btn" type="button" aria-label="关闭 HTTP 客户端配置" title="关闭 (Esc)" onClick={() => closeSubModal()}><Icon name="ic-tabler-x-outline" /></button>
+              </header>
+              <div className="sub-modal-body">
+                <pre className="config-code" id="httpConfigCode" tabIndex={0} aria-label="HTTP 客户端配置代码"><code>{httpConfigText}</code></pre>
+                <p className="sub-modal-hint" id="httpConfigHint">{httpConfigHint}</p>
+              </div>
+              <footer className="sub-modal-actions">
+                <button className="page-action small is-primary" id="httpConfigCopyBtn" type="button" onClick={() => void copyEndpointConfig("http")}><Icon name="ic-tabler-copy-outline" /><span>复制</span></button>
+              </footer>
+            </section>
+          ) : null}
+
+          {subModal === "httpsConfig" ? (
+            <section className="app-modal settings-sub-modal sub-modal-config" id="subHttpsConfigModal" data-submodal-panel="httpsConfig" role="dialog" aria-modal="true" aria-labelledby="subHttpsConfigTitle" tabIndex={-1} ref={subPanelRef}>
+              <header className="sub-modal-head">
+                <div>
+                  <h2 className="sub-modal-title" id="subHttpsConfigTitle">HTTPS 客户端配置</h2>
+                  <p className="sub-modal-desc">粘贴到 AI 客户端的 MCP 配置中。请把 <code className="inline-code">&lt;访问令牌&gt;</code> 替换为 HTTPS 的「Bearer 访问令牌」；含真实令牌的配置请勿分享。</p>
+                </div>
+                <button className="modal-close-btn" type="button" aria-label="关闭 HTTPS 客户端配置" title="关闭 (Esc)" onClick={() => closeSubModal()}><Icon name="ic-tabler-x-outline" /></button>
+              </header>
+              <div className="sub-modal-body">
+                <pre className="config-code" id="httpsConfigCode" tabIndex={0} aria-label="HTTPS 客户端配置代码"><code>{httpsConfigText}</code></pre>
+                <p className="sub-modal-hint" id="httpsConfigHint">{httpsConfigHint}</p>
+              </div>
+              <footer className="sub-modal-actions">
+                <button className="page-action small is-primary" id="httpsConfigCopyBtn" type="button" onClick={() => void copyEndpointConfig("https")}><Icon name="ic-tabler-copy-outline" /><span>复制</span></button>
+              </footer>
+            </section>
+          ) : null}
+
           {subModal === "httpListen" || subModal === "httpsListen" ? (
             <section className={`app-modal settings-sub-modal sub-modal-listen`} id={subModal === "httpListen" ? "subHttpListenModal" : "subHttpsListenModal"} data-submodal-panel={subModal} role="dialog" aria-modal="true" aria-labelledby={subModal === "httpListen" ? "subHttpListenTitle" : "subHttpsListenTitle"} tabIndex={-1} ref={subPanelRef}>
               <header className="sub-modal-head">
@@ -1932,6 +2433,165 @@ export function SettingsModal({
           ) : null}
         </div>
       ) : null}
+      {vaultLocationOpen ? (
+        <div
+          className="settings-sub-backdrop"
+          id="vaultLocationBackdrop"
+          onMouseDown={(event) => {
+            event.stopPropagation();
+            if (event.target === event.currentTarget && !vaultLocationBusy) closeVaultLocation();
+          }}
+        >
+          <section
+            className="app-modal settings-sub-modal sub-modal-config vault-location-modal"
+            id="vaultLocationModal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="vaultLocationTitle"
+            aria-describedby="vaultLocationDesc"
+            tabIndex={-1}
+            ref={vaultLocationPanelRef}
+          >
+            <header className="sub-modal-head">
+              <div>
+                <h2 className="sub-modal-title" id="vaultLocationTitle">更改笔记库位置</h2>
+                <p className="sub-modal-desc" id="vaultLocationDesc">{vaultModalDescription}</p>
+              </div>
+              <button
+                className="modal-close-btn"
+                type="button"
+                aria-label="关闭更改笔记库位置"
+                title="关闭 (Esc)"
+                disabled={vaultLocationBusy}
+                onClick={() => closeVaultLocation()}
+              >
+                <Icon name="ic-tabler-x-outline" />
+              </button>
+            </header>
+            <div className="sub-modal-body vault-location-body">
+              <div className="vault-location-section">
+                <span className="vault-location-section-label">当前位置</span>
+                <div className="vault-location-current">
+                  <span className="vault-location-card-icon" aria-hidden="true">
+                    <Icon name="ic-tabler-folder-outline" />
+                  </span>
+                  <div className="vault-location-card-copy">
+                    <code className="vault-location-card-path" title={runtimeVaultPath}>
+                      {runtimeVaultPath || "示例工作区"}
+                    </code>
+                    <span className="vault-location-card-meta">
+                      共 {vaultNoteCount} 篇笔记 · 当前使用中
+                    </span>
+                  </div>
+                  <span className="vault-location-current-tag">当前</span>
+                </div>
+              </div>
+              <div className="vault-location-section">
+                <div className="vault-location-target-head">
+                  <span className="vault-location-section-label">新位置</span>
+                  <span className="vault-location-target-hint">{vaultTargetHint}</span>
+                </div>
+                <div className="vault-location-target">
+                  <span className="vault-location-card-icon" aria-hidden="true">
+                    <Icon name="ic-tabler-folder-open-outline" />
+                  </span>
+                  <div className="vault-location-card-copy">
+                    <code
+                      className={`vault-location-card-path${vaultLocationTarget ? "" : " is-placeholder"}`}
+                      title={vaultLocationTarget ?? undefined}
+                    >
+                      {vaultLocationTarget ?? "尚未选择文件夹"}
+                    </code>
+                    <span className="vault-location-card-meta">{vaultTargetMeta}</span>
+                  </div>
+                  <button
+                    className="page-action small"
+                    type="button"
+                    disabled={vaultLocationBusy || vaultLocationChecking}
+                    onClick={() => void chooseVaultLocationTarget()}
+                  >
+                    <Icon name="ic-tabler-folder-open-outline" />
+                    <span>选择文件夹…</span>
+                  </button>
+                </div>
+              </div>
+              {vaultTargetReady && vaultTargetKind === "new" ? (
+                <>
+                  <div className="vault-location-callout">
+                    <span className="vault-location-callout-icon" aria-hidden="true">
+                      <Icon name="ic-tabler-copy-outline" />
+                    </span>
+                    <div className="vault-location-callout-copy">
+                      <strong>将复制当前笔记库到新位置</strong>
+                      <span>
+                        复制笔记、附件与 <code className="inline-code">.vein</code> 配置，不复制可重建索引。成功后切换到新位置；原位置保留作备份，确认后可自行删除。
+                      </span>
+                    </div>
+                  </div>
+                  <ul className="vault-location-notes">
+                    <li>
+                      <Icon name="ic-tabler-repeat-outline" />
+                      <span>切换前会先保存当前修改，并重新连接索引与 AI 服务。</span>
+                    </li>
+                    <li>
+                      <Icon name="ic-tabler-shield-check-outline" />
+                      <span>目标非空且不是知脉笔记库时会拒绝并提示，不合并、不覆盖任何文件。</span>
+                    </li>
+                  </ul>
+                </>
+              ) : null}
+              {vaultTargetReady && vaultTargetKind === "existing" ? (
+                <>
+                  <div className="vault-location-callout">
+                    <span className="vault-location-callout-icon" aria-hidden="true">
+                      <Icon name="ic-tabler-repeat-outline" />
+                    </span>
+                    <div className="vault-location-callout-copy">
+                      <strong>直接切换到已有笔记库</strong>
+                      <span>不复制、不合并。当前笔记库保留原处，不会移动或删除。之后仍可切回原位置。</span>
+                    </div>
+                  </div>
+                  <ul className="vault-location-notes">
+                    <li>
+                      <Icon name="ic-tabler-repeat-outline" />
+                      <span>切换前会先保存当前修改，并重新连接索引与 AI 服务。</span>
+                    </li>
+                    <li>
+                      <Icon name="ic-tabler-shield-check-outline" />
+                      <span>目标非空且不是知脉笔记库时会拒绝并提示，不合并、不覆盖任何文件。</span>
+                    </li>
+                  </ul>
+                </>
+              ) : null}
+              {vaultLocationError || vaultTargetInvalidMessage ? (
+                <p className="vault-location-error" role="alert">
+                  <Icon name="ic-tabler-info-circle-outline" />
+                  <span>{vaultLocationError || vaultTargetInvalidMessage}</span>
+                </p>
+              ) : null}
+            </div>
+            <footer className="sub-modal-actions">
+              <button
+                className="page-action small"
+                type="button"
+                disabled={vaultLocationBusy}
+                onClick={() => closeVaultLocation()}
+              >
+                取消
+              </button>
+              <button
+                className="page-action small is-primary"
+                id="confirmVaultLocationBtn"
+                type="button"
+                disabled={!vaultTargetReady || vaultLocationBusy || vaultLocationChecking}
+                onClick={() => void confirmVaultLocationChange()}
+              >
+                <span>{vaultLocationBusy ? "正在切换…" : vaultActionLabel}</span>
+              </button>
+            </footer>
+          </section>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -1940,4 +2600,17 @@ function makeToken(): string {
   const bytes = new Uint8Array(24);
   crypto.getRandomValues(bytes);
   return `vein_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function vaultPathForDisplay(raw: string): string {
+  return raw
+    .replace(/^\\\\\?\\UNC\\/i, "\\\\")
+    .replace(/^\\\\\?\\/i, "")
+    .trim();
+}
+
+function comparableVaultPaths(left: string, right: string): boolean {
+  const normalize = (value: string) =>
+    vaultPathForDisplay(value).replace(/[\\/]+$/g, "").toLowerCase();
+  return normalize(left) === normalize(right);
 }

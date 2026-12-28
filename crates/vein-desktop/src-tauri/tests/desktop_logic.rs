@@ -875,7 +875,7 @@ fn settings_http_stdio_patrol_notifications_and_export_with_runtime() {
     // ---- stdio ----
     let mut note_clone = runtime.note().clone();
     let cfg = note_clone
-        .set_stdio_config(true, Some(McpWriteMode::CreateOnly))
+        .set_stdio_config(true, Some(McpWriteMode::CreateOnly), None)
         .unwrap();
     assert!(cfg.mcp.stdio.enabled);
     assert_eq!(cfg.mcp.stdio.mode, McpWriteMode::CreateOnly);
@@ -897,7 +897,6 @@ fn settings_http_stdio_patrol_notifications_and_export_with_runtime() {
     // ---- HTTP settings: failure keeps old state ----
     let mut http_form = HttpForm::from_settings(&runtime.settings().http);
     http_form.enabled = true;
-    http_form.http_enabled = true;
     http_form.bearer_token.clear();
     let candidate = apply_http_form(runtime.settings(), &http_form).unwrap();
     let err = try_update_settings(&mut runtime, candidate).unwrap_err();
@@ -920,7 +919,7 @@ fn settings_http_stdio_patrol_notifications_and_export_with_runtime() {
     assert!(http_form.bearer_token.starts_with("vein_"));
     let rotated = http_form.rotate_token();
     assert_ne!(rotated, "vein_");
-    http_form.write_enabled = false;
+    http_form.write_mode = "read-only".into();
     let candidate = apply_http_form(runtime.settings(), &http_form).unwrap();
     let effective = try_update_settings(&mut runtime, candidate).unwrap();
     assert!(effective.http.enabled);

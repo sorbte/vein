@@ -1,11 +1,14 @@
 mod common;
 
 use std::fs::{self, FileTimes};
+use std::sync::mpsc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
 use common::{basic_create_input, test_env};
 use vein_core::index::read_current_generation;
+use vein_core::lock::VaultLock;
 use vein_core::model::{
     Actor, CreateInput, FreshnessStatus, NoteKind, NoteStatus, TrustInput, TrustState, UpdateInput,
     WriteContext,
@@ -1137,5 +1140,93 @@ fn early_stop_bounds_index_drift_warnings_to_examined_candidates() {
                 && warning.contains("no longer effectively trusted")),
         "full examination should report stale trusted tail: {:?}",
         all_after.warnings
+    );
+}
+
+#[test]
+fn busy_index_returns_committed_snapshot_with_warning_instead_of_queueing() {
+    let env = test_env("UTC");
+    let note = &env.note;
+    let created = note
+        .create(
+            basic_create_input("Busy snapshot", "fallbacksnapshot initial body"),
+            Actor::Ai,
+        )
+        .unwrap();
+    let id = created.note.id.clone();
+    let search_untrusted = |query: &str| {
+        note.search(&SearchInput {
+            query: query.into(),
+            include_untrusted: true,
+            ..SearchInput::default()
+        })
+        .unwrap()
+    };
+    let initial = search_untrusted("fallbacksnapshot");
+    assert_eq!(initial.results.len(), 1);
+    assert!(
+        !initial
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("index update in progress"))
+    );
+
+    // Keep the index lock held by another thread while the Markdown commit
+    // succeeds. The refreshed text is not in the committed index yet.
+    let (acquired_tx, acquired_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let vault = env.vault.clone();
+    let holder = thread::spawn(move || {
+        let _guard = VaultLock::acquire_index(&vault, 1_000).unwrap();
+        acquired_tx.send(()).unwrap();
+        let _ = release_rx.recv_timeout(Duration::from_secs(10));
+    });
+    acquired_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("holder must acquire the index lock");
+    let revision = note.read_by_id(&id).unwrap().revision;
+    let updated = note
+        .update(
+            &id,
+            &revision,
+            UpdateInput {
+                body: Some("fallbacksnapshot freshlyreconciled body".into()),
+                ..UpdateInput::default()
+            },
+            &ctx_ai(),
+        )
+        .unwrap();
+    assert!(updated.index_deferred, "index refresh must defer");
+
+    let started = Instant::now();
+    let cached = search_untrusted("freshlyreconciled");
+    let elapsed = started.elapsed();
+    assert!(cached.results.is_empty(), "{:#?}", cached.results);
+    assert!(
+        cached
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("index update in progress")),
+        "stale snapshot must be disclosed: {:?}",
+        cached.warnings
+    );
+    assert!(
+        elapsed < Duration::from_millis(1_500),
+        "search queued behind the index lock: {elapsed:?}"
+    );
+    release_tx.send(()).unwrap();
+    holder.join().unwrap();
+
+    // With the lock free again the next search reconciles and sees the edit.
+    let fresh = search_untrusted("freshlyreconciled");
+    assert_eq!(fresh.results.len(), 1);
+    assert_eq!(fresh.results[0].id.as_deref(), Some(id.as_str()));
+    assert!(
+        !fresh
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("index update in progress")),
+        "{:?}",
+        fresh.warnings
     );
 }

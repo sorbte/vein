@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{Datelike, NaiveDateTime, Timelike};
 use serde::{Deserialize, Serialize};
+use vein_core::config::McpWriteMode;
 
 use crate::error::{Result, RuntimeError};
 
@@ -61,44 +62,117 @@ impl RuntimePaths {
 #[serde(default)]
 pub struct DesktopSettings {
     pub http: HttpSettings,
+    pub https: HttpsSettings,
     pub background: BackgroundSettings,
     pub ui: UiSettings,
 }
 
-/// Hand-written so nested settings (notably `HttpSettings::bearer_token`) are
-/// printed through their redacted `Debug` implementations.
+/// Hand-written so nested settings (notably bearer tokens and the TLS private
+/// key) are printed through their redacted `Debug` implementations.
 impl std::fmt::Debug for DesktopSettings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DesktopSettings")
             .field("http", &self.http)
+            .field("https", &self.https)
             .field("background", &self.background)
             .field("ui", &self.ui)
             .finish()
     }
 }
 
+/// Independently configured plain HTTP MCP endpoint.
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct HttpSettings {
-    /// Outer service master switch. When false, both protocol listeners are
-    /// stopped and all inner settings are retained but inactive.
+    /// Whether the plain HTTP endpoint is enabled (loopback bind only).
     pub enabled: bool,
-    /// Inner HTTP protocol switch (plain HTTP, loopback bind only).
-    pub http_enabled: bool,
-    /// Inner HTTPS protocol switch (TLS required).
-    pub https_enabled: bool,
-    /// HTTP protocol listening address and port (independent from HTTPS).
     pub bind_addr: String,
     pub port: u16,
-    /// HTTPS protocol listening address and port (independent from HTTP).
-    pub https_bind_addr: String,
-    pub https_port: u16,
-    /// Shared by both protocols.
+    /// Three-state mode consistent with the stdio MCP write mode; defaults to
+    /// read-only.
+    pub write_mode: McpWriteMode,
+    /// Compatibility mirror (`true` only for `ReadWrite`), normalized from
+    /// `write_mode` before validation and persistence.
     pub write_enabled: bool,
-    /// Shared by both protocols. Never logged or printed.
+    /// Whether permanent deletion is allowed. Only effective in `ReadWrite`
+    /// mode; every other mode normalizes this to `false` before validation
+    /// and persistence. Defaults to `false`.
+    pub allow_delete: bool,
+    /// Never logged or printed.
     pub bearer_token: Option<String>,
-    /// PEM certificate chain and private key entered in the TLS secondary
-    /// dialog. Kept only in the local per-user settings file (0600 on Unix).
+}
+
+/// Never print the raw bearer token in debug output/logs; show only whether a
+/// token is configured.
+impl std::fmt::Debug for HttpSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpSettings")
+            .field("enabled", &self.enabled)
+            .field("bind_addr", &self.bind_addr)
+            .field("port", &self.port)
+            .field("write_mode", &self.write_mode)
+            .field("write_enabled", &self.write_enabled)
+            .field("allow_delete", &self.allow_delete)
+            .field(
+                "bearer_token",
+                &self.bearer_token.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
+}
+
+impl Default for HttpSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bind_addr: DEFAULT_BIND_ADDR.to_string(),
+            port: DEFAULT_HTTP_PORT,
+            write_mode: McpWriteMode::ReadOnly,
+            write_enabled: false,
+            allow_delete: false,
+            bearer_token: None,
+        }
+    }
+}
+
+impl HttpSettings {
+    /// Keep the legacy `write_enabled` mirror consistent with `write_mode`.
+    pub fn normalize_write_enabled(&mut self) {
+        self.write_enabled = self.write_mode == McpWriteMode::ReadWrite;
+    }
+
+    /// Normalize the derived permission fields from `write_mode`: the legacy
+    /// mirror always follows it, and `allow_delete` is only retained for
+    /// `ReadWrite` (every other mode clears it so it can never be reactivated
+    /// implicitly by a later mode switch).
+    pub fn normalize_permissions(&mut self) {
+        self.normalize_write_enabled();
+        if self.write_mode != McpWriteMode::ReadWrite {
+            self.allow_delete = false;
+        }
+    }
+}
+
+/// Independently configured HTTPS MCP endpoint.
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct HttpsSettings {
+    /// Whether the HTTPS endpoint is enabled.
+    pub enabled: bool,
+    pub bind_addr: String,
+    pub port: u16,
+    pub write_mode: McpWriteMode,
+    /// Compatibility mirror (`true` only for `ReadWrite`), normalized from
+    /// `write_mode` before validation and persistence.
+    pub write_enabled: bool,
+    /// Whether permanent deletion is allowed. Only effective in `ReadWrite`
+    /// mode; every other mode normalizes this to `false` before validation
+    /// and persistence. Defaults to `false`.
+    pub allow_delete: bool,
+    /// Never logged or printed.
+    pub bearer_token: Option<String>,
+    /// PEM certificate chain and private key. Kept only in the local per-user
+    /// settings file (0600 on Unix).
     pub tls_cert_pem: Option<String>,
     pub tls_key_pem: Option<String>,
     /// True when the TLS pair was generated automatically for first use.
@@ -109,19 +183,17 @@ pub struct HttpSettings {
     pub tls_key_path: Option<String>,
 }
 
-/// Never print the raw bearer token in debug output/logs; show only whether a
-/// token is configured. Field access, serde and `PartialEq` are unchanged.
-impl std::fmt::Debug for HttpSettings {
+/// Never print raw bearer tokens or the TLS private key in debug output/logs;
+/// show only whether they are configured.
+impl std::fmt::Debug for HttpsSettings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HttpSettings")
+        f.debug_struct("HttpsSettings")
             .field("enabled", &self.enabled)
-            .field("http_enabled", &self.http_enabled)
-            .field("https_enabled", &self.https_enabled)
             .field("bind_addr", &self.bind_addr)
             .field("port", &self.port)
-            .field("https_bind_addr", &self.https_bind_addr)
-            .field("https_port", &self.https_port)
+            .field("write_mode", &self.write_mode)
             .field("write_enabled", &self.write_enabled)
+            .field("allow_delete", &self.allow_delete)
             .field(
                 "bearer_token",
                 &self.bearer_token.as_ref().map(|_| "<redacted>"),
@@ -138,23 +210,39 @@ impl std::fmt::Debug for HttpSettings {
     }
 }
 
-impl Default for HttpSettings {
+impl Default for HttpsSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            http_enabled: false,
-            https_enabled: false,
             bind_addr: DEFAULT_BIND_ADDR.to_string(),
-            port: DEFAULT_HTTP_PORT,
-            https_bind_addr: DEFAULT_BIND_ADDR.to_string(),
-            https_port: DEFAULT_HTTPS_PORT,
+            port: DEFAULT_HTTPS_PORT,
+            write_mode: McpWriteMode::ReadOnly,
             write_enabled: false,
+            allow_delete: false,
             bearer_token: None,
             tls_cert_pem: None,
             tls_key_pem: None,
             tls_auto_generated: false,
             tls_cert_path: None,
             tls_key_path: None,
+        }
+    }
+}
+
+impl HttpsSettings {
+    /// Keep the legacy `write_enabled` mirror consistent with `write_mode`.
+    pub fn normalize_write_enabled(&mut self) {
+        self.write_enabled = self.write_mode == McpWriteMode::ReadWrite;
+    }
+
+    /// Normalize the derived permission fields from `write_mode`: the legacy
+    /// mirror always follows it, and `allow_delete` is only retained for
+    /// `ReadWrite` (every other mode clears it so it can never be reactivated
+    /// implicitly by a later mode switch).
+    pub fn normalize_permissions(&mut self) {
+        self.normalize_write_enabled();
+        if self.write_mode != McpWriteMode::ReadWrite {
+            self.allow_delete = false;
         }
     }
 }
@@ -517,70 +605,81 @@ fn non_empty_trimmed(value: &Option<String>) -> Option<&str> {
         .filter(|text| !text.is_empty())
 }
 
-/// Validate HTTP settings. Error messages never contain the bearer token or
-/// any other credential value.
+fn validate_endpoint_common(
+    label: &str,
+    bind_addr: &str,
+    port: u16,
+    bearer_token: &Option<String>,
+) -> Result<()> {
+    if bind_addr.trim().is_empty() {
+        return Err(RuntimeError::new(format!(
+            "{label} 监听地址（bind_addr）不能为空"
+        )));
+    }
+    if port == 0 {
+        return Err(RuntimeError::new(format!("{label} 端口（port）必须大于 0")));
+    }
+    if non_empty_trimmed(bearer_token).is_none() {
+        return Err(RuntimeError::new(format!(
+            "启用 {label} 服务时必须设置非空的访问令牌（bearer_token）"
+        )));
+    }
+    Ok(())
+}
+
+/// Validate the plain HTTP endpoint. Error messages never contain the bearer
+/// token or any other credential value.
 pub fn validate_http_settings(http: &HttpSettings) -> Result<()> {
     if !http.enabled {
         return Ok(());
     }
-    let http_active = http.http_enabled;
-    let https_active = http.https_enabled;
-    if !http_active && !https_active {
-        // The outer service may stay configured while both protocols are off.
-        return Ok(());
-    }
-    if http_active {
-        if http.bind_addr.trim().is_empty() {
-            return Err(RuntimeError::new("HTTP 监听地址（bind_addr）不能为空"));
-        }
-        if !is_loopback_bind_addr(&http.bind_addr) {
-            return Err(RuntimeError::new(
-                "HTTP 明文协议仅支持本机监听地址（127.0.0.1 / localhost / ::1）；非本机访问请使用 HTTPS",
-            ));
-        }
-        if http.port == 0 {
-            return Err(RuntimeError::new("HTTP 端口（port）必须大于 0"));
-        }
-    }
-    if https_active {
-        if http.https_bind_addr.trim().is_empty() {
-            return Err(RuntimeError::new(
-                "HTTPS 监听地址（https_bind_addr）不能为空",
-            ));
-        }
-        if http.https_port == 0 {
-            return Err(RuntimeError::new("HTTPS 端口（https_port）必须大于 0"));
-        }
-        if !has_tls_material(http) {
-            return Err(RuntimeError::new(
-                "启用 HTTPS 前必须成对配置 TLS 公钥与私钥（tls_cert_pem 与 tls_key_pem）",
-            ));
-        }
-    }
-    if http_active
-        && https_active
-        && http.bind_addr.trim() == http.https_bind_addr.trim()
-        && http.port == http.https_port
-    {
+    validate_endpoint_common("HTTP", &http.bind_addr, http.port, &http.bearer_token)?;
+    if !is_loopback_bind_addr(&http.bind_addr) {
         return Err(RuntimeError::new(
-            "HTTP 与 HTTPS 不能使用相同的监听地址和端口",
-        ));
-    }
-    if non_empty_trimmed(&http.bearer_token).is_none() {
-        return Err(RuntimeError::new(
-            "启用本机 HTTP 服务时必须设置非空的访问令牌（bearer_token）",
+            "HTTP 明文协议仅支持本机监听地址（127.0.0.1 / localhost / ::1）；非本机访问请使用 HTTPS",
         ));
     }
     Ok(())
 }
 
-fn tls_pem(http: &HttpSettings) -> (bool, bool) {
-    let cert = http
+/// Validate the HTTPS endpoint. Error messages never contain the bearer token
+/// or any TLS private-key material.
+pub fn validate_https_settings(https: &HttpsSettings) -> Result<()> {
+    if !https.enabled {
+        return Ok(());
+    }
+    validate_endpoint_common("HTTPS", &https.bind_addr, https.port, &https.bearer_token)?;
+    if !has_tls_material(https) {
+        return Err(RuntimeError::new(
+            "启用 HTTPS 前必须成对配置 TLS 公钥与私钥（tls_cert_pem 与 tls_key_pem）",
+        ));
+    }
+    Ok(())
+}
+
+/// Validate both independent endpoints and the shared-listener constraints.
+pub fn validate_http_endpoints(http: &HttpSettings, https: &HttpsSettings) -> Result<()> {
+    validate_http_settings(http)?;
+    validate_https_settings(https)?;
+    if http.enabled
+        && https.enabled
+        && http.bind_addr.trim() == https.bind_addr.trim()
+        && http.port == https.port
+    {
+        return Err(RuntimeError::new(
+            "HTTP 与 HTTPS 不能使用相同的监听地址和端口",
+        ));
+    }
+    Ok(())
+}
+
+fn tls_pem(https: &HttpsSettings) -> (bool, bool) {
+    let cert = https
         .tls_cert_pem
         .as_deref()
         .map(str::trim)
         .is_some_and(|text| !text.is_empty());
-    let key = http
+    let key = https
         .tls_key_pem
         .as_deref()
         .map(str::trim)
@@ -588,13 +687,13 @@ fn tls_pem(http: &HttpSettings) -> (bool, bool) {
     (cert, key)
 }
 
-fn tls_paths(http: &HttpSettings) -> (bool, bool) {
-    let cert = http
+fn tls_paths(https: &HttpsSettings) -> (bool, bool) {
+    let cert = https
         .tls_cert_path
         .as_deref()
         .map(str::trim)
         .is_some_and(|text| !text.is_empty());
-    let key = http
+    let key = https
         .tls_key_path
         .as_deref()
         .map(str::trim)
@@ -602,10 +701,26 @@ fn tls_paths(http: &HttpSettings) -> (bool, bool) {
     (cert, key)
 }
 
-pub(crate) fn has_tls_material(http: &HttpSettings) -> bool {
-    let (pem_cert, pem_key) = tls_pem(http);
-    let (path_cert, path_key) = tls_paths(http);
+pub(crate) fn has_tls_material(https: &HttpsSettings) -> bool {
+    let (pem_cert, pem_key) = tls_pem(https);
+    let (path_cert, path_key) = tls_paths(https);
     (pem_cert && pem_key) || (path_cert && path_key)
+}
+
+/// True when any TLS field is present (including a broken half pair). Used to
+/// distinguish "no material yet, auto-generate a self-signed pair" from a
+/// partial configuration, which must be rejected instead of overwritten.
+pub(crate) fn has_any_tls_material(https: &HttpsSettings) -> bool {
+    let present = |value: &Option<String>| {
+        value
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|text| !text.is_empty())
+    };
+    present(&https.tls_cert_pem)
+        || present(&https.tls_key_pem)
+        || present(&https.tls_cert_path)
+        || present(&https.tls_key_path)
 }
 
 /// Generate a local self-signed TLS certificate (public certificate chain PEM
@@ -648,7 +763,7 @@ pub fn validate_schedule(schedule: &PatrolSchedule) -> Result<()> {
 }
 
 pub fn validate_settings(settings: &DesktopSettings) -> Result<()> {
-    validate_http_settings(&settings.http)?;
+    validate_http_endpoints(&settings.http, &settings.https)?;
     validate_schedule(&settings.background.patrol.schedule)?;
     let graph_max_nodes = settings.ui.graph_max_nodes;
     if !(GRAPH_MAX_NODES_MIN..=GRAPH_MAX_NODES_MAX).contains(&graph_max_nodes) {
@@ -764,13 +879,23 @@ static BACKGROUND_SCHEMA: Schema = Schema {
 static HTTP_SCHEMA: Schema = Schema {
     fields: &[
         ("enabled", None),
-        ("http_enabled", None),
-        ("https_enabled", None),
         ("bind_addr", None),
         ("port", None),
-        ("https_bind_addr", None),
-        ("https_port", None),
+        ("write_mode", None),
         ("write_enabled", None),
+        ("allow_delete", None),
+        ("bearer_token", None),
+    ],
+};
+
+static HTTPS_SCHEMA: Schema = Schema {
+    fields: &[
+        ("enabled", None),
+        ("bind_addr", None),
+        ("port", None),
+        ("write_mode", None),
+        ("write_enabled", None),
+        ("allow_delete", None),
         ("bearer_token", None),
         ("tls_cert_pem", None),
         ("tls_key_pem", None),
@@ -806,6 +931,7 @@ static UI_SCHEMA: Schema = Schema {
 static SETTINGS_SCHEMA: Schema = Schema {
     fields: &[
         ("http", Some(&HTTP_SCHEMA)),
+        ("https", Some(&HTTPS_SCHEMA)),
         ("background", Some(&BACKGROUND_SCHEMA)),
         ("ui", Some(&UI_SCHEMA)),
     ],
@@ -840,6 +966,14 @@ fn insert_string_option(table: &mut toml::Table, key: &str, value: &Option<Strin
     }
 }
 
+fn write_mode_str(mode: McpWriteMode) -> &'static str {
+    match mode {
+        McpWriteMode::ReadOnly => "read-only",
+        McpWriteMode::CreateOnly => "create-only",
+        McpWriteMode::ReadWrite => "read-write",
+    }
+}
+
 fn settings_to_table(settings: &DesktopSettings) -> toml::Table {
     let mut root = toml::Table::new();
 
@@ -847,14 +981,6 @@ fn settings_to_table(settings: &DesktopSettings) -> toml::Table {
     http.insert(
         "enabled".to_string(),
         toml::Value::Boolean(settings.http.enabled),
-    );
-    http.insert(
-        "http_enabled".to_string(),
-        toml::Value::Boolean(settings.http.http_enabled),
-    );
-    http.insert(
-        "https_enabled".to_string(),
-        toml::Value::Boolean(settings.http.https_enabled),
     );
     http.insert(
         "bind_addr".to_string(),
@@ -865,27 +991,59 @@ fn settings_to_table(settings: &DesktopSettings) -> toml::Table {
         toml::Value::Integer(i64::from(settings.http.port)),
     );
     http.insert(
-        "https_bind_addr".to_string(),
-        toml::Value::String(settings.http.https_bind_addr.clone()),
-    );
-    http.insert(
-        "https_port".to_string(),
-        toml::Value::Integer(i64::from(settings.http.https_port)),
+        "write_mode".to_string(),
+        toml::Value::String(write_mode_str(settings.http.write_mode).to_string()),
     );
     http.insert(
         "write_enabled".to_string(),
-        toml::Value::Boolean(settings.http.write_enabled),
+        toml::Value::Boolean(settings.http.write_mode == McpWriteMode::ReadWrite),
+    );
+    http.insert(
+        "allow_delete".to_string(),
+        toml::Value::Boolean(
+            settings.http.write_mode == McpWriteMode::ReadWrite && settings.http.allow_delete,
+        ),
     );
     insert_string_option(&mut http, "bearer_token", &settings.http.bearer_token);
-    insert_string_option(&mut http, "tls_cert_pem", &settings.http.tls_cert_pem);
-    insert_string_option(&mut http, "tls_key_pem", &settings.http.tls_key_pem);
-    http.insert(
-        "tls_auto_generated".to_string(),
-        toml::Value::Boolean(settings.http.tls_auto_generated),
-    );
-    insert_string_option(&mut http, "tls_cert_path", &settings.http.tls_cert_path);
-    insert_string_option(&mut http, "tls_key_path", &settings.http.tls_key_path);
     root.insert("http".to_string(), toml::Value::Table(http));
+
+    let mut https = toml::Table::new();
+    https.insert(
+        "enabled".to_string(),
+        toml::Value::Boolean(settings.https.enabled),
+    );
+    https.insert(
+        "bind_addr".to_string(),
+        toml::Value::String(settings.https.bind_addr.clone()),
+    );
+    https.insert(
+        "port".to_string(),
+        toml::Value::Integer(i64::from(settings.https.port)),
+    );
+    https.insert(
+        "write_mode".to_string(),
+        toml::Value::String(write_mode_str(settings.https.write_mode).to_string()),
+    );
+    https.insert(
+        "write_enabled".to_string(),
+        toml::Value::Boolean(settings.https.write_mode == McpWriteMode::ReadWrite),
+    );
+    https.insert(
+        "allow_delete".to_string(),
+        toml::Value::Boolean(
+            settings.https.write_mode == McpWriteMode::ReadWrite && settings.https.allow_delete,
+        ),
+    );
+    insert_string_option(&mut https, "bearer_token", &settings.https.bearer_token);
+    insert_string_option(&mut https, "tls_cert_pem", &settings.https.tls_cert_pem);
+    insert_string_option(&mut https, "tls_key_pem", &settings.https.tls_key_pem);
+    https.insert(
+        "tls_auto_generated".to_string(),
+        toml::Value::Boolean(settings.https.tls_auto_generated),
+    );
+    insert_string_option(&mut https, "tls_cert_path", &settings.https.tls_cert_path);
+    insert_string_option(&mut https, "tls_key_path", &settings.https.tls_key_path);
+    root.insert("https".to_string(), toml::Value::Table(https));
 
     let mut scope = toml::Table::new();
     scope.insert(
@@ -1025,7 +1183,8 @@ fn settings_to_table(settings: &DesktopSettings) -> toml::Table {
 
 /// Load local desktop settings. A missing file yields defaults. Parse errors
 /// report only the TOML message (never the file excerpt, which could contain a
-/// bearer token).
+/// bearer token). Legacy shared `[http]` files are migrated in memory only;
+/// the next save writes the split `[http]` / `[https]` document.
 pub(crate) fn load_settings(config_dir: &Path) -> Result<(DesktopSettings, toml::Table)> {
     let path = config_dir.join(SETTINGS_FILE_NAME);
     let bytes = match fs::read(&path) {
@@ -1053,77 +1212,250 @@ pub(crate) fn load_settings(config_dir: &Path) -> Result<(DesktopSettings, toml:
             err.message()
         ))
     })?;
-    let mut settings: DesktopSettings =
-        table.clone().try_into().map_err(|err: toml::de::Error| {
-            RuntimeError::new(format!(
-                "解析本机配置文件失败（{}）：{}",
-                path.display(),
-                err.message()
-            ))
-        })?;
-    migrate_loaded_http_settings(&mut settings, &table);
+    let mut normalized = table.clone();
+    if let Err(message) = migrate_legacy_http_config(&mut normalized) {
+        return Err(RuntimeError::new(format!(
+            "解析本机配置文件失败（{}）：{message}",
+            path.display()
+        )));
+    }
+    let mut settings: DesktopSettings = normalized.try_into().map_err(|err: toml::de::Error| {
+        RuntimeError::new(format!(
+            "解析本机配置文件失败（{}）：{}",
+            path.display(),
+            err.message()
+        ))
+    })?;
+    // Legacy file-path TLS material is read into PEM when possible. Unreadable
+    // paths stay in place for diagnostics; startup reports a readable error.
+    migrate_loaded_https_tls_paths(&mut settings.https);
+    settings.http.normalize_permissions();
+    settings.https.normalize_permissions();
     Ok((settings, table))
 }
 
-/// Upgrade r27 single-listener configuration into the r28 master + HTTP /
-/// HTTPS shape without losing the old behavior. Legacy TLS path files are read
-/// into PEM fields when possible; unreadable paths remain for diagnostics.
-fn migrate_loaded_http_settings(settings: &mut DesktopSettings, raw: &toml::Table) {
-    let raw_http = raw.get("http").and_then(toml::Value::as_table);
-    let has_proto_flags = raw_http.is_some_and(|http| {
-        http.contains_key("http_enabled") || http.contains_key("https_enabled")
-    });
-    let legacy_has_tls = raw_http.is_some_and(|http| {
-        [
-            "tls_cert_path",
-            "tls_key_path",
-            "tls_cert_pem",
-            "tls_key_pem",
-        ]
-        .iter()
-        .any(|key| {
-            http.get(*key)
-                .and_then(toml::Value::as_str)
-                .is_some_and(|value| !value.trim().is_empty())
-        })
-    });
-    let (pem_cert, pem_key) = tls_pem(&settings.http);
-    if !(pem_cert && pem_key) {
-        let (path_cert, path_key) = tls_paths(&settings.http);
-        if path_cert && path_key {
-            let cert = settings
-                .http
-                .tls_cert_path
-                .as_deref()
-                .and_then(|path| fs::read_to_string(Path::new(path.trim())).ok());
-            let key = settings
-                .http
-                .tls_key_path
-                .as_deref()
-                .and_then(|path| fs::read_to_string(Path::new(path.trim())).ok());
-            if let (Some(cert), Some(key)) = (cert, key)
-                && !cert.trim().is_empty()
-                && !key.trim().is_empty()
-            {
-                settings.http.tls_cert_pem = Some(cert);
-                settings.http.tls_key_pem = Some(key);
-                settings.http.tls_cert_path = None;
-                settings.http.tls_key_path = None;
-            }
+/// Legacy keys that only existed on the old shared `[http]` table. They are
+/// consumed during migration and removed from `[http]` on the next save.
+const LEGACY_HTTP_KEYS: [&str; 10] = [
+    "http_enabled",
+    "https_enabled",
+    "https_bind_addr",
+    "https_port",
+    "tls_cert_pem",
+    "tls_key_pem",
+    "tls_auto_generated",
+    "tls_cert_path",
+    "tls_key_path",
+    "allow_remote_without_tls",
+];
+
+/// Shape of the previous shared `[http]` table (r28) and the older r27
+/// single-listener table. Used only while migrating legacy files.
+#[derive(Deserialize)]
+#[serde(default)]
+struct LegacyHttpSettings {
+    enabled: bool,
+    http_enabled: Option<bool>,
+    https_enabled: Option<bool>,
+    bind_addr: String,
+    port: u16,
+    https_bind_addr: Option<String>,
+    https_port: Option<u16>,
+    write_mode: Option<McpWriteMode>,
+    write_enabled: Option<bool>,
+    bearer_token: Option<String>,
+    tls_cert_pem: Option<String>,
+    tls_key_pem: Option<String>,
+    tls_auto_generated: bool,
+    tls_cert_path: Option<String>,
+    tls_key_path: Option<String>,
+}
+
+impl Default for LegacyHttpSettings {
+    fn default() -> Self {
+        let http = HttpSettings::default();
+        Self {
+            enabled: false,
+            http_enabled: None,
+            https_enabled: None,
+            bind_addr: http.bind_addr,
+            port: http.port,
+            https_bind_addr: None,
+            https_port: None,
+            write_mode: None,
+            write_enabled: None,
+            bearer_token: None,
+            tls_cert_pem: None,
+            tls_key_pem: None,
+            tls_auto_generated: false,
+            tls_cert_path: None,
+            tls_key_path: None,
         }
     }
-    if !has_proto_flags && settings.http.enabled {
-        let tls_active = legacy_has_tls || has_tls_material(&settings.http);
-        settings.http.https_enabled = tls_active;
-        settings.http.http_enabled = !tls_active;
-        if tls_active {
-            if !raw_http.is_some_and(|http| http.contains_key("https_bind_addr")) {
-                settings.http.https_bind_addr = settings.http.bind_addr.clone();
-            }
-            if !raw_http.is_some_and(|http| http.contains_key("https_port")) {
-                settings.http.https_port = settings.http.port;
-            }
+}
+
+/// New documents always contain both `[http]` and `[https]`. An existing
+/// `[http]` table without `[https]` therefore predates the split and is
+/// migrated in memory before deserialization.
+fn is_legacy_http_config(table: &toml::Table) -> bool {
+    !table.contains_key("https") && matches!(table.get("http"), Some(toml::Value::Table(_)))
+}
+
+/// Normalize a legacy shared `[http]` table into the split `[http]` +
+/// `[https]` shape before deserializing `DesktopSettings`. Unknown fields stay
+/// on the original table (and therefore in `[http]`); the next save removes
+/// the legacy keys.
+fn migrate_legacy_http_config(table: &mut toml::Table) -> std::result::Result<(), String> {
+    if !is_legacy_http_config(table) {
+        return Ok(());
+    }
+    let old_http = match table.get("http") {
+        Some(toml::Value::Table(http)) => http.clone(),
+        _ => return Ok(()),
+    };
+    let legacy: LegacyHttpSettings = toml::Value::Table(old_http.clone())
+        .try_into()
+        .map_err(|err: toml::de::Error| err.message().to_string())?;
+
+    let has_proto_flags = legacy.http_enabled.is_some() || legacy.https_enabled.is_some();
+    let legacy_has_tls = [
+        "tls_cert_path",
+        "tls_key_path",
+        "tls_cert_pem",
+        "tls_key_pem",
+    ]
+    .iter()
+    .any(|key| {
+        old_http
+            .get(*key)
+            .and_then(toml::Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty())
+    });
+    let (http_enabled, https_enabled) = if has_proto_flags {
+        (
+            legacy.enabled && legacy.http_enabled.unwrap_or(false),
+            legacy.enabled && legacy.https_enabled.unwrap_or(false),
+        )
+    } else if legacy.enabled {
+        // r27 had a single listener: TLS material meant HTTPS, otherwise HTTP.
+        (!legacy_has_tls, legacy_has_tls)
+    } else {
+        (false, false)
+    };
+
+    // The old shared mode is copied to both endpoints. An older binary can
+    // turn writes off by rewriting only `write_enabled=false` while leaving a
+    // stale `write_mode="read-write"` behind, so that pair fails closed to
+    // read-only. Otherwise an explicit `write_mode` wins; without it, the
+    // legacy boolean maps true => ReadWrite, false/absent => ReadOnly.
+    let write_mode = match (legacy.write_mode, legacy.write_enabled) {
+        (Some(McpWriteMode::ReadWrite), Some(false)) => McpWriteMode::ReadOnly,
+        (Some(mode), _) => mode,
+        (None, Some(true)) => McpWriteMode::ReadWrite,
+        (None, _) => McpWriteMode::ReadOnly,
+    };
+    let mirror = write_mode == McpWriteMode::ReadWrite;
+    let https_bind_addr = legacy
+        .https_bind_addr
+        .clone()
+        .unwrap_or_else(|| legacy.bind_addr.clone());
+    let https_port = legacy.https_port.unwrap_or(legacy.port);
+    let mode_text = write_mode_str(write_mode).to_string();
+
+    let mut http = old_http;
+    for key in LEGACY_HTTP_KEYS {
+        http.remove(key);
+    }
+    http.insert("enabled".to_string(), toml::Value::Boolean(http_enabled));
+    http.insert(
+        "bind_addr".to_string(),
+        toml::Value::String(legacy.bind_addr),
+    );
+    http.insert(
+        "port".to_string(),
+        toml::Value::Integer(i64::from(legacy.port)),
+    );
+    http.insert(
+        "write_mode".to_string(),
+        toml::Value::String(mode_text.clone()),
+    );
+    http.insert("write_enabled".to_string(), toml::Value::Boolean(mirror));
+    // The shared legacy table had no per-endpoint delete permission; never
+    // inherit a hand-edited or newer key into migrated endpoints.
+    http.insert("allow_delete".to_string(), toml::Value::Boolean(false));
+    if let Some(token) = &legacy.bearer_token {
+        http.insert(
+            "bearer_token".to_string(),
+            toml::Value::String(token.clone()),
+        );
+    }
+
+    let mut https = toml::Table::new();
+    https.insert("enabled".to_string(), toml::Value::Boolean(https_enabled));
+    https.insert(
+        "bind_addr".to_string(),
+        toml::Value::String(https_bind_addr),
+    );
+    https.insert(
+        "port".to_string(),
+        toml::Value::Integer(i64::from(https_port)),
+    );
+    https.insert("write_mode".to_string(), toml::Value::String(mode_text));
+    https.insert("write_enabled".to_string(), toml::Value::Boolean(mirror));
+    https.insert("allow_delete".to_string(), toml::Value::Boolean(false));
+    if let Some(token) = &legacy.bearer_token {
+        https.insert(
+            "bearer_token".to_string(),
+            toml::Value::String(token.clone()),
+        );
+    }
+    for (key, value) in [
+        ("tls_cert_pem", legacy.tls_cert_pem),
+        ("tls_key_pem", legacy.tls_key_pem),
+        ("tls_cert_path", legacy.tls_cert_path),
+        ("tls_key_path", legacy.tls_key_path),
+    ] {
+        if let Some(value) = value {
+            https.insert(key.to_string(), toml::Value::String(value));
         }
+    }
+    if legacy.tls_auto_generated {
+        https.insert("tls_auto_generated".to_string(), toml::Value::Boolean(true));
+    }
+
+    table.insert("http".to_string(), toml::Value::Table(http));
+    table.insert("https".to_string(), toml::Value::Table(https));
+    Ok(())
+}
+
+/// Read legacy file-path TLS material into PEM fields when possible, clearing
+/// the paths. Unreadable paths remain for diagnostics (startup then reports a
+/// readable error instead of silently discarding the configuration).
+fn migrate_loaded_https_tls_paths(https: &mut HttpsSettings) {
+    let (pem_cert, pem_key) = tls_pem(https);
+    if pem_cert && pem_key {
+        return;
+    }
+    let (path_cert, path_key) = tls_paths(https);
+    if !(path_cert && path_key) {
+        return;
+    }
+    let cert = https
+        .tls_cert_path
+        .as_deref()
+        .and_then(|path| fs::read_to_string(Path::new(path.trim())).ok());
+    let key = https
+        .tls_key_path
+        .as_deref()
+        .and_then(|path| fs::read_to_string(Path::new(path.trim())).ok());
+    if let (Some(cert), Some(key)) = (cert, key)
+        && !cert.trim().is_empty()
+        && !key.trim().is_empty()
+    {
+        https.tls_cert_pem = Some(cert);
+        https.tls_key_pem = Some(key);
+        https.tls_cert_path = None;
+        https.tls_key_path = None;
     }
 }
 
@@ -1160,7 +1492,9 @@ fn remove_retired_ui_keys(table: &mut toml::Table) {
 
 fn remove_retired_http_keys(table: &mut toml::Table) {
     if let Some(toml::Value::Table(http)) = table.get_mut("http") {
-        http.remove("allow_remote_without_tls");
+        for key in LEGACY_HTTP_KEYS {
+            http.remove(key);
+        }
     }
 }
 
@@ -1173,20 +1507,31 @@ mod tests {
     }
 
     #[test]
-    fn debug_output_redacts_bearer_token_and_private_key() {
-        let token = "debug-output-secret-bearer-token-0123456789";
+    fn debug_output_redacts_bearer_tokens_and_private_key() {
+        let http_token = "debug-output-http-token-0123456789";
+        let https_token = "debug-output-https-token-9876543210";
         let key = "SECRET-PRIVATE-KEY-BODY";
         let mut settings = DesktopSettings::default();
         settings.http.enabled = true;
-        settings.http.bearer_token = Some(token.to_string());
-        settings.http.tls_cert_pem = Some("CERT".into());
-        settings.http.tls_key_pem = Some(key.to_string());
+        settings.http.bearer_token = Some(http_token.to_string());
+        settings.https.enabled = true;
+        settings.https.bearer_token = Some(https_token.to_string());
+        settings.https.tls_cert_pem = Some("CERT".into());
+        settings.https.tls_key_pem = Some(key.to_string());
         for rendered in [
             format!("{:?}", settings.http),
+            format!("{:?}", settings.https),
             format!("{:?}", settings),
             format!("{settings:#?}"),
         ] {
-            assert!(!rendered.contains(token), "token leaked: {rendered}");
+            assert!(
+                !rendered.contains(http_token),
+                "HTTP token leaked: {rendered}"
+            );
+            assert!(
+                !rendered.contains(https_token),
+                "HTTPS token leaked: {rendered}"
+            );
             assert!(!rendered.contains(key), "private key leaked: {rendered}");
             assert!(
                 rendered.contains("<redacted>"),
@@ -1199,16 +1544,24 @@ mod tests {
     fn defaults_and_new_schedule_contract() {
         let settings = DesktopSettings::default();
         assert!(!settings.http.enabled);
-        assert!(!settings.http.http_enabled);
-        assert!(!settings.http.https_enabled);
         assert_eq!(settings.http.bind_addr, "127.0.0.1");
         assert_eq!(settings.http.port, 8790);
-        assert_eq!(settings.http.https_bind_addr, "127.0.0.1");
-        assert_eq!(settings.http.https_port, 8843);
+        assert_eq!(settings.http.write_mode, McpWriteMode::ReadOnly);
         assert!(!settings.http.write_enabled);
+        assert!(!settings.http.allow_delete);
         assert!(settings.http.bearer_token.is_none());
-        assert!(settings.http.tls_cert_pem.is_none());
-        assert!(settings.http.tls_key_pem.is_none());
+        assert!(!settings.https.enabled);
+        assert_eq!(settings.https.bind_addr, "127.0.0.1");
+        assert_eq!(settings.https.port, 8843);
+        assert_eq!(settings.https.write_mode, McpWriteMode::ReadOnly);
+        assert!(!settings.https.write_enabled);
+        assert!(!settings.https.allow_delete);
+        assert!(settings.https.bearer_token.is_none());
+        assert!(settings.https.tls_cert_pem.is_none());
+        assert!(settings.https.tls_key_pem.is_none());
+        assert!(!settings.https.tls_auto_generated);
+        assert!(settings.https.tls_cert_path.is_none());
+        assert!(settings.https.tls_key_path.is_none());
         assert_eq!(
             settings.background.patrol.schedule,
             PatrolSchedule::Cron {
@@ -1219,6 +1572,151 @@ mod tests {
         assert!(settings.background.in_app_notifications);
         assert_eq!(settings.ui.theme, "light");
         assert_eq!(settings.ui.graph_max_nodes, 200);
+        assert!(format!("{:?}", settings.http).contains("allow_delete"));
+        assert!(format!("{:?}", settings.https).contains("allow_delete"));
+    }
+
+    #[test]
+    fn allow_delete_defaults_false_and_roundtrips_for_read_write() {
+        let defaults = DesktopSettings::default();
+        assert!(!defaults.http.allow_delete);
+        assert!(!defaults.https.allow_delete);
+
+        // JSON without the new key defaults to false instead of failing.
+        let parsed_http: HttpSettings =
+            serde_json::from_str(r#"{"write_mode":"read-write"}"#).unwrap();
+        let parsed_https: HttpsSettings =
+            serde_json::from_str(r#"{"write_mode":"read-write"}"#).unwrap();
+        assert!(!parsed_http.allow_delete);
+        assert!(!parsed_https.allow_delete);
+
+        // Older split settings without `allow_delete` load as false and are
+        // not rewritten until the next save.
+        let dir = temp_dir();
+        let path = dir.path().join(SETTINGS_FILE_NAME);
+        fs::write(
+            &path,
+            "[http]\nenabled = false\nwrite_mode = \"read-write\"\n[https]\nenabled = false\nwrite_mode = \"read-write\"\n",
+        )
+        .unwrap();
+        let (mut settings, mut raw) = load_settings(dir.path()).unwrap();
+        assert!(!settings.http.allow_delete);
+        assert!(!settings.https.allow_delete);
+        assert!(validate_settings(&settings).is_ok());
+        assert!(raw["http"].get("allow_delete").is_none());
+        assert!(raw["https"].get("allow_delete").is_none());
+
+        // Read-write + explicit opt-in persists and reloads per endpoint.
+        settings.http.write_mode = McpWriteMode::ReadWrite;
+        settings.http.allow_delete = true;
+        settings.https.write_mode = McpWriteMode::ReadWrite;
+        settings.https.allow_delete = false;
+        settings.http.normalize_permissions();
+        settings.https.normalize_permissions();
+        save_settings(dir.path(), &mut raw, &settings).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("allow_delete = true"), "{text}");
+        assert!(text.contains("allow_delete = false"), "{text}");
+        assert_eq!(raw["http"]["allow_delete"].as_bool(), Some(true));
+        assert_eq!(raw["https"]["allow_delete"].as_bool(), Some(false));
+        let (reloaded, _) = load_settings(dir.path()).unwrap();
+        assert_eq!(reloaded, settings);
+        assert!(reloaded.http.allow_delete);
+        assert!(!reloaded.https.allow_delete);
+
+        // The two endpoints are independent: HTTPS can be opted in alone.
+        let mut https_only = reloaded;
+        https_only.http.allow_delete = false;
+        https_only.https.allow_delete = true;
+        save_settings(dir.path(), &mut raw, &https_only).unwrap();
+        let (reloaded, _) = load_settings(dir.path()).unwrap();
+        assert!(!reloaded.http.allow_delete);
+        assert!(reloaded.https.allow_delete);
+    }
+
+    #[test]
+    fn allow_delete_is_cleared_outside_read_write_on_load_save_and_normalize() {
+        let dir = temp_dir();
+        let path = dir.path().join(SETTINGS_FILE_NAME);
+        fs::write(
+            &path,
+            "[http]\nwrite_mode = \"read-only\"\nallow_delete = true\n[https]\nwrite_mode = \"create-only\"\nallow_delete = true\n",
+        )
+        .unwrap();
+        let (mut settings, mut raw) = load_settings(dir.path()).unwrap();
+        assert!(!settings.http.allow_delete);
+        assert!(!settings.https.allow_delete);
+        assert!(
+            raw["http"]
+                .get("allow_delete")
+                .and_then(toml::Value::as_bool)
+                == Some(true),
+            "loading alone must not rewrite the document"
+        );
+
+        // Persisting always writes the effective value, even if the caller
+        // hands over stale dormant permissions without normalizing first.
+        settings.http.allow_delete = true;
+        settings.https.allow_delete = true;
+        save_settings(dir.path(), &mut raw, &settings).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("allow_delete = true"), "{text}");
+        assert_eq!(raw["http"]["allow_delete"].as_bool(), Some(false));
+        assert_eq!(raw["https"]["allow_delete"].as_bool(), Some(false));
+        let (reloaded, _) = load_settings(dir.path()).unwrap();
+        assert!(!reloaded.http.allow_delete);
+        assert!(!reloaded.https.allow_delete);
+
+        // normalize_permissions keeps the opt-in only in read-write mode and
+        // always synchronizes the legacy mirror.
+        for mode in [McpWriteMode::ReadOnly, McpWriteMode::CreateOnly] {
+            let mut http = HttpSettings {
+                write_mode: mode,
+                write_enabled: true,
+                allow_delete: true,
+                ..HttpSettings::default()
+            };
+            http.normalize_permissions();
+            assert!(!http.allow_delete, "{mode:?}");
+            assert!(!http.write_enabled, "{mode:?}");
+            let mut https = HttpsSettings {
+                write_mode: mode,
+                write_enabled: true,
+                allow_delete: true,
+                ..HttpsSettings::default()
+            };
+            https.normalize_permissions();
+            assert!(!https.allow_delete, "{mode:?}");
+            assert!(!https.write_enabled, "{mode:?}");
+        }
+        let mut http = HttpSettings {
+            write_mode: McpWriteMode::ReadWrite,
+            write_enabled: false,
+            allow_delete: true,
+            ..HttpSettings::default()
+        };
+        http.normalize_permissions();
+        assert!(http.allow_delete);
+        assert!(http.write_enabled);
+        let mut https = HttpsSettings {
+            write_mode: McpWriteMode::ReadWrite,
+            write_enabled: false,
+            allow_delete: true,
+            ..HttpsSettings::default()
+        };
+        https.normalize_permissions();
+        assert!(https.allow_delete);
+        assert!(https.write_enabled);
+
+        // The legacy helper remains available for old callers/tests.
+        let mut legacy = HttpSettings {
+            write_mode: McpWriteMode::CreateOnly,
+            write_enabled: true,
+            allow_delete: false,
+            ..HttpSettings::default()
+        };
+        legacy.normalize_write_enabled();
+        assert!(!legacy.write_enabled);
     }
 
     #[test]
@@ -1294,36 +1792,77 @@ mod tests {
     }
 
     #[test]
-    fn save_and_load_roundtrip_preserves_unknown_fields_and_drops_retired() {
+    fn new_structure_roundtrip_preserves_unknown_fields_and_splits_tables() {
         let dir = temp_dir();
         let path = dir.path().join(SETTINGS_FILE_NAME);
         fs::write(
             &path,
-            "custom_top = 1\n[http]\nenabled = false\nallow_remote_without_tls = true\nunknown_http = \"keep\"\n[ui]\npinned_ids = [\"old\"]\ncustom_ui = 2\n",
+            "custom_top = 1\n[http]\nenabled = false\nunknown_http = \"keep\"\n[https]\nenabled = false\nunknown_https = \"keep-https\"\n[ui]\npinned_ids = [\"old\"]\ncustom_ui = 2\n",
         )
         .unwrap();
         let (mut settings, mut raw) = load_settings(dir.path()).unwrap();
         assert!(!settings.http.enabled);
+        assert!(!settings.https.enabled);
+        assert_eq!(raw["http"]["unknown_http"].as_str(), Some("keep"));
+        assert_eq!(raw["https"]["unknown_https"].as_str(), Some("keep-https"));
         settings.http.enabled = true;
-        settings.http.http_enabled = true;
         settings.http.port = 8800;
         settings.http.bearer_token = Some("token-value-1".into());
+        settings.http.write_mode = McpWriteMode::CreateOnly;
+        settings.https.port = 8844;
+        settings.https.bearer_token = Some("token-value-2".into());
+        settings.https.write_mode = McpWriteMode::ReadWrite;
+        settings.https.allow_delete = true;
+        settings.http.normalize_permissions();
+        settings.https.normalize_permissions();
         save_settings(dir.path(), &mut raw, &settings).unwrap();
         let (loaded, raw) = load_settings(dir.path()).unwrap();
         assert_eq!(loaded, settings);
         let text = fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("allow_remote_without_tls"), "{text}");
         assert!(!text.contains("pinned_ids"), "{text}");
         assert!(text.contains("custom_top = 1"), "{text}");
         assert!(text.contains("custom_ui = 2"), "{text}");
         assert!(text.contains("unknown_http = \"keep\""), "{text}");
-        assert!(raw["http"].get("allow_remote_without_tls").is_none());
-        assert!(text.contains("unknown_http"), "{text}");
-        assert!(text.contains("http_enabled = true"), "{text}");
+        assert!(text.contains("unknown_https = \"keep-https\""), "{text}");
+        assert!(text.contains("[http]"), "{text}");
+        assert!(text.contains("[https]"), "{text}");
+        assert_eq!(raw["http"]["unknown_http"].as_str(), Some("keep"));
+        assert_eq!(raw["https"]["unknown_https"].as_str(), Some("keep-https"));
+        assert_eq!(raw["http"]["write_mode"].as_str(), Some("create-only"));
+        assert_eq!(raw["http"]["write_enabled"].as_bool(), Some(false));
+        assert_eq!(raw["http"]["allow_delete"].as_bool(), Some(false));
+        assert_eq!(raw["https"]["write_mode"].as_str(), Some("read-write"));
+        assert_eq!(raw["https"]["write_enabled"].as_bool(), Some(true));
+        assert_eq!(raw["https"]["allow_delete"].as_bool(), Some(true));
+        assert_eq!(raw["https"]["port"].as_integer(), Some(8844));
+        assert!(
+            raw["http"].get("http_enabled").is_none()
+                && raw["http"].get("https_bind_addr").is_none()
+                && raw["http"].get("tls_cert_pem").is_none()
+        );
+
+        // `allow_remote_without_tls` and other retired keys are dropped on save
+        // while unknown fields survive.
+        let dir2 = temp_dir();
+        let path2 = dir2.path().join(SETTINGS_FILE_NAME);
+        fs::write(
+            &path2,
+            "deep = { nested = 1 }\n[http]\nenabled = false\nallow_remote_without_tls = true\nunknown_http = \"keep\"\n",
+        )
+        .unwrap();
+        let (settings, mut raw) = load_settings(dir2.path()).unwrap();
+        assert!(!settings.http.enabled);
+        save_settings(dir2.path(), &mut raw, &settings).unwrap();
+        let text = fs::read_to_string(&path2).unwrap();
+        assert!(!text.contains("allow_remote_without_tls"), "{text}");
+        assert!(!text.contains("http_enabled"), "{text}");
+        assert!(text.contains("unknown_http = \"keep\""), "{text}");
+        assert_eq!(raw["http"].get("allow_remote_without_tls"), None);
+        assert_eq!(raw["deep"]["nested"].as_integer(), Some(1));
     }
 
     #[test]
-    fn legacy_r27_http_config_migrates_to_https_or_http_without_changing_behavior() {
+    fn legacy_r27_http_config_migrates_to_split_endpoints_without_changing_behavior() {
         let dir = temp_dir();
         let cert_path = dir.path().join("legacy-cert.pem");
         let key_path = dir.path().join("legacy-key.pem");
@@ -1345,14 +1884,21 @@ mod tests {
         let path = dir.path().join(SETTINGS_FILE_NAME);
         fs::write(&path, legacy).unwrap();
         let (settings, mut raw) = load_settings(dir.path()).unwrap();
-        assert!(settings.http.enabled);
-        assert!(!settings.http.http_enabled);
-        assert!(settings.http.https_enabled);
-        assert_eq!(settings.http.https_bind_addr, "0.0.0.0");
-        assert_eq!(settings.http.https_port, 9443);
+        assert!(!settings.http.enabled);
+        assert_eq!(settings.http.bind_addr, "0.0.0.0");
+        assert_eq!(settings.http.port, 9443);
+        assert_eq!(settings.http.bearer_token.as_deref(), Some("legacy-token"));
+        assert_eq!(settings.http.write_mode, McpWriteMode::ReadWrite);
+        assert!(settings.http.write_enabled);
+        assert!(settings.https.enabled);
+        assert_eq!(settings.https.bind_addr, "0.0.0.0");
+        assert_eq!(settings.https.port, 9443);
+        assert_eq!(settings.https.bearer_token.as_deref(), Some("legacy-token"));
+        assert_eq!(settings.https.write_mode, McpWriteMode::ReadWrite);
+        assert!(settings.https.write_enabled);
         assert!(
             settings
-                .http
+                .https
                 .tls_cert_pem
                 .as_deref()
                 .unwrap()
@@ -1360,21 +1906,43 @@ mod tests {
         );
         assert!(
             settings
-                .http
+                .https
                 .tls_key_pem
                 .as_deref()
                 .unwrap()
                 .contains("LEGACY-KEY")
         );
-        assert!(settings.http.tls_cert_path.is_none());
+        assert!(settings.https.tls_cert_path.is_none());
+        assert!(settings.https.tls_key_path.is_none());
+        assert!(!settings.https.tls_auto_generated);
+        // Loading alone never rewrites the legacy file.
+        let on_disk = fs::read_to_string(&path).unwrap();
+        assert!(on_disk.contains("write_enabled = true"));
+        assert!(!on_disk.contains("[https]"));
         save_settings(dir.path(), &mut raw, &settings).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("https_enabled = true"), "{text}");
-        assert!(text.contains("tls_cert_pem"), "{text}");
+        assert!(text.contains("[https]"), "{text}");
+        assert!(!text.contains("https_enabled"), "{text}");
         assert!(!text.contains("tls_cert_path"), "{text}");
         assert!(!text.contains("allow_remote_without_tls"), "{text}");
+        assert_eq!(raw["https"]["enabled"].as_bool(), Some(true));
+        assert_eq!(raw["http"]["enabled"].as_bool(), Some(false));
+        assert_eq!(raw["https"]["port"].as_integer(), Some(9443));
+        assert!(
+            raw["https"]["tls_cert_pem"]
+                .as_str()
+                .unwrap()
+                .contains("LEGACY")
+        );
+        assert_eq!(raw["https"]["write_mode"].as_str(), Some("read-write"));
+        assert_eq!(raw["https"]["write_enabled"].as_bool(), Some(true));
+        assert!(raw["http"].get("tls_cert_pem").is_none());
+        assert!(raw["http"].get("tls_cert_path").is_none());
+        assert!(raw["http"].get("https_enabled").is_none());
+        let (reloaded, _) = load_settings(dir.path()).unwrap();
+        assert_eq!(reloaded, settings);
 
-        // Legacy plain HTTP maps to the inner HTTP switch.
+        // Legacy plain HTTP maps to the HTTP endpoint.
         let plain_dir = temp_dir();
         fs::write(
             plain_dir.path().join(SETTINGS_FILE_NAME),
@@ -1382,22 +1950,292 @@ mod tests {
         )
         .unwrap();
         let (plain, _) = load_settings(plain_dir.path()).unwrap();
-        assert!(plain.http.http_enabled);
-        assert!(!plain.http.https_enabled);
+        assert!(plain.http.enabled);
+        assert!(!plain.https.enabled);
+        assert_eq!(plain.http.bind_addr, "127.0.0.1");
         assert_eq!(plain.http.port, 8791);
+        assert_eq!(plain.https.bind_addr, "127.0.0.1");
+        assert_eq!(plain.https.port, 8791);
+        assert_eq!(plain.http.write_mode, McpWriteMode::ReadOnly);
+        assert!(!plain.http.write_enabled);
+        assert_eq!(plain.https.write_mode, McpWriteMode::ReadOnly);
+        assert_eq!(plain.http.bearer_token.as_deref(), Some("token"));
+        assert_eq!(plain.https.bearer_token.as_deref(), Some("token"));
     }
 
     #[test]
-    fn validation_rules_for_two_cards_and_removed_remote_proxy_toggle() {
-        assert!(validate_settings(&DesktopSettings::default()).is_ok());
-        let mut both_off = DesktopSettings::default();
-        both_off.http.enabled = true;
-        assert!(validate_settings(&both_off).is_ok());
+    fn legacy_r28_shared_config_migrates_to_independent_endpoints() {
+        let dir = temp_dir();
+        let fixture = "[http]\nenabled = true\nhttp_enabled = true\nhttps_enabled = true\nbind_addr = \"127.0.0.1\"\nport = 8790\nhttps_bind_addr = \"0.0.0.0\"\nhttps_port = 8844\nwrite_mode = \"create-only\"\nwrite_enabled = false\nallow_delete = true\nbearer_token = \"shared-token\"\ntls_cert_pem = \"CERT\"\ntls_key_pem = \"KEY\"\ntls_auto_generated = true\n";
+        let path = dir.path().join(SETTINGS_FILE_NAME);
+        fs::write(&path, fixture).unwrap();
+        let (settings, mut raw) = load_settings(dir.path()).unwrap();
+        assert!(settings.http.enabled && settings.https.enabled);
+        assert_eq!(settings.http.bind_addr, "127.0.0.1");
+        assert_eq!(settings.http.port, 8790);
+        assert_eq!(settings.https.bind_addr, "0.0.0.0");
+        assert_eq!(settings.https.port, 8844);
+        assert_eq!(settings.http.write_mode, McpWriteMode::CreateOnly);
+        assert_eq!(settings.https.write_mode, McpWriteMode::CreateOnly);
+        assert!(!settings.http.write_enabled && !settings.https.write_enabled);
+        assert!(
+            !settings.http.allow_delete && !settings.https.allow_delete,
+            "legacy shared migration must not inherit allow_delete"
+        );
+        assert_eq!(settings.http.bearer_token.as_deref(), Some("shared-token"));
+        assert_eq!(settings.https.bearer_token.as_deref(), Some("shared-token"));
+        assert_eq!(settings.https.tls_cert_pem.as_deref(), Some("CERT"));
+        assert_eq!(settings.https.tls_key_pem.as_deref(), Some("KEY"));
+        assert!(settings.https.tls_auto_generated);
+        // Loading alone never rewrites the legacy file.
+        assert_eq!(fs::read_to_string(&path).unwrap(), fixture);
+        save_settings(dir.path(), &mut raw, &settings).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("[http]") && text.contains("[https]"),
+            "{text}"
+        );
+        for legacy in [
+            "http_enabled",
+            "https_enabled",
+            "https_bind_addr",
+            "https_port",
+            "tls_cert_pem",
+            "tls_key_pem",
+            "tls_auto_generated",
+            "tls_cert_path",
+            "tls_key_path",
+            "allow_remote_without_tls",
+        ] {
+            assert!(
+                raw["http"].get(legacy).is_none(),
+                "legacy http key {legacy} survived"
+            );
+        }
+        assert_eq!(raw["http"]["enabled"].as_bool(), Some(true));
+        assert_eq!(raw["https"]["enabled"].as_bool(), Some(true));
+        assert_eq!(raw["https"]["tls_cert_pem"].as_str(), Some("CERT"));
+        assert_eq!(raw["https"]["write_mode"].as_str(), Some("create-only"));
+        assert_eq!(raw["https"]["write_enabled"].as_bool(), Some(false));
+        assert_eq!(raw["http"]["allow_delete"].as_bool(), Some(false));
+        assert_eq!(raw["https"]["allow_delete"].as_bool(), Some(false));
+        let (reloaded, _) = load_settings(dir.path()).unwrap();
+        assert_eq!(reloaded, settings);
 
-        let mut http = both_off.http.clone();
-        http.http_enabled = true;
-        http.bearer_token = Some("token-abc".into());
-        http.port = 0;
+        // Master switch off disables both endpoints while retaining copied
+        // token, mode and TLS fields.
+        let dir = temp_dir();
+        fs::write(
+            dir.path().join(SETTINGS_FILE_NAME),
+            "[http]\nenabled = false\nhttp_enabled = true\nhttps_enabled = true\nwrite_mode = \"read-write\"\nwrite_enabled = true\nbearer_token = \"kept-token\"\ntls_cert_pem = \"CERT\"\ntls_key_pem = \"KEY\"\n",
+        )
+        .unwrap();
+        let (off, _) = load_settings(dir.path()).unwrap();
+        assert!(!off.http.enabled && !off.https.enabled);
+        assert_eq!(off.http.bearer_token.as_deref(), Some("kept-token"));
+        assert_eq!(off.https.bearer_token.as_deref(), Some("kept-token"));
+        assert_eq!(off.http.write_mode, McpWriteMode::ReadWrite);
+        assert_eq!(off.https.write_mode, McpWriteMode::ReadWrite);
+        assert!(off.http.write_enabled && off.https.write_enabled);
+        assert_eq!(off.https.tls_cert_pem.as_deref(), Some("CERT"));
+
+        // Only HTTP enabled: HTTPS stays disabled but retains its own port
+        // and the copied shared fields.
+        let dir = temp_dir();
+        fs::write(
+            dir.path().join(SETTINGS_FILE_NAME),
+            "[http]\nenabled = true\nhttp_enabled = true\nhttps_enabled = false\nbind_addr = \"127.0.0.1\"\nport = 8790\nhttps_bind_addr = \"127.0.0.1\"\nhttps_port = 8843\nwrite_mode = \"read-only\"\nbearer_token = \"shared-token\"\n",
+        )
+        .unwrap();
+        let (only_http, _) = load_settings(dir.path()).unwrap();
+        assert!(only_http.http.enabled && !only_http.https.enabled);
+        assert_eq!(only_http.http.port, 8790);
+        assert_eq!(only_http.https.port, 8843);
+        assert_eq!(only_http.http.bearer_token.as_deref(), Some("shared-token"));
+        assert_eq!(
+            only_http.https.bearer_token.as_deref(),
+            Some("shared-token")
+        );
+
+        // Only HTTPS enabled: HTTP stays disabled, HTTPS uses its old fields.
+        let dir = temp_dir();
+        fs::write(
+            dir.path().join(SETTINGS_FILE_NAME),
+            "[http]\nenabled = true\nhttp_enabled = false\nhttps_enabled = true\nbind_addr = \"127.0.0.1\"\nport = 8790\nhttps_bind_addr = \"0.0.0.0\"\nhttps_port = 8443\nwrite_enabled = true\nbearer_token = \"shared-token\"\ntls_cert_pem = \"CERT\"\ntls_key_pem = \"KEY\"\n",
+        )
+        .unwrap();
+        let (only_https, _) = load_settings(dir.path()).unwrap();
+        assert!(!only_https.http.enabled && only_https.https.enabled);
+        assert_eq!(only_https.http.port, 8790);
+        assert_eq!(only_https.https.bind_addr, "0.0.0.0");
+        assert_eq!(only_https.https.port, 8443);
+        assert_eq!(
+            only_https.http.bearer_token.as_deref(),
+            Some("shared-token")
+        );
+        assert_eq!(
+            only_https.https.bearer_token.as_deref(),
+            Some("shared-token")
+        );
+        assert_eq!(only_https.http.write_mode, McpWriteMode::ReadWrite);
+        assert_eq!(only_https.https.write_mode, McpWriteMode::ReadWrite);
+        assert!(only_https.http.write_enabled && only_https.https.write_enabled);
+    }
+
+    #[test]
+    fn legacy_write_mode_conflict_migrates_conservatively_and_saves_normalized_mirrors() {
+        let cases = [
+            ("[http]\nwrite_enabled = true\n", McpWriteMode::ReadWrite),
+            ("[http]\nwrite_enabled = false\n", McpWriteMode::ReadOnly),
+            ("[http]\nenabled = false\n", McpWriteMode::ReadOnly),
+            (
+                "[http]\nwrite_mode = \"create-only\"\nwrite_enabled = true\n",
+                McpWriteMode::CreateOnly,
+            ),
+            (
+                "[http]\nwrite_mode = \"create-only\"\nwrite_enabled = false\n",
+                McpWriteMode::CreateOnly,
+            ),
+            (
+                "[http]\nwrite_mode = \"read-only\"\nwrite_enabled = true\n",
+                McpWriteMode::ReadOnly,
+            ),
+            (
+                "[http]\nwrite_mode = \"read-write\"\nwrite_enabled = true\n",
+                McpWriteMode::ReadWrite,
+            ),
+            // Older binaries can turn writes off by rewriting only
+            // write_enabled=false while leaving write_mode="read-write".
+            (
+                "[http]\nwrite_mode = \"read-write\"\nwrite_enabled = false\n",
+                McpWriteMode::ReadOnly,
+            ),
+        ];
+        for (source, expected) in cases {
+            let dir = temp_dir();
+            let path = dir.path().join(SETTINGS_FILE_NAME);
+            fs::write(&path, source).unwrap();
+            let (settings, mut raw) = load_settings(dir.path()).unwrap();
+            let mirror = expected == McpWriteMode::ReadWrite;
+            assert_eq!(settings.http.write_mode, expected, "{source}");
+            assert_eq!(settings.https.write_mode, expected, "{source}");
+            assert_eq!(settings.http.write_enabled, mirror, "{source}");
+            assert_eq!(settings.https.write_enabled, mirror, "{source}");
+            let original: toml::Table = toml::from_str(source).unwrap();
+            assert_eq!(
+                raw, original,
+                "loading must not rewrite the legacy document"
+            );
+            save_settings(dir.path(), &mut raw, &settings).unwrap();
+            let text = fs::read_to_string(&path).unwrap();
+            let mode_text = match expected {
+                McpWriteMode::ReadOnly => "read-only",
+                McpWriteMode::CreateOnly => "create-only",
+                McpWriteMode::ReadWrite => "read-write",
+            };
+            for table in [&raw["http"], &raw["https"]] {
+                assert_eq!(table["write_mode"].as_str(), Some(mode_text), "{text}");
+                assert_eq!(table["write_enabled"].as_bool(), Some(mirror), "{text}");
+            }
+            let (reloaded, _) = load_settings(dir.path()).unwrap();
+            assert_eq!(reloaded, settings, "{source}");
+        }
+
+        let dir = temp_dir();
+        fs::write(
+            dir.path().join(SETTINGS_FILE_NAME),
+            "[http]\nwrite_mode = \"write-all\"\n",
+        )
+        .unwrap();
+        let err = load_settings(dir.path()).unwrap_err().to_string();
+        assert!(err.contains("解析本机配置文件失败"), "{err}");
+    }
+
+    #[test]
+    fn json_serialization_uses_independent_endpoint_shapes_and_normalizes_mirrors() {
+        let mut settings = DesktopSettings::default();
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["http"]["write_mode"], "read-only");
+        assert_eq!(json["http"]["write_enabled"], false);
+        assert_eq!(json["http"]["allow_delete"], false);
+        assert_eq!(json["https"]["write_mode"], "read-only");
+        assert_eq!(json["https"]["write_enabled"], false);
+        assert_eq!(json["https"]["allow_delete"], false);
+        assert!(json["http"].get("http_enabled").is_none());
+        assert!(json["http"].get("https_enabled").is_none());
+        assert!(json["http"].get("tls_cert_pem").is_none());
+        assert!(json["https"]["tls_cert_pem"].is_null());
+
+        settings.http.write_mode = McpWriteMode::CreateOnly;
+        settings.http.write_enabled = true;
+        settings.http.allow_delete = true;
+        settings.https.write_mode = McpWriteMode::ReadWrite;
+        settings.https.write_enabled = false;
+        settings.https.allow_delete = true;
+        settings.http.normalize_permissions();
+        settings.https.normalize_permissions();
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["http"]["write_mode"], "create-only");
+        assert_eq!(json["http"]["write_enabled"], false);
+        assert_eq!(json["http"]["allow_delete"], false);
+        assert_eq!(json["https"]["write_mode"], "read-write");
+        assert_eq!(json["https"]["write_enabled"], true);
+        assert_eq!(json["https"]["allow_delete"], true);
+        let parsed: DesktopSettings = serde_json::from_value(json).unwrap();
+        assert_eq!(parsed, settings);
+
+        let minimal: DesktopSettings = serde_json::from_value(serde_json::json!({
+            "http": { "write_mode": "create-only", "port": 8800 },
+            "https": { "enabled": true, "write_mode": "read-write", "port": 8443 }
+        }))
+        .unwrap();
+        assert_eq!(minimal.http.write_mode, McpWriteMode::CreateOnly);
+        assert_eq!(minimal.http.port, 8800);
+        assert!(!minimal.http.allow_delete);
+        assert_eq!(minimal.https.write_mode, McpWriteMode::ReadWrite);
+        assert_eq!(minimal.https.port, 8443);
+        assert!(!minimal.https.allow_delete);
+        assert!(minimal.https.enabled);
+
+        // Saving normalizes a stale mirror from write_mode even before any
+        // update_settings pass.
+        let stale = DesktopSettings {
+            http: HttpSettings {
+                write_mode: McpWriteMode::CreateOnly,
+                write_enabled: true,
+                allow_delete: true,
+                ..HttpSettings::default()
+            },
+            https: HttpsSettings {
+                write_mode: McpWriteMode::ReadWrite,
+                write_enabled: false,
+                allow_delete: true,
+                ..HttpsSettings::default()
+            },
+            ..DesktopSettings::default()
+        };
+        let dir = temp_dir();
+        let mut raw = toml::Table::new();
+        save_settings(dir.path(), &mut raw, &stale).unwrap();
+        let (reloaded, _) = load_settings(dir.path()).unwrap();
+        assert_eq!(reloaded.http.write_mode, McpWriteMode::CreateOnly);
+        assert!(!reloaded.http.write_enabled);
+        assert!(!reloaded.http.allow_delete);
+        assert_eq!(reloaded.https.write_mode, McpWriteMode::ReadWrite);
+        assert!(reloaded.https.write_enabled);
+        assert!(reloaded.https.allow_delete);
+    }
+
+    #[test]
+    fn validation_rules_for_independent_endpoints() {
+        assert!(validate_settings(&DesktopSettings::default()).is_ok());
+
+        let mut http = HttpSettings {
+            enabled: true,
+            bearer_token: Some("token-abc".into()),
+            port: 0,
+            ..HttpSettings::default()
+        };
         assert!(validate_http_settings(&http).is_err());
         http.port = 8800;
         assert!(validate_http_settings(&http).is_ok());
@@ -1405,30 +2243,66 @@ mod tests {
         let err = validate_http_settings(&http).unwrap_err().to_string();
         assert!(err.contains("HTTPS"), "{err}");
         http.bind_addr = "127.0.0.1".into();
+        http.bearer_token = Some("   ".into());
+        let err = validate_http_settings(&http).unwrap_err().to_string();
+        assert!(err.contains("bearer_token"), "{err}");
+        assert!(!err.contains("token-abc"), "{err}");
         http.bearer_token = None;
         assert!(validate_http_settings(&http).is_err());
+        http.bearer_token = Some("token-abc".into());
+        http.bind_addr = "localhost".into();
+        assert!(validate_http_settings(&http).is_ok());
 
-        let mut https = both_off.http.clone();
-        https.https_enabled = true;
-        https.https_bind_addr = "0.0.0.0".into();
-        https.bearer_token = Some("token-abc".into());
-        let err = validate_http_settings(&https).unwrap_err().to_string();
+        let mut https = HttpsSettings {
+            enabled: true,
+            bind_addr: "0.0.0.0".into(),
+            bearer_token: Some("token-abc".into()),
+            ..HttpsSettings::default()
+        };
+        let err = validate_https_settings(&https).unwrap_err().to_string();
         assert!(err.contains("TLS"), "{err}");
         https.tls_cert_pem = Some("cert".into());
-        let err = validate_http_settings(&https).unwrap_err().to_string();
+        let err = validate_https_settings(&https).unwrap_err().to_string();
         assert!(err.contains("TLS"), "{err}");
         https.tls_key_pem = Some("key".into());
-        assert!(validate_http_settings(&https).is_ok());
+        assert!(validate_https_settings(&https).is_ok());
+        https.bind_addr = " ".into();
+        let err = validate_https_settings(&https).unwrap_err().to_string();
+        assert!(err.contains("bind_addr"), "{err}");
+        https.bind_addr = "0.0.0.0".into();
+        https.port = 0;
+        assert!(validate_https_settings(&https).is_err());
+        https.port = 8843;
+        https.bearer_token = Some(" ".into());
+        let err = validate_https_settings(&https).unwrap_err().to_string();
+        assert!(err.contains("bearer_token"), "{err}");
 
+        let http = HttpSettings {
+            enabled: true,
+            bind_addr: "127.0.0.1".into(),
+            port: 8843,
+            bearer_token: Some("token-abc".into()),
+            ..HttpSettings::default()
+        };
         let mut conflict = https.clone();
-        conflict.http_enabled = true;
+        conflict.bearer_token = Some("token-abc".into());
         conflict.bind_addr = "127.0.0.1".into();
-        conflict.https_bind_addr = "127.0.0.1".into();
-        conflict.port = conflict.https_port;
-        let err = validate_http_settings(&conflict).unwrap_err().to_string();
+        conflict.port = 8843;
+        let mut both = DesktopSettings {
+            http: http.clone(),
+            https: conflict.clone(),
+            ..DesktopSettings::default()
+        };
+        let err = validate_settings(&both).unwrap_err().to_string();
         assert!(err.contains("相同"), "{err}");
-        conflict.https_port = 8845;
-        assert!(validate_http_settings(&conflict).is_ok());
+        conflict.port = 8845;
+        both.https = conflict;
+        assert!(validate_settings(&both).is_ok());
+        // Disabled endpoints may retain incomplete fields.
+        let mut off = DesktopSettings::default();
+        off.http.port = 0;
+        off.https.tls_cert_pem = Some("half".into());
+        assert!(validate_settings(&off).is_ok());
     }
 
     #[test]
@@ -1478,11 +2352,22 @@ mod tests {
         let token = "very-secret-token-xyz";
         let mut s = DesktopSettings::default();
         s.http.enabled = true;
-        s.http.http_enabled = true;
         s.http.bind_addr = "0.0.0.0".into();
         s.http.bearer_token = Some(token.into());
         let err = validate_http_settings(&s.http).unwrap_err().to_string();
         assert!(!err.contains(token), "{err}");
+        s.http.enabled = false;
+        s.https.enabled = true;
+        s.https.bind_addr = "0.0.0.0".into();
+        s.https.bearer_token = Some(token.into());
+        let err = validate_https_settings(&s.https).unwrap_err().to_string();
+        assert!(!err.contains(token), "{err}");
+        s.https.tls_cert_pem = Some("cert".into());
+        s.https.tls_key_pem = Some("TOPSECRETKEY".into());
+        assert!(validate_https_settings(&s.https).is_ok());
+        let debug = format!("{s:?}");
+        assert!(!debug.contains(token), "{debug}");
+        assert!(!debug.contains("TOPSECRETKEY"), "{debug}");
         let dir = temp_dir();
         fs::write(dir.path().join(SETTINGS_FILE_NAME), "not = [valid").unwrap();
         let err = load_settings(dir.path()).unwrap_err().to_string();
@@ -1490,11 +2375,12 @@ mod tests {
         let dir2 = temp_dir();
         fs::write(
             dir2.path().join(SETTINGS_FILE_NAME),
-            "[http]\nenabled = true\ntls_key_pem = \"TOPSECRETKEY\"\n",
+            "[https]\nenabled = true\ntls_key_pem = \"TOPSECRETKEY\"\n",
         )
         .unwrap();
-        let (_, raw) = load_settings(dir2.path()).unwrap();
-        assert_eq!(raw["http"]["tls_key_pem"].as_str(), Some("TOPSECRETKEY"));
+        let (loaded, raw) = load_settings(dir2.path()).unwrap();
+        assert_eq!(raw["https"]["tls_key_pem"].as_str(), Some("TOPSECRETKEY"));
+        assert_eq!(loaded.https.tls_key_pem.as_deref(), Some("TOPSECRETKEY"));
     }
 
     #[test]

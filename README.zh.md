@@ -18,19 +18,19 @@
 
 ## 当前状态
 
-- 当前公开预览版为 **`0.1.0-preview.10`**。项目仍在开发调试阶段，**只发布 preview 渠道预览版，不提供生产版/正式版**；预览版的功能、数据格式和接口仍可能调整，升级前请备份 vault。
+- 当前公开预览版为 **`0.1.0-preview.11`**。项目仍在开发调试阶段，**只发布 preview 渠道预览版，不提供生产版/正式版**；预览版的功能、数据格式和接口仍可能调整，升级前请备份 vault。
 - 预览产物**未进行代码签名或公证**。Windows SmartScreen 或 macOS Gatekeeper 可能拦截首次启动；macOS 上可在“系统设置 → 隐私与安全性”中允许打开，具体提示随系统版本而异，不保证所有环境都能放行。应用可手动或自动（默认关闭）检查官方 GitHub Releases，在后台下载对应平台安装包并按 `SHA256SUMS.txt` 校验 SHA-256；安装或重启始终需要你确认，不会静默执行。
 - 当前版本不包含遥测或云同步，应用不会主动上传笔记。
 
 ### 下载
 
-请从 [GitHub Releases](https://github.com/sorbte/vein/releases) 获取预览版（GitHub Pre-release，英文标题 `Vein <version> · Preview`）。`0.1.0-preview.10` 的构建产物名称如下，**实际可用资产以 Releases 页面为准**；发布页同时提供 `SHA256SUMS.txt`，下载后请核对。
+请从 [GitHub Releases](https://github.com/sorbte/vein/releases) 获取预览版（GitHub Pre-release，英文标题 `Vein <version> · Preview`）。`0.1.0-preview.11` 的构建产物名称如下，**实际可用资产以 Releases 页面为准**；发布页同时提供 `SHA256SUMS.txt`，下载后请核对。
 
 | 平台 | 预期文件 | 说明 |
 |---|---|---|
-| Windows x64 | `vein-0.1.0-preview.10-windows-x64-setup.exe` | NSIS 安装器；运行需要 WebView2 Runtime（Windows 11 通常已内置） |
-| Linux x64 | `vein-0.1.0-preview.10-linux-x64.deb` | Debian/Ubuntu 系安装包；需要系统提供 WebKitGTK 运行环境 |
-| macOS（Intel 与 Apple Silicon） | `vein-0.1.0-preview.10-macos-universal.dmg` | 通用应用镜像；未签名、未公证 |
+| Windows x64 | `vein-0.1.0-preview.11-windows-x64-setup.exe` | NSIS 安装器；运行需要 WebView2 Runtime（Windows 11 通常已内置） |
+| Linux x64 | `vein-0.1.0-preview.11-linux-x64.deb` | Debian/Ubuntu 系安装包；需要系统提供 WebKitGTK 运行环境 |
+| macOS（Intel 与 Apple Silicon） | `vein-0.1.0-preview.11-macos-universal.dmg` | 通用应用镜像；未签名、未公证 |
 
 这是开发调试阶段的预览版，不是生产/正式版本：请先备份已有知识库，不要把它当作唯一副本。未签名应用的启动提示不代表文件已被验证，请只使用官方发布页的产物并核对校验值。
 
@@ -40,12 +40,12 @@
 
 - 以 Markdown + YAML frontmatter 为唯一真源；未知 frontmatter 字段、原有换行风格和正文在读取时保留，索引缓存可以整体删除并重建。
 - Tauri 2 + React 19 + TypeScript 桌面端：结构化块编辑与阅读模式，支持标题、列表、待办、引用、提示块、代码块、表格与分割线；支持工具栏、斜杠命令和 `[[` 链接补全。
-- 多标签页书库、归档管理、笔记信息（类型、状态、标签、复核日期、失效日期、适用范围、来源与替代笔记）、重命名/移动、信任状态与 Markdown 复制、单篇 HTML 导出。
-- 双主题（纸白 / 墨台）与全局/单篇阅读样式（页宽、字号、段间距、中英文间距）；左侧书库和右侧脉络/附加功能栏可调整宽度或隐藏。
+- 多标签页「笔记库」：可按文件夹分组，支持新建文件夹、拖拽笔记换分组与撤销、空自定义文件夹持久化；归档管理、笔记信息（类型、状态、标签、复核日期、失效日期、适用范围、来源与替代笔记）、重命名/移动、信任状态与 Markdown 复制、单篇 HTML 导出。每个标签页记住自己的编辑/阅读模式、侧栏状态与正文滚动位置。
+- 双主题（纸白 / 墨台）与全局/单篇阅读样式（页宽、字号、段间距、中英文间距）；左侧书库和右侧脉络/附加功能栏可调整宽度或隐藏；滚动区域使用悬浮滚动条，不占用内容宽度。
 
 ### 连接与检索
 
-- 双向链接、块引用、嵌入与未解析引用；大纲、反向链接面板和三维自由链式图谱支持搜索、缩放、筛选与节点上限设置。
+- 双向链接、块引用、嵌入与未解析引用；大纲、由当前笔记正文实时派生的反向链接面板和三维自由链式图谱支持搜索、缩放、筛选与节点上限设置。点击反向链接可定位到来源正文中的对应段落，按住 `Ctrl/⌘` 点击在新标签页打开；指向 `#标题` 的链接也会滚动到目标标题。
 - `vein` CLI 与 MCP 的全文检索使用 Tantivy，支持中英文混合查询和代码/错误码，可按标签、类型以及时效/信任状态过滤；搜索结果会报告因过期、非活跃或未信任而被省略的数量。
 - 桌面端 `Ctrl/⌘ + K` 快速搜索当前已载入的笔记（标题、标签与正文）；完整索引检索请使用 `vein search` 或 MCP 的 `vein_search`。
 
@@ -53,7 +53,7 @@
 
 - 每篇笔记有独立的核实与信任记录：`verified_at`、核实者类型与依据、建议复核日期、失效日期、替代笔记。非人工来源（导入、扫描、AI、legacy）的笔记在正文变化后会使信任评审失效；人工创建的笔记按来源默认可信，普通编辑不会自动降级。
 - 读取时按 vault 时区计算 `fresh`、`review_due`、`unverified`、`expired`、`inactive` 等派生状态，不写回 Markdown。默认检索只返回活跃、未过期且有效可信的笔记。
-- MCP 支持 stdio 与由桌面应用托管的本机 HTTP/HTTPS 两个入口，**默认都关闭**；HTTP/HTTPS 启用后默认只读、默认只监听回环地址（HTTPS 可在配置 TLS 后改为非回环监听），写入需显式开启；stdio 启用后默认读写，可在设置或配置中改为只读、仅创建或读写。共 9 个工具，覆盖检索、读取、创建、更新、核实、信任、移动、删除与任务级租约。
+- MCP 支持 stdio 与由桌面应用托管的本机 HTTP/HTTPS，**默认都关闭**。stdio 与各 HTTP/HTTPS 端点的读取与检索始终可用；桌面设置中的「写权限模式」是可多选的下拉复选：选项为「创建」「修改」「删除」，全不选为只读（stdio 启用后默认勾选「创建、修改」；HTTP 与 HTTPS 启用后默认只读），勾选「修改」或「删除」会自动包含前置权限。**永久删除默认不包含**：协议与配置文件层要求端点处于 `read-write` 且开启 `allow_delete`（桌面设置中即勾选「删除」），否则删除相关工具返回 `READ_ONLY`。HTTP 与 HTTPS 是两个独立的本地服务：各自有开关、Bearer 访问令牌、写权限选择、监听地址与端口及可复制的客户端配置（HTTPS 另有独立 TLS 证书，开启时会自动生成自签名证书）；HTTP 仅允许本机回环监听，HTTPS 可在配置 TLS 后监听非回环地址。共 11 个工具，覆盖检索、读取、文件夹列表、创建、更新、核实、信任、移动、删除预览、删除与任务级租约。`vein_delete` 必须携带只读预览工具 `vein_delete_preview` 签发的 `preview_token`（绑定笔记 id 与 revision，10 分钟内有效）；AI 必须先向用户展示预览并等待明确确认再删除，令牌本身不代表人工同意。写工具成功时返回 `receipt`（`summary`、`target`、`changed`、`warnings` 等），工具错误带 `hint`、`retryable`，能判断时带 `field`。服务端还提供 MCP 提示词 `skill`（常见入口 `/skill`），并声明笔记命名规范：`title` 只写入 frontmatter、正文不得重复写一级标题且从 `##` 开始、可用 `folder` 归入 `vein_folders` 列出的文件夹或新建文件夹。
 - 写入带 `expected_revision` 乐观并发、vault 锁、原子替换与幂等键；长任务可用租约，人工接管会使旧 AI 令牌失效。信任与时效是质量/来源流程，**不是防提示注入的安全边界**。
 
 ### 本地运行
@@ -97,7 +97,7 @@ cargo build --release -p vein-cli
 
 ### 首次启动
 
-桌面端默认打开系统“文档”目录下的 `Vein` vault；可用 `--vault <DIR>` 或 `VEIN_VAULT` 指定其他目录。全新的 vault 会创建 `.vein/config.toml`、`notes/`、`assets/`，并写入一篇可编辑、可归档的“入门笔记”；已初始化过的空库不会再补写。CLI 使用前需要先初始化：
+首次启动不会自动创建或打开笔记库，而是显示固定 680 × 520 的「选择笔记库位置」小窗口（标题栏只有最小化与关闭）。默认候选是系统“文档”目录下的 `Vein`，可以改选其他空文件夹或已有笔记库；只有点击「创建并打开笔记库」才会写入文件。选择会保存到本机配置目录的 `vault-location.json`，之后启动直接打开；可在 **设置 → 数据与索引 → 笔记库位置** 更改。目标为空时复制并切换（原库保留），目标为已有笔记库时直接切换；失败会回滚并继续使用原位置。`--vault <DIR>` 或 `VEIN_VAULT` 可临时绕过已保存的选择，直接尝试打开指定目录。全新的 vault 会创建 `.vein/config.toml`、`notes/`、`assets/`，并写入一篇可编辑、可归档的“入门笔记”；已初始化过的空库不会再补写。CLI 使用前需要先初始化：
 
 ```sh
 vein --vault "<ABSOLUTE_VAULT_PATH>" init

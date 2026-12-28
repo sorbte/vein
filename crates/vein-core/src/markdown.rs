@@ -1,6 +1,7 @@
 use serde_yaml_ng::{Mapping, Value};
 
 use crate::error::{CoreError, Result};
+use crate::folders::clean_folder_name;
 use crate::model::{NOTE_SCHEMA, NoteMetadata, normalize_list, normalize_tags};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +84,20 @@ pub fn split_frontmatter(raw: &str) -> Option<(&str, &str, usize)> {
     None
 }
 
+/// Whether `text` starts with a closed `---` block whose content parses as a
+/// YAML mapping. Used to reject frontmatter pasted into an MCP note body
+/// without misclassifying horizontal rules around ordinary Markdown text
+/// (`---\n\nintro\n\n---` parses as a YAML string, not a mapping).
+pub fn has_yaml_frontmatter(text: &str) -> bool {
+    let Some((yaml, _body, _body_start)) = split_frontmatter(text) else {
+        return false;
+    };
+    matches!(
+        serde_yaml_ng::from_str::<Value>(yaml),
+        Ok(Value::Mapping(_))
+    )
+}
+
 const KNOWN_FIELDS: &[&str] = &[
     "schema",
     "id",
@@ -90,6 +105,7 @@ const KNOWN_FIELDS: &[&str] = &[
     "summary",
     "kind",
     "status",
+    "folder",
     "tags",
     "aliases",
     "applies_to",
@@ -142,6 +158,10 @@ fn parse_managed_from_mapping(
         return Err("title must not be empty".into());
     }
     metadata.tags = normalize_tags(metadata.tags);
+    // Read-side sanitizing: unsafe/oversized values from hand-edited files are
+    // ignored (legacy tag mapping / 草稿 applies) rather than echoed in folder
+    // listings and MCP text output.
+    metadata.folder = metadata.folder.as_deref().and_then(clean_folder_name);
     metadata.aliases = normalize_list(metadata.aliases);
     metadata.applies_to = normalize_list(metadata.applies_to);
     metadata.sources = normalize_list(metadata.sources);

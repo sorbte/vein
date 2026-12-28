@@ -272,6 +272,9 @@ pub struct NoteMetadata {
     pub kind: NoteKind,
     #[serde(default)]
     pub status: NoteStatus,
+    /// Explicit library folder (a display grouping, not a filesystem path).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -321,6 +324,7 @@ impl NoteMetadata {
             summary: None,
             kind: NoteKind::Knowledge,
             status: NoteStatus::Active,
+            folder: None,
             tags: Vec::new(),
             aliases: Vec::new(),
             applies_to: Vec::new(),
@@ -360,6 +364,8 @@ pub struct CreateInput {
     pub body: String,
     pub summary: Option<String>,
     pub kind: Option<NoteKind>,
+    /// Explicit library folder; legacy tag mapping is used when omitted.
+    pub folder: Option<String>,
     pub tags: Vec<String>,
     pub aliases: Vec<String>,
     pub applies_to: Vec<String>,
@@ -386,6 +392,8 @@ pub struct UpdateInput {
     pub append: Option<String>,
     pub summary: Option<String>,
     pub kind: Option<NoteKind>,
+    /// Omitted keeps the current folder; null/empty clears the explicit folder.
+    pub folder: Patch<String>,
     pub tags: Option<Vec<String>>,
     pub aliases: Option<Vec<String>>,
     pub applies_to: Option<Vec<String>>,

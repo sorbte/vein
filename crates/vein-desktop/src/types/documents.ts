@@ -8,6 +8,8 @@ export interface DocumentMetadata {
   summary: string;
   kind: NoteKind;
   status: NoteStatus;
+  /** Explicit library folder; empty/undefined falls back to the legacy tag mapping. */
+  folder?: string;
   tags: string[];
   appliesTo: string[];
   sources: string[];
@@ -49,6 +51,7 @@ export const emptyMetadata = (tag: string, reviewAfter = ""): DocumentMetadata =
   summary: "",
   kind: tag === "项目" ? "project" : tag === "记录" ? "log" : "knowledge",
   status: "active",
+  folder: "",
   tags: tag ? [tag] : [],
   appliesTo: [],
   sources: [],

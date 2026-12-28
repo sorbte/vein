@@ -1,6 +1,12 @@
 import { Icon } from "./Icon";
 import { folderLabel, type Folder, type Note } from "../data/workspace";
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   POPUP_CLOSED,
   placePopup,
@@ -13,6 +19,22 @@ import {
 // hides almost nothing, travel at a readable 30px/s, then hold at the far edge.
 const NOTE_MARQUEE_MIN_REVEAL = 8;
 const NOTE_MARQUEE_PX_PER_MS = 0.03;
+
+// Drag-to-refolder constants (design confirmation: library-drag-note-dragging).
+const DRAG_MOUSE_THRESHOLD_PX = 6;
+const DRAG_TOUCH_HOLD_MS = 400;
+const DRAG_TOUCH_TOLERANCE_PX = 8;
+const DRAG_EDGE_PX = 48;
+const DRAG_MAX_SCROLL_PX = 14;
+const DRAG_CLICK_GUARD_MS = 600;
+
+interface NoteDragState {
+  noteId: string;
+  title: string;
+  sourceFolderId: string;
+  pointerId: number;
+  targetFolderId: string | null;
+}
 
 interface LibraryProps {
   notes: Record<string, Note>;
@@ -36,6 +58,10 @@ interface LibraryProps {
   onArchiveNote: (noteId: string) => void;
   onRequestMove?: (noteId: string) => void;
   onRequestDeleteFolder?: (folderId: string) => void;
+  /** Drop handler: persists `metadata.folder` for the dragged note. */
+  onMoveNoteToFolder?: (noteId: string, targetFolderId: string) => void;
+  onOpenNewFolder?: () => void;
+  newFolderOpen?: boolean;
   onToast?: (message: string) => void;
   largeLibrary?: boolean;
 }
@@ -62,6 +88,9 @@ export function Library({
   onArchiveNote,
   onRequestMove,
   onRequestDeleteFolder,
+  onMoveNoteToFolder,
+  onOpenNewFolder,
+  newFolderOpen,
   onToast,
   largeLibrary = false,
 }: LibraryProps) {
@@ -69,6 +98,13 @@ export function Library({
   const [folderMenu, setFolderMenu] = useState<{ folderId: string; position: PopupPosition } | null>(null);
   const noteMenuPlacement = usePopupPlacement<HTMLElement>(noteMenu?.position ?? POPUP_CLOSED);
   const folderMenuPlacement = usePopupPlacement<HTMLElement>(folderMenu?.position ?? POPUP_CLOSED);
+  const [drag, setDrag] = useState<NoteDragState | null>(null);
+  const dragStateRef = useRef<NoteDragState | null>(null);
+  const ghostRef = useRef<HTMLDivElement | null>(null);
+  const gestureCleanupRef = useRef<(() => void) | null>(null);
+  const suppressNoteClickRef = useRef<{ noteId: string; until: number } | null>(null);
+  const dragCallbacksRef = useRef({ onMoveNoteToFolder });
+  dragCallbacksRef.current.onMoveNoteToFolder = onMoveNoteToFolder;
   const [folderVisibleCounts, setFolderVisibleCounts] = useState<Record<string, number>>({});
   const [loadedBatches, setLoadedBatches] = useState(1);
   const [batchLoading, setBatchLoading] = useState(false);
@@ -128,6 +164,10 @@ export function Library({
       if (batchTimerRef.current !== null) window.clearTimeout(batchTimerRef.current);
       for (const frame of marqueeFramesRef.current.values()) window.cancelAnimationFrame(frame);
       marqueeFramesRef.current.clear();
+      gestureCleanupRef.current?.();
+      gestureCleanupRef.current = null;
+      ghostRef.current?.remove();
+      ghostRef.current = null;
     },
     [],
   );
@@ -215,6 +255,286 @@ export function Library({
       rows[Math.min(currentCount, rows.length - 1)]?.focus({ preventScroll: true });
     });
   };
+
+  const suppressNoteClick = (noteId: string) => {
+    suppressNoteClickRef.current = { noteId, until: Date.now() + DRAG_CLICK_GUARD_MS };
+    window.setTimeout(() => {
+      const current = suppressNoteClickRef.current;
+      if (current && current.noteId === noteId && Date.now() >= current.until) {
+        suppressNoteClickRef.current = null;
+      }
+    }, DRAG_CLICK_GUARD_MS + 50);
+  };
+
+  /**
+   * Pointer-driven drag: mouse starts after a small movement threshold, touch
+   * after a ~400ms hold (movement/pointer-up cancels the hold). Pointer capture
+   * keeps receiving moves outside the window while `elementFromPoint` decides
+   * whether the pointer is over another folder row.
+   */
+  const beginNoteDrag = (event: ReactPointerEvent<HTMLDivElement>, note: Note) => {
+    if (reviewOnly || !dragCallbacksRef.current.onMoveNoteToFolder) return;
+    if (!event.isPrimary) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (
+      event.target instanceof Element &&
+      event.target.closest("button, a, input, textarea, select, [role='menu']")
+    ) {
+      return;
+    }
+    if (gestureCleanupRef.current) return;
+
+    const row = event.currentTarget;
+    const pointerId = event.pointerId;
+    const pointerType = event.pointerType || "mouse";
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let lastX = startX;
+    let lastY = startY;
+    let phase: "pending" | "active" | "done" = "pending";
+    let targetFolderId: string | null = null;
+    let touchTimer: number | null = null;
+    let autoScrollFrame = 0;
+    let captured = false;
+    const title = note.title.trim() || "未命名笔记";
+    const sourceFolderId = note.folder;
+
+    function updateGhost(x: number, y: number) {
+      const ghost = ghostRef.current;
+      if (!ghost) return;
+      const maxLeft = Math.max(8, window.innerWidth - 252);
+      ghost.style.left = `${Math.round(Math.min(x + 12, maxLeft))}px`;
+      ghost.style.top = `${Math.round(Math.max(8, y - 38))}px`;
+    }
+
+    function resolveTarget(x: number, y: number): string | null {
+      const hit = document.elementFromPoint(x, y);
+      const folderRow = hit instanceof Element ? hit.closest<HTMLElement>(".folder-row") : null;
+      const group = folderRow?.closest<HTMLElement>(".tree-group");
+      const folderId = group?.dataset.folder ?? null;
+      if (!group || !folderId || !mainRef.current?.contains(group)) return null;
+      if (folderId === sourceFolderId) return null;
+      return folderId;
+    }
+
+    function applyTarget(next: string | null) {
+      if (next === targetFolderId) return;
+      targetFolderId = next;
+      const current = dragStateRef.current;
+      if (!current) return;
+      const updated = { ...current, targetFolderId: next };
+      dragStateRef.current = updated;
+      setDrag(updated);
+    }
+
+    function updateTargetAt(x: number, y: number) {
+      applyTarget(resolveTarget(x, y));
+    }
+
+    function autoScrollTick() {
+      autoScrollFrame = 0;
+      if (phase !== "active") return;
+      const scroller = mainRef.current;
+      if (scroller) {
+        const rect = scroller.getBoundingClientRect();
+        let delta = 0;
+        if (lastY < rect.top + DRAG_EDGE_PX) {
+          const intensity = Math.min(1, (rect.top + DRAG_EDGE_PX - lastY) / DRAG_EDGE_PX);
+          delta = -Math.ceil(intensity * DRAG_MAX_SCROLL_PX);
+        } else if (lastY > rect.bottom - DRAG_EDGE_PX) {
+          const intensity = Math.min(1, (lastY - (rect.bottom - DRAG_EDGE_PX)) / DRAG_EDGE_PX);
+          delta = Math.ceil(intensity * DRAG_MAX_SCROLL_PX);
+        }
+        if (delta !== 0) {
+          const before = scroller.scrollTop;
+          scroller.scrollTop = before + delta;
+          if (scroller.scrollTop !== before) {
+            updateGhost(lastX, lastY);
+            updateTargetAt(lastX, lastY);
+          }
+        }
+      }
+      autoScrollFrame = window.requestAnimationFrame(autoScrollTick);
+    }
+
+    function createGhost() {
+      ghostRef.current?.remove();
+      const ghost = document.createElement("div");
+      ghost.className = "note-drag-ghost";
+      ghost.setAttribute("aria-hidden", "true");
+      ghost.dataset.noteDragGhost = note.id;
+      const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      icon.setAttribute("class", "icon");
+      icon.setAttribute("aria-hidden", "true");
+      icon.setAttribute("focusable", "false");
+      const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+      use.setAttribute("href", "/icons.svg#ic-tabler-file-outline");
+      icon.appendChild(use);
+      const label = document.createElement("span");
+      label.className = "note-drag-ghost-title";
+      label.textContent = title;
+      ghost.append(icon, label);
+      document.body.appendChild(ghost);
+      ghostRef.current = ghost;
+      updateGhost(lastX, lastY);
+    }
+
+    function activate() {
+      if (phase !== "pending") return;
+      phase = "active";
+      if (touchTimer !== null) {
+        window.clearTimeout(touchTimer);
+        touchTimer = null;
+      }
+      createGhost();
+      const initial: NoteDragState = {
+        noteId: note.id,
+        title,
+        sourceFolderId,
+        pointerId,
+        targetFolderId: null,
+      };
+      dragStateRef.current = initial;
+      targetFolderId = null;
+      setDrag(initial);
+      try {
+        row.setPointerCapture(pointerId);
+        captured = true;
+      } catch {
+        // Synthetic pointer events may not support capture; window listeners still track the drag.
+        captured = false;
+      }
+      try {
+        window.getSelection()?.removeAllRanges();
+      } catch {
+        // Selection clearing is best-effort.
+      }
+      updateGhost(lastX, lastY);
+      updateTargetAt(lastX, lastY);
+      autoScrollFrame = window.requestAnimationFrame(autoScrollTick);
+    }
+
+    function teardown() {
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointercancel", onCancel, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("contextmenu", onContextMenu, true);
+      row.removeEventListener("lostpointercapture", onLostCapture);
+      if (touchTimer !== null) {
+        window.clearTimeout(touchTimer);
+        touchTimer = null;
+      }
+      if (autoScrollFrame) {
+        window.cancelAnimationFrame(autoScrollFrame);
+        autoScrollFrame = 0;
+      }
+      if (captured) {
+        try {
+          row.releasePointerCapture(pointerId);
+        } catch {
+          // Capture may already have been released by the browser.
+        }
+        captured = false;
+      }
+      ghostRef.current?.remove();
+      ghostRef.current = null;
+      if (gestureCleanupRef.current === cancelOnUnmount) gestureCleanupRef.current = null;
+    }
+
+    function finishGesture(cancelled: boolean) {
+      if (phase === "done") return;
+      const wasActive = phase === "active";
+      const dropTarget = targetFolderId;
+      phase = "done";
+      if (wasActive) suppressNoteClick(note.id);
+      teardown();
+      if (dragStateRef.current?.pointerId === pointerId) dragStateRef.current = null;
+      setDrag(null);
+      if (!cancelled && wasActive && dropTarget && dropTarget !== sourceFolderId) {
+        dragCallbacksRef.current.onMoveNoteToFolder?.(note.id, dropTarget);
+      }
+    }
+
+    function cancelOnUnmount() {
+      if (phase === "done") return;
+      phase = "done";
+      teardown();
+      if (dragStateRef.current?.pointerId === pointerId) dragStateRef.current = null;
+    }
+
+    function onMove(event: PointerEvent) {
+      if (event.pointerId !== pointerId || phase === "done") return;
+      lastX = event.clientX;
+      lastY = event.clientY;
+      if (phase === "pending") {
+        const distance = Math.hypot(lastX - startX, lastY - startY);
+        if (pointerType === "touch") {
+          if (distance > DRAG_TOUCH_TOLERANCE_PX) finishGesture(true);
+          return;
+        }
+        if (distance < DRAG_MOUSE_THRESHOLD_PX) return;
+        activate();
+      }
+      if (phase !== "active") return;
+      if (event.cancelable) event.preventDefault();
+      updateGhost(lastX, lastY);
+      updateTargetAt(lastX, lastY);
+    }
+
+    function onUp(event: PointerEvent) {
+      if (event.pointerId !== pointerId || phase === "done") return;
+      if (phase === "pending") {
+        finishGesture(true);
+        return;
+      }
+      lastX = event.clientX;
+      lastY = event.clientY;
+      updateTargetAt(lastX, lastY);
+      finishGesture(false);
+    }
+
+    function onCancel(event: PointerEvent) {
+      if (event.pointerId !== pointerId) return;
+      finishGesture(true);
+    }
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || phase !== "active") return;
+      event.preventDefault();
+      event.stopPropagation();
+      finishGesture(true);
+    }
+
+    function onBlur() {
+      if (phase !== "done") finishGesture(true);
+    }
+
+    function onLostCapture() {
+      if (phase === "active") finishGesture(true);
+    }
+
+    function onContextMenu(event: MouseEvent) {
+      if (phase !== "done") event.preventDefault();
+    }
+
+    gestureCleanupRef.current = cancelOnUnmount;
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointercancel", onCancel, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("contextmenu", onContextMenu, true);
+    row.addEventListener("lostpointercapture", onLostCapture);
+    if (pointerType === "touch") {
+      touchTimer = window.setTimeout(() => {
+        touchTimer = null;
+        if (phase === "pending") activate();
+      }, DRAG_TOUCH_HOLD_MS);
+    }
+  };
+
   return (
     <aside className="library" id="library" aria-label="书库">
       <div className="library-scroll-region">
@@ -252,7 +572,7 @@ export function Library({
           </nav>
 
           <div className="workspace-header">
-            <span className="workspace-title">示例知识库</span>
+            <span className="workspace-title">笔记库</span>
             <div className="workspace-tools">
               <button
                 className="workspace-tool-btn"
@@ -288,10 +608,28 @@ export function Library({
               >
                 <Icon name="ic-tabler-adjustments-horizontal-outline" />
               </button>
+              <button
+                id="workspaceNewFolderBtn"
+                className="workspace-tool-btn"
+                type="button"
+                aria-label="新建文件夹"
+                aria-haspopup="dialog"
+                aria-controls="newFolderModal"
+                aria-expanded={newFolderOpen}
+                title="新建文件夹"
+                onClick={onOpenNewFolder}
+              >
+                <Icon name="ic-tabler-folder-plus" />
+              </button>
             </div>
           </div>
 
-          <div className="note-tree" id="noteTree" role="tree" aria-label="笔记树">
+          <div
+            className={`note-tree${drag ? " is-note-dragging" : ""}`}
+            id="noteTree"
+            role="tree"
+            aria-label="笔记树"
+          >
             {revealedFolders.map((folder) => {
               const children = visibleNotes.filter((note) => note.folder === folder.id);
               if (reviewOnly && children.length === 0) return null;
@@ -299,8 +637,13 @@ export function Library({
               const visibleLimit = reviewOnly ? children.length : Math.min(children.length, folderVisibleCounts[folder.id] ?? 5);
               const shownChildren = children.slice(0, visibleLimit);
               const hiddenCount = children.length - shownChildren.length;
+              const dropTarget = drag?.targetFolderId === folder.id;
               return (
-                <div className={`tree-group${open ? " is-open" : ""}`} data-folder={folder.id} key={folder.id}>
+                <div
+                  className={`tree-group${open ? " is-open" : ""}${dropTarget ? " is-drop-target" : ""}`}
+                  data-folder={folder.id}
+                  key={folder.id}
+                >
                   <div
                     className="tree-row folder-row"
                     role="treeitem"
@@ -323,34 +666,40 @@ export function Library({
                       </svg>
                     </span>
                     <span className="tree-label">{folder.label || folderLabel(folder.id)}</span>
-                    <button
-                      className="folder-action-btn"
-                      type="button"
-                      aria-label={`文件夹操作：${folder.label}`}
-                      title="文件夹操作"
-                      aria-expanded={folderMenu?.folderId === folder.id}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        const rectPosition = menuPosition(event.currentTarget, 188, 100);
-                        const folderId = folder.id;
-                        setFolderMenu((current) => current?.folderId === folderId ? null : { folderId, position: rectPosition });
-                        setNoteMenu(null);
-                      }}
-                    >
-                      <Icon name="ic-tabler-dots-outline" />
-                    </button>
-                    <button
-                      className="folder-new-btn"
-                      type="button"
-                      aria-label={`在“${folder.label}”中新建笔记`}
-                      title="新建笔记"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onNewNote(folder.id);
-                      }}
-                    >
-                      <Icon name="ic-vein-new-chat" />
-                    </button>
+                    {dropTarget ? (
+                      <span className="folder-drop-hint" aria-hidden="true">松开移至此处</span>
+                    ) : (
+                      <>
+                        <button
+                          className="folder-action-btn"
+                          type="button"
+                          aria-label={`文件夹操作：${folder.label}`}
+                          title="文件夹操作"
+                          aria-expanded={folderMenu?.folderId === folder.id}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            const rectPosition = menuPosition(event.currentTarget, 188, 100);
+                            const folderId = folder.id;
+                            setFolderMenu((current) => current?.folderId === folderId ? null : { folderId, position: rectPosition });
+                            setNoteMenu(null);
+                          }}
+                        >
+                          <Icon name="ic-tabler-dots-outline" />
+                        </button>
+                        <button
+                          className="folder-new-btn"
+                          type="button"
+                          aria-label={`在“${folder.label}”中新建笔记`}
+                          title="新建笔记"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onNewNote(folder.id);
+                          }}
+                        >
+                          <Icon name="ic-vein-new-chat" />
+                        </button>
+                      </>
+                    )}
                   </div>
                   <div
                     className="tree-children"
@@ -358,11 +707,18 @@ export function Library({
                     role="group"
                     hidden={!open}
                   >
+                    {children.length === 0 ? (
+                      <div className="tree-empty" data-folder-empty={folder.id}>
+                        <span className="tree-empty-text">空文件夹 · 把笔记拖到这里，或点 + 新建笔记</span>
+                      </div>
+                    ) : null}
                     {shownChildren.map((note) => {
                       const current = activeNoteId === note.id && activeView === "editor";
+                      const draggingSource =
+                        drag?.noteId === note.id && drag.sourceFolderId === note.folder;
                       return (
                         <div
-                          className={`tree-row note-row${current ? " is-current" : ""}${noteMenu?.noteId === note.id ? " has-open-menu" : ""}`}
+                          className={`tree-row note-row${current ? " is-current" : ""}${noteMenu?.noteId === note.id ? " has-open-menu" : ""}${draggingSource ? " is-drag-source" : ""}`}
                           role="treeitem"
                           tabIndex={0}
                           data-note={note.id}
@@ -380,7 +736,21 @@ export function Library({
                               }
                             }
                           }}
-                          onClick={() => onOpenNote(note.id)}
+                          onPointerDown={(event) => beginNoteDrag(event, note)}
+                          onClick={(event) => {
+                            const suppressed = suppressNoteClickRef.current;
+                            if (
+                              suppressed &&
+                              suppressed.noteId === note.id &&
+                              Date.now() <= suppressed.until
+                            ) {
+                              suppressNoteClickRef.current = null;
+                              event.preventDefault();
+                              event.stopPropagation();
+                              return;
+                            }
+                            onOpenNote(note.id);
+                          }}
                           onPointerOver={(event) => {
                             if (event.pointerType === "touch") return;
                             if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;

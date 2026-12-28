@@ -5,6 +5,8 @@ export interface BackendMetadata {
   summary: string;
   kind: "knowledge" | "project" | "log";
   status: "active" | "deprecated" | "archived";
+  /** Explicit library folder (`null`/missing means legacy tag mapping). */
+  folder?: string | null;
   tags: string[];
   appliesTo: string[];
   sources: string[];
@@ -27,11 +29,15 @@ export interface BackendVerification {
   staleReason: string;
 }
 
+export type McpWriteMode = "read-only" | "create-only" | "read-write";
+
 export interface WireNote {
   id: string;
   path: string;
   revision: string;
   title: string;
+  /** Optional for older mock/backends; real vaults return frontmatter aliases. */
+  aliases?: string[];
   markdown: string;
   metadata: BackendMetadata;
   verification: BackendVerification;
@@ -45,6 +51,21 @@ export interface WorkspaceSnapshot {
   defaultVault: boolean;
   notes: WireNote[];
   warnings: string[];
+}
+
+/** One folder from the desktop backend's folder listing (`vein_folders`). */
+export interface BackendFolder {
+  name: string;
+  /** Non-archived notes currently grouped into this folder. */
+  noteCount: number;
+  /** Built-in folders are always listed, even when they have no notes. */
+  builtIn: boolean;
+}
+
+export interface BackendFolderListing {
+  defaultFolder: string;
+  folders: BackendFolder[];
+  warnings?: string[];
 }
 
 export interface RuntimeNotification {
@@ -95,13 +116,24 @@ export interface RuntimePatrolRun {
 export interface RuntimeDesktopSettings {
   http: {
     enabled: boolean;
-    http_enabled: boolean;
-    https_enabled: boolean;
     bind_addr: string;
     port: number;
-    https_bind_addr: string;
-    https_port: number;
+    write_mode: McpWriteMode;
+    /** Legacy compatibility mirror (`true` only for `read-write`). */
     write_enabled: boolean;
+    /** Permanent deletion requires `read-write` plus this explicit opt-in. */
+    allow_delete: boolean;
+    bearer_token?: string | null;
+  };
+  https: {
+    enabled: boolean;
+    bind_addr: string;
+    port: number;
+    write_mode: McpWriteMode;
+    /** Legacy compatibility mirror (`true` only for `read-write`). */
+    write_enabled: boolean;
+    /** Permanent deletion requires `read-write` plus this explicit opt-in. */
+    allow_delete: boolean;
     bearer_token?: string | null;
     tls_cert_pem?: string | null;
     tls_key_pem?: string | null;
@@ -157,6 +189,7 @@ export interface RuntimeSnapshot {
   settings: RuntimeDesktopSettings;
   stdioEnabled: boolean;
   stdioMode: "read-only" | "create-only" | "read-write";
+  stdioAllowDelete: boolean;
   httpStatus: RuntimeHttpStatus;
   recentPatrol?: RuntimePatrolRun | null;
   notifications: RuntimeNotification[];
@@ -286,6 +319,21 @@ export async function backendRenameNote(request: RenameNotePayload): Promise<Wir
   return invoke<WireNote>("vein_rename", { request });
 }
 
+export async function backendFolders(): Promise<BackendFolderListing> {
+  requireBackend();
+  return invoke<BackendFolderListing>("vein_folders");
+}
+
+export async function backendCreateFolder(name: string): Promise<BackendFolder> {
+  requireBackend();
+  return invoke<BackendFolder>("vein_create_folder", { name });
+}
+
+export async function backendDeleteFolder(name: string): Promise<void> {
+  requireBackend();
+  return invoke<void>("vein_delete_folder", { name });
+}
+
 export async function backendRuntimeSnapshot(): Promise<RuntimeSnapshot> {
   requireBackend();
   return invoke<RuntimeSnapshot>("runtime_snapshot");
@@ -326,9 +374,13 @@ export async function backendRebuildIndex(): Promise<RuntimeSnapshot> {
 export async function backendSetStdio(
   enabled: boolean,
   mode: "read-only" | "create-only" | "read-write",
+  allowDelete?: boolean,
 ): Promise<RuntimeSnapshot> {
   requireBackend();
-  return invoke<RuntimeSnapshot>("runtime_set_stdio", { enabled, mode });
+  return invoke<RuntimeSnapshot>(
+    "runtime_set_stdio",
+    allowDelete === undefined ? { enabled, mode } : { enabled, mode, allowDelete },
+  );
 }
 
 export async function backendOpenRuntimeConfig(): Promise<string> {
@@ -401,4 +453,53 @@ export async function backendUpdateCancelDownload(): Promise<UpdateStateDto> {
 export async function backendUpdateInstall(): Promise<void> {
   requireBackend();
   return invoke<void>("update_install");
+}
+
+/** Folder classification used by the first-run window and settings relocation. */
+export type VaultProbeKind = "new" | "existing" | "nonEmpty" | "unavailable";
+
+export interface VaultProbe {
+  path: string;
+  kind: VaultProbeKind;
+  noteCount: number;
+  message?: string;
+}
+
+export type OnboardingMode = "choose" | "recovery";
+
+export interface OnboardingContext {
+  mode: OnboardingMode;
+  path: string;
+  probe: VaultProbe;
+  message?: string;
+}
+
+export async function onboardingContext(): Promise<OnboardingContext> {
+  requireBackend();
+  return invoke<OnboardingContext>("onboarding_context");
+}
+
+export async function vaultProbe(path: string): Promise<VaultProbe> {
+  requireBackend();
+  return invoke<VaultProbe>("vault_probe", { path });
+}
+
+export async function vaultPickFolder(start?: string | null): Promise<string | null> {
+  requireBackend();
+  return invoke<string | null>("vault_pick_folder", { start: start ?? null });
+}
+
+export async function onboardingOpenVault(path: string): Promise<void> {
+  requireBackend();
+  await invoke<void>("onboarding_open_vault", { path });
+}
+
+export async function onboardingRetryVault(path: string): Promise<void> {
+  requireBackend();
+  await invoke<void>("onboarding_retry_vault", { path });
+}
+
+export async function vaultChangeLocation(target: string): Promise<string> {
+  requireBackend();
+  return invoke<string>("vault_change_location", { target });
 }

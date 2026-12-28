@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use vein_core::config::McpWriteMode;
+use vein_core::folders::{FolderInfo, FoldersResult};
 use vein_core::model::{
     Actor, CreateInput, NoteKind, NoteMetadata, NoteStatus, Patch, TrustInput, TrustInvalidReason,
     TrustState, UpdateInput, VerifyInput, WriteContext, assess_trust,
@@ -34,6 +35,10 @@ pub struct WireMetadata {
     pub summary: String,
     pub kind: String,
     pub status: String,
+    /// Explicit library folder; `None` means the field was omitted (legacy
+    /// clients preserve the current folder) while `Some("")` clears it.
+    #[serde(default)]
+    pub folder: Option<String>,
     pub tags: Vec<String>,
     pub applies_to: Vec<String>,
     pub sources: Vec<String>,
@@ -48,6 +53,7 @@ impl Default for WireMetadata {
             summary: String::new(),
             kind: "knowledge".to_string(),
             status: "active".to_string(),
+            folder: None,
             tags: Vec::new(),
             applies_to: Vec::new(),
             sources: Vec::new(),
@@ -99,6 +105,10 @@ pub struct WireNote {
     pub path: String,
     pub revision: String,
     pub title: String,
+    /// Frontmatter aliases, exposed separately so the desktop link panel can
+    /// resolve `[[alias]]` and file-stem links with the same rules as core.
+    #[serde(default)]
+    pub aliases: Vec<String>,
     pub markdown: String,
     pub metadata: WireMetadata,
     pub verification: WireVerification,
@@ -143,6 +153,7 @@ pub struct RuntimeSnapshot {
     pub settings: DesktopSettings,
     pub stdio_enabled: bool,
     pub stdio_mode: String,
+    pub stdio_allow_delete: bool,
     pub http_status: HttpRuntimeStatus,
     pub recent_patrol: Option<PatrolRun>,
     pub notifications: Vec<RuntimeNotification>,
@@ -236,6 +247,48 @@ pub struct DeletedNote {
     pub warnings: Vec<String>,
 }
 
+/// One folder from the desktop folder listing (`vein_folders`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireFolder {
+    pub name: String,
+    /// Non-archived notes currently grouped into this folder.
+    pub note_count: usize,
+    /// Built-in folders are always listed, even when they have no notes.
+    pub built_in: bool,
+}
+
+/// Folder listing mirroring `vein_core::folders::FoldersResult` on the wire.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FoldersSnapshot {
+    pub default_folder: String,
+    pub folders: Vec<WireFolder>,
+    /// Non-fatal persisted-list problems; empty for a healthy vault.
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+impl From<FolderInfo> for WireFolder {
+    fn from(info: FolderInfo) -> Self {
+        Self {
+            name: info.name,
+            note_count: info.note_count,
+            built_in: info.built_in,
+        }
+    }
+}
+
+impl From<FoldersResult> for FoldersSnapshot {
+    fn from(result: FoldersResult) -> Self {
+        Self {
+            default_folder: result.default_folder,
+            folders: result.folders.into_iter().map(WireFolder::from).collect(),
+            warnings: result.warnings,
+        }
+    }
+}
+
 fn local_time(value: DateTime<Utc>) -> String {
     value
         .with_timezone(&Local)
@@ -276,6 +329,7 @@ fn wire_metadata(meta: &NoteMetadata) -> WireMetadata {
         summary: meta.summary.clone().unwrap_or_default(),
         kind: meta.kind.as_str().to_string(),
         status: meta.status.as_str().to_string(),
+        folder: meta.folder.clone(),
         tags: meta.tags.clone(),
         applies_to: meta.applies_to.clone(),
         sources: meta.sources.clone(),
@@ -341,6 +395,7 @@ fn wire_from_parts(
         path: path.to_string(),
         revision: revision.to_string(),
         title: meta.title.clone(),
+        aliases: meta.aliases.clone(),
         markdown: body.to_string(),
         metadata: wire_metadata(meta),
         verification: wire_verification(meta, body),
@@ -579,7 +634,7 @@ impl DesktopBackend {
         }
         notes.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
         Ok(WorkspaceSnapshot {
-            vault: note.vault_root.to_string_lossy().into_owned(),
+            vault: crate::vault_location::display_path(&note.vault_root),
             config_dir: self
                 .runtime
                 .paths()
@@ -632,20 +687,25 @@ impl DesktopBackend {
         let note = self.runtime.note();
         let index_status = note.index_status().ok();
         let vault_config = vein_core::config::load_config(&note.vault_root).ok();
-        let (stdio_enabled, stdio_mode) = match vault_config.map(|config| config.mcp.stdio) {
-            Some(stdio) => {
-                let mode = match stdio.mode {
-                    McpWriteMode::ReadOnly => "read-only",
-                    McpWriteMode::CreateOnly => "create-only",
-                    McpWriteMode::ReadWrite => "read-write",
-                };
-                (stdio.enabled, mode.to_string())
-            }
-            None => (false, "read-write".to_string()),
-        };
+        let (stdio_enabled, stdio_mode, stdio_allow_delete) =
+            match vault_config.map(|config| config.mcp.stdio) {
+                Some(stdio) => {
+                    let mode = match stdio.mode {
+                        McpWriteMode::ReadOnly => "read-only",
+                        McpWriteMode::CreateOnly => "create-only",
+                        McpWriteMode::ReadWrite => "read-write",
+                    };
+                    (
+                        stdio.enabled,
+                        mode.to_string(),
+                        stdio.mode == McpWriteMode::ReadWrite && stdio.allow_delete,
+                    )
+                }
+                None => (false, "read-write".to_string(), false),
+            };
         let config_file = self.runtime.paths().settings_path();
         RuntimeSnapshot {
-            vault: note.vault_root.to_string_lossy().into_owned(),
+            vault: crate::vault_location::display_path(&note.vault_root),
             config_dir: self
                 .runtime
                 .paths()
@@ -657,6 +717,7 @@ impl DesktopBackend {
             settings: self.runtime.settings().clone(),
             stdio_enabled,
             stdio_mode,
+            stdio_allow_delete,
             http_status: self.runtime.http_status(),
             recent_patrol: self.runtime.recent_patrol().cloned(),
             notifications: self
@@ -711,6 +772,10 @@ impl DesktopBackend {
             body: req.markdown.clone(),
             summary: Some(req.metadata.summary.trim().to_string()),
             kind: Some(kind),
+            folder: match &req.metadata.folder {
+                Some(folder) => Patch::Value(folder.clone()),
+                None => Patch::Missing,
+            },
             tags: Some(req.metadata.tags.clone()),
             applies_to: Some(req.metadata.applies_to.clone()),
             sources: Some(req.metadata.sources.clone()),
@@ -791,6 +856,7 @@ impl DesktopBackend {
             path: final_path,
             revision,
             title: saved.title.clone(),
+            aliases: saved.metadata.aliases.clone(),
             markdown: body_after.clone(),
             metadata: wire_metadata(&saved.metadata),
             verification: wire_verification(&saved.metadata, &body_after),
@@ -832,6 +898,7 @@ impl DesktopBackend {
                     body: String::new(),
                     summary,
                     kind: Some(kind),
+                    folder: seed.metadata.folder.clone(),
                     tags,
                     applies_to: seed.metadata.applies_to.clone(),
                     sources: seed.metadata.sources.clone(),
@@ -1164,6 +1231,39 @@ impl DesktopBackend {
         Ok(wire)
     }
 
+    /// List library folders from the same core computation as MCP `vein_folders`:
+    /// built-in folders, folders used by non-archived notes, and persisted
+    /// custom folders (including empty ones from `.vein/folders.toml`).
+    pub fn folders(&self) -> Result<FoldersSnapshot, String> {
+        let listing = self
+            .runtime
+            .note()
+            .folders()
+            .map_err(|err| format_core_error(&err))?;
+        Ok(FoldersSnapshot::from(listing))
+    }
+
+    /// Create and persist an empty custom folder (display grouping only;
+    /// nothing is created on disk outside `.vein/folders.toml`).
+    pub fn create_folder(&self, name: &str) -> Result<WireFolder, String> {
+        let created = self
+            .runtime
+            .note()
+            .create_folder(name)
+            .map_err(|err| format_core_error(&err))?;
+        Ok(WireFolder::from(created))
+    }
+
+    /// Remove a persisted custom folder name from `.vein/folders.toml`. Note
+    /// metadata is untouched; built-in folders and names that are not
+    /// persisted are rejected by the core with a clear error code.
+    pub fn delete_folder(&self, name: &str) -> Result<(), String> {
+        self.runtime
+            .note()
+            .delete_folder(name)
+            .map_err(|err| format_core_error(&err))
+    }
+
     pub fn runtime_save_settings(
         &mut self,
         settings: DesktopSettings,
@@ -1229,6 +1329,7 @@ impl DesktopBackend {
         &mut self,
         enabled: bool,
         mode: Option<&str>,
+        allow_delete: Option<bool>,
     ) -> Result<RuntimeSnapshot, String> {
         let parsed_mode = match mode {
             None => None,
@@ -1249,6 +1350,19 @@ impl DesktopBackend {
         config.mcp.stdio.enabled = enabled;
         if let Some(mode) = parsed_mode {
             config.mcp.stdio.mode = mode;
+        }
+        if allow_delete == Some(true) && config.mcp.stdio.mode != McpWriteMode::ReadWrite {
+            return Err(
+                "allow_delete（允许永久删除）只能在 stdio 写权限模式为 read-write 时开启"
+                    .to_string(),
+            );
+        }
+        if config.mcp.stdio.mode != McpWriteMode::ReadWrite {
+            // Leaving read-write must not leave a dormant delete permission
+            // behind for a later mode switch.
+            config.mcp.stdio.allow_delete = false;
+        } else if let Some(allow_delete) = allow_delete {
+            config.mcp.stdio.allow_delete = allow_delete;
         }
         vein_core::config::save_config(&note.vault_root, &config)
             .map_err(|err| format!("无法保存 stdio 配置：{}", format_core_error(&err)))?;

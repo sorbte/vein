@@ -278,9 +278,22 @@ export function FilterPopover({
   );
 }
 
-export function Toast({ message }: { message: string }) {
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+export function Toast({ message, action }: { message: string; action?: ToastAction | null }) {
   if (!message) return null;
-  return <div className="toast is-visible" id="toast" role="status" aria-live="polite">{message}</div>;
+  if (!action) {
+    return <div className="toast is-visible" id="toast" role="status" aria-live="polite">{message}</div>;
+  }
+  return (
+    <div className="toast is-visible has-action" id="toast" role="status" aria-live="polite">
+      <span className="toast-message">{message}</span>
+      <button className="toast-action" type="button" onClick={action.onClick}>{action.label}</button>
+    </div>
+  );
 }
 
 export function ArchiveModal({

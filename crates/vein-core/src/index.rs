@@ -536,7 +536,9 @@ fn stat_to_entry(
 }
 
 /// Reconcile disk Markdown with the cache manifest and Tantivy index.
-/// Caller must hold the vault lock.
+/// Caller must hold the index serialization lock (`VaultLock::acquire_index`).
+/// Markdown writes may proceed concurrently; each note is replaced atomically
+/// and any missed intermediate state is picked up by the next reconciliation.
 pub fn reconcile_locked(
     vault_root: &Path,
     cache_dir: &Path,

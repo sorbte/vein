@@ -74,6 +74,9 @@ enum Command {
         summary: Option<String>,
         #[arg(long)]
         kind: Option<String>,
+        /// Library folder name (display grouping, not a filesystem directory).
+        #[arg(long)]
+        folder: Option<String>,
         #[arg(long, value_delimiter = ',')]
         tags: Vec<String>,
         #[arg(long, value_delimiter = ',')]
@@ -119,6 +122,9 @@ enum Command {
         summary: Option<String>,
         #[arg(long)]
         kind: Option<String>,
+        /// Library folder name; pass an empty string to clear the explicit folder.
+        #[arg(long)]
+        folder: Option<String>,
         #[arg(long, value_delimiter = ',')]
         tags: Option<Vec<String>>,
         #[arg(long, value_delimiter = ',')]
@@ -246,6 +252,11 @@ enum ConfigCommand {
         /// Omit to keep the currently configured mode (default read-write).
         #[arg(long)]
         mode: Option<String>,
+        /// Explicitly allow or forbid permanent deletion (requires read-write
+        /// mode). Omit to keep the current value unless the mode leaves
+        /// read-write, which clears it.
+        #[arg(long, action = ArgAction::Set)]
+        allow_delete: Option<bool>,
     },
 }
 
@@ -418,6 +429,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
             body_file,
             summary,
             kind,
+            folder,
             tags,
             aliases,
             applies_to,
@@ -442,6 +454,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                 body,
                 summary,
                 kind,
+                folder,
                 tags,
                 aliases,
                 applies_to,
@@ -472,6 +485,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
             append_file,
             summary,
             kind,
+            folder,
             tags,
             aliases,
             applies_to,
@@ -500,6 +514,10 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                 append,
                 summary,
                 kind,
+                folder: match folder {
+                    Some(value) => Patch::Value(value),
+                    None => Patch::Missing,
+                },
                 tags,
                 aliases,
                 applies_to,
@@ -607,7 +625,11 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                 let note = NoteService::open_system(&vault, cache_override)?;
                 print_json(&note.config)
             }
-            ConfigCommand::SetStdio { enabled, mode } => {
+            ConfigCommand::SetStdio {
+                enabled,
+                mode,
+                allow_delete,
+            } => {
                 let mut note = NoteService::open_system(&vault, cache_override)?;
                 let mode = match mode {
                     Some(mode) => Some(McpWriteMode::parse(mode.trim()).ok_or_else(|| {
@@ -617,7 +639,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                     })?),
                     None => None,
                 };
-                let config = note.set_stdio_config(enabled, mode)?;
+                let config = note.set_stdio_config(enabled, mode, allow_delete)?;
                 print_json(&config)
             }
         },
@@ -651,10 +673,13 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                     "stdio MCP is disabled for this vault; enable it explicitly with `vein config set-stdio --enabled true`",
                 ));
             }
-            let mode = note.config.mcp.stdio.mode;
+            let access = vein_mcp::McpAccess::new(
+                note.config.mcp.stdio.mode,
+                note.config.mcp.stdio.delete_allowed(),
+            );
             let stdin = std::io::stdin();
             let stdout = std::io::stdout();
-            vein_mcp::serve_stdio(&note, mode, stdin.lock(), stdout.lock())
+            vein_mcp::serve_stdio(&note, access, stdin.lock(), stdout.lock())
                 .map_err(|_| CoreError::internal("stdio MCP transport failed"))?;
             Ok(())
         }

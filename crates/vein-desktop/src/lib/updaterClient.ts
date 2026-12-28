@@ -29,12 +29,14 @@ export const nativeUpdaterApi: UpdaterApi = {
 /* Browser-only preview backend. The packaged desktop app always uses the
    native Rust updater above; this keeps the static frontend demo interactive
    without ever contacting the network or touching files. */
-const DEMO_VERSION = "0.1.0-preview.9";
-const DEMO_NEXT_VERSION = "0.1.0-preview.10";
+const DEMO_VERSION = "0.1.0-preview.10";
+const DEMO_NEXT_VERSION = "0.1.0-preview.11";
 const DEMO_TOTAL_BYTES = 60_817_408;
 const DEMO_RELEASE_NOTES = [
-  "修复巡检详情“笔记筛选”的类别映射，断链、待复核与已过期通知会筛选对应笔记。",
-  "图谱中归档笔记改为空心圆环与“已归档”标签，不再与活跃笔记混淆。",
+  "首次启动改为选择笔记库位置的小窗口，之后可在设置中更换；书库新增新建文件夹、拖拽换组与撤销。",
+  "反向链接改为从正文实时派生，点击可定位引用位置，Ctrl/⌘ 点击在新标签页打开；切换标签页保留编辑状态与滚动位置。",
+  "MCP 新增笔记规范提示与 11 个工具、永久删除预览保护、独立 HTTP/HTTPS 访问与客户端配置。",
+  "优化并发读写性能，减少锁等待与 BUSY；Windows 并发读取时不再偶发写入失败。",
 ];
 
 function demoInitialState(): UpdateStateDto {
@@ -87,7 +89,7 @@ const demoUpdaterApi: UpdaterApi = {
       tag: `v${DEMO_NEXT_VERSION}`,
       publishedAt: "2026-12-28",
       notes: [...DEMO_RELEASE_NOTES],
-      assetName: "vein-0.1.0-preview.10-windows-x64-setup.exe",
+      assetName: "vein-0.1.0-preview.11-windows-x64-setup.exe",
       assetSize: DEMO_TOTAL_BYTES,
     };
     return demoSnapshot();

@@ -1,6 +1,6 @@
 # 架构
 
-本文描述知脉（Vein）`0.1.0-preview.10` 的实现结构，以及维护本地优先、可迁移数据所需遵守的边界。它是当前实现的说明，不是早期设计目标或路线图；早期内部规格与过程记录未随公开仓库发布，说明见 [archive/README.md](archive/README.md)。
+本文描述知脉（Vein）`0.1.0-preview.11` 的实现结构，以及维护本地优先、可迁移数据所需遵守的边界。它是当前实现的说明，不是早期设计目标或路线图；早期内部规格与过程记录未随公开仓库发布，说明见 [archive/README.md](archive/README.md)。
 
 ## 1. 目标与边界
 
@@ -11,7 +11,7 @@
 3. **写入不静默覆盖。** 所有写入经共享的 `vein-core::NoteService`，使用 vault 级锁、完整文件字节的 BLAKE3 `revision`、原子替换，以及可选的幂等键与任务租约。
 4. **时间与信任可解释。** 日期是源数据，时效状态在读取时按 vault 时区计算；信任是带正文摘要的评审记录，与时效独立。它们不是防提示注入的硬性隔离。
 
-明确不在当前范围内：云同步/多用户权限系统、跨设备同时写入与合并、移动端、向量检索、内置版本历史或回收站、静默自更新（不确认即安装或重启）、遥测、加密静态存储。删除是永久删除；归档（`status: archived`）只是知识状态。AI 访问默认关闭；MCP HTTP/HTTPS 默认只读。
+明确不在当前范围内：云同步/多用户权限系统、跨设备同时写入与合并、移动端、向量检索、内置版本历史或回收站、静默自更新（不确认即安装或重启）、遥测、加密静态存储。删除是永久删除；归档（`status: archived`）只是知识状态。AI 访问默认关闭；MCP HTTP/HTTPS 默认只读；通过 MCP 永久删除的能力默认关闭，需在各端点显式开启。
 
 ## 2. 组件与进程模型
 
@@ -47,11 +47,12 @@ AI 客户端 ────► │ MCP HTTP(S)       │──►│ 同一套工�
 | [crates/vein-core/src/model.rs](../crates/vein-core/src/model.rs) | 元数据、状态、时效、信任评估与写入输入模型 |
 | [crates/vein-core/src/markdown.rs](../crates/vein-core/src/markdown.rs) | frontmatter 解析/序列化；保留未知字段与换行风格 |
 | [crates/vein-core/src/service.rs](../crates/vein-core/src/service.rs) | `NoteService`：初始化、读写、核实/信任、移动/删除、租约、搜索与索引入口 |
+| [crates/vein-core/src/id_cache.rs](../crates/vein-core/src/id_cache.rs) | 经元数据校验的内存 id→路径缓存与增量重读 |
 | [crates/vein-core/src/index.rs](../crates/vein-core/src/index.rs) | Tantivy 索引、generation/manifest/graph 缓存、对账与重建 |
 | [crates/vein-core/src/links.rs](../crates/vein-core/src/links.rs) | 标准链接、wikilink、块引用、嵌入的解析与链接图/诊断 |
 | [crates/vein-core/src/search.rs](../crates/vein-core/src/search.rs) | 查询构造、过滤、排序、片段与省略计数 |
 | [crates/vein-core/src/doctor.rs](../crates/vein-core/src/doctor.rs) | 只读健康检查（笔记、链接、索引、租约、时效/信任） |
-| [crates/vein-core/src/lock.rs](../crates/vein-core/src/lock.rs) / [lease.rs](../crates/vein-core/src/lease.rs) | 进程内 + 跨进程 vault 锁；任务级租约与撤销标记 |
+| [crates/vein-core/src/lock.rs](../crates/vein-core/src/lock.rs) / [lease.rs](../crates/vein-core/src/lease.rs) | 进程内 + 跨进程 vault 写锁与索引对账锁；任务级租约与撤销标记 |
 | [crates/vein-mcp/src/](../crates/vein-mcp/src/) | 工具 schema、JSON-RPC、stdio 与 HTTP 传输 |
 | [crates/vein-runtime/src/](../crates/vein-runtime/src/) | 桌面设置、HTTP 宿主、监听、巡检、通知、自启、导出 |
 | [crates/vein-desktop/src/](../crates/vein-desktop/src/) | React 编辑器、书库、图谱、设置及其状态管理 |
@@ -67,8 +68,10 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 ```text
 <vault>/
   .vein/
-    config.toml               # 时区、默认复核策略、忽略路径、stdio 开关等
-    locks/vault.lock          # 跨进程咨询锁（运行时状态，不备份）
+    config.toml               # 时区、默认复核策略、忽略路径、stdio 开关与 allow_delete 等
+    folders.toml              # 显式创建的自定义文件夹名（含尚无笔记的空文件夹）
+    locks/vault.lock          # 跨进程 vault 写锁（运行时状态，不备份）
+    locks/index.lock          # 跨进程索引对账锁（运行时状态，不备份）
     leases/                   # 租约记录与 .revoked 标记（运行时状态）
     idempotency/              # 创建/删除的幂等记录，不含正文
     desktop-welcome.done      # 桌面首次启动写入入门笔记后的标记
@@ -80,7 +83,10 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 
 ### 4.2 Frontmatter 与标识
 
-一篇受管笔记有 `schema: 1`、稳定 ULID `id`（创建后不变）、`title`、`created_at`、`updated_at`，并可带 `summary`、`kind`（`knowledge` / `project` / `log`）、`status`（`active` / `deprecated` / `archived`）、`tags`、`aliases`、`applies_to`、`sources`、`superseded_by`、`verified_at`、`verified_by`（`human` / `ai`）、`verification_basis`、`review_after`、`expires_at`、`trust`、`origin` 以及信任评审字段。`request_id` 是内部创建幂等标记，不进入结构化响应，但会随完整 `raw` 原文返回。
+一篇受管笔记有 `schema: 1`、稳定 ULID `id`（创建后不变）、`title`、`created_at`、`updated_at`，并可带 `summary`、`kind`（`knowledge` / `project` / `log`）、`status`（`active` / `deprecated` / `archived`）、`folder`、`tags`、`aliases`、`applies_to`、`sources`、`superseded_by`、`verified_at`、`verified_by`（`human` / `ai`）、`verification_basis`、`review_after`、`expires_at`、`trust`、`origin` 以及信任评审字段。`request_id` 是内部创建幂等标记，不进入结构化响应，但会随完整 `raw` 原文返回。
+
+- `folder` 是书库的展示分组名，不是磁盘目录，也不改变笔记文件路径；显式 `folder` 优先，缺失时沿用旧版桌面端的标签映射（入门→入门、编辑器/全功能对照/全功能展示→全功能展示、设计原则→原则、工作方式→工作方式、项目/记录→项目），两者都没有才归入「草稿」。规范化后不超过 60 个字符，禁止路径分隔符与控制字符；`folder` 由 `vein_core::folders` 统一计算，`vein_read`/`vein_create`/`vein_update`/`vein_verify`/`vein_trust` 等 `NoteView`/`ReadResult` 响应与 MCP `vein_folders` 使用同一套规则。桌面端显式创建的自定义文件夹持久化在 `.vein/folders.toml`（`folders = [...]`，原子替换；不创建磁盘目录、不改笔记 frontmatter）：`NoteService::folders()` 合并标准文件夹、笔记当前使用的文件夹与持久化空文件夹（空文件夹 `note_count=0`、`built_in=false`），`create_folder` 校验空名/非法字符/重复名（含内置与已用名称）后落盘，`delete_folder` 仅移除自定义的持久化记录、不处理笔记归属。读取损坏或 I/O 失败的 `folders.toml` 时，`folders()` 仍返回其余文件夹并附带 `warnings`，不覆盖损坏文件；写操作返回明确错误。只有显式创建会写入该文件，Tauri 模式下仅通过 `vein_create` 传新 `folder` 不会固定该空分组。
+- 标题只存在于 frontmatter 的 `title`；正文不使用 `title` 作为一级标题。MCP 入口（`vein_create`、`vein_update` 的 `body`/`append`）在调用 `NoteService` 前做块级启发式检查：拒绝一级 ATX 标题（包括块引用/列表项内的，代码围栏、缩进代码与 HTML 注释除外）和顶级 Setext H1（`Title` + `===`）；`body` 以可解析为 YAML 映射的 `---` 块开头时按误塞入的 frontmatter 拒绝。两者均返回 `INVALID_INPUT`；`vein_core` 本身保留对普通 Markdown 的宽容，桌面与 CLI 人工写入不受此限制。
 
 - 日期字段为 `YYYY-MM-DD`；系统时间为 RFC 3339 UTC。按文本语义解析，不依赖 YAML 隐式类型。
 - 未知的 frontmatter 字段在序列化时保留；YAML 注释和排版不保证保留。
@@ -136,18 +142,19 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 
 ### 6.2 写入、删除与移动
 
-1. 取得 vault 锁（进程内 FIFO 公平互斥 + `<vault>/.vein/locks/vault.lock` 的跨进程咨询锁，默认等待 5 秒，超时报 `BUSY`）。同进程等待者按排队顺序获锁，减少持续读请求反复插队导致写者饥饿；跨进程文件锁仍是轮询式咨询锁，不提供跨进程公平性承诺。首次持锁会清理遗留的 `.vein-tmp-*` 临时文件。
+1. 取得 vault 写锁（进程内 FIFO 公平互斥 + `<vault>/.vein/locks/vault.lock` 的跨进程咨询锁，默认等待 5 秒，超时报 `BUSY`）。同进程等待者按排队顺序获锁，减少持续读请求反复插队导致写者饥饿；跨进程文件锁仍是轮询式咨询锁，不提供跨进程公平性承诺。首次持锁会清理遗留的 `.vein-tmp-*` 临时文件。索引维护不占用该锁，而由独立的 `<vault>/.vein/locks/index.lock` 串行化。
 2. 更新时读取当前完整文件字节，计算 `blake3:<hex>` 作为 `revision`，与调用方 `expected_revision` 比较；不一致返回 `REVISION_CONFLICT` 与当前 revision，不写入。AI 写入还会校验该笔记的有效租约。
 3. 合并元数据与正文，校验输入并保留未知字段；对非 `human` 来源的笔记，正文变化时清除信任评审。
-4. 写同目录临时文件、同步，再原子替换目标；Markdown 提交成功后才尝试更新索引。索引失败不撤销 Markdown，写入结果带 `index_deferred` 警告，由后续对账修复。
-5. 删除时在锁内校验 revision、租约与 `idempotency_key`，通过 pending → unlink → completed 记录实现幂等重试；`.vein/idempotency/deletes.json` 不含正文。删除是永久删除，无回收站。
+4. 写同目录临时文件、同步，再原子替换目标；Markdown 提交成功并释放 vault 锁后，只在 `index.lock` 立即可用时尝试刷新索引，不排队等待 Tantivy 提交。拿到就尝试对账；拿不到或对账失败都不撤销 Markdown，写入结果带 `index_deferred` 警告，由后续 search/doctor/graph/backlinks 对账修复。
+5. 删除时在锁内校验 revision、租约与 `idempotency_key`，通过 pending → unlink → completed 记录实现幂等重试；`.vein/idempotency/deletes.json` 不含正文。删除是永久删除，无回收站。MCP 入口在进入该流程前先校验端点的 `allow_delete` 能力与 `vein_delete_preview` 签发的 `preview_token`（绑定 id 与 revision，10 分钟有效）；令牌只校验预览与版本，不是人工同意。
 6. 移动在锁内原子完成并保留文件字节，再尽力更新入站链接；不会移动附件或目录。
 
 任何进程都不能绕过同一套 `NoteService` 写入；外部编辑器不遵守锁与 revision，因此可能在竞争窗口中覆盖或造成冲突。知脉能检测 revision 与摘要变化并在 GUI 报冲突，但不能阻止所有外部竞争。
 
 ### 6.3 对账与搜索
 
-- 每次 `search`、`doctor`、`graph`/反向链接或写入后尝试同步时，将对磁盘与 manifest 对比：`size`/`mtime_ns` 未变走快速跳过；变化则重新读取并比较内容哈希；新增/删除/变更路径在同一个 Tantivy 提交中 delete-term 后 add，再原子写 manifest。`doctor --check`（CLI `--check`）强制对每个 Markdown 计算哈希，用于不信任 mtime 的场景。按 id 读取只访问源文件与租约，不触发索引对账。
+- 每次 `search`、`doctor`、`graph`/反向链接或写入后尝试同步时，将对磁盘与 manifest 对比：`size`/`mtime_ns` 未变走快速跳过；变化则重新读取并比较内容哈希；新增/删除/变更路径在同一个 Tantivy 提交中 delete-term 后 add，再原子写 manifest。`doctor --check`（CLI `--check`）强制对每个 Markdown 计算哈希，用于不信任 mtime 的场景。按 id 读取不加 vault 锁、不触发索引对账：每个 `NoteService` 共享一个内存 id→路径快照，读取前用文件元数据（路径集合、`size`/`mtime_ns`）校验并按需增量重读新增或变化文件，命中的候选文件仍从磁盘读取并重新核对 id；重复 id、外部改名或删除会通过校验发现，陈旧候选使快照失效并重建，连续被并发改动时回退为原来的全量扫描。未命中时仍重试一次以容纳并发创建/移动。`reconcile`/`search`/`graph`/`backlinks`/`reindex`/`index_status` 只取得 `index.lock`，不再获取 vault 锁；`doctor` 仍固定 vault 锁做一致扫描，仅在缓存对账阶段短暂取得 `index.lock`。
+- 搜索优先在 `index.lock` 空闲时完成对账再查询；若该锁正被另一个搜索或维护操作占用（Tantivy 提交需要同步多个文件，耗时可能达数百毫秒），不排队等待：直接查询最近一次已提交的 generation，并在 `warnings` 中说明结果可能暂未包含本次更新期间的并发变更，稍后重试即可对账追平。候选来源仍逐一重读校验，快照不会返回过期或无效的源内容；若尚无已提交的 generation（首次构建），则等待对账完成。
 - 对账仍逐个文件读取元数据以发现不经过应用的外部修改；目录级规范化缓存只减少重复的路径解析，不会跳过文件枚举、`size`/`mtime_ns` 比较或必要的哈希校验。Windows 上对账枚举把目录遍历与文件大小/`mtime` 读取合并为一次 `FindFirstFileW` 遍历（遇到重解析点回退到符号链接/规范路径检查），其他平台等价回退为路径枚举后逐个 `stat`。父目录规范化、临时文件与锁文件处理均不改变上文“仅普通 `.md` 且在 vault 根目录内”的扫描边界。
 - `doctor` 是按路径流式读取的：每篇笔记读取后立即提取诊断图所需的 `SourceDoc`、trust/新鲜度与附件检查结果，只保留紧凑的路径/ID/替代指针，不把整库 `LoadedNote`（原始字节、解析副本和正文）同时常驻。全量重建索引时，`graph.json` 直接借用现有 sources/graph 序列化而不整份克隆，并在索引提交后先释放文档数据再做图缓存编码。
 - 解析失败的笔记不阻塞其他文件；链接图会随目标集合变化重建派生解析结果。索引以 vault 相对 POSIX 路径为主键；id 重复时按 id 读取返回 `AMBIGUOUS_ID`，doctor 报告重复。
@@ -160,23 +167,31 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 
 ## 7. MCP
 
-- **入口**：stdio 默认关闭；HTTP/HTTPS 默认关闭、只读。stdio 模式可为 `read-only` / `create-only` / `read-write`；HTTP/HTTPS 共用 Bearer 令牌和一个写入开关（只读或读写）。两者共享 9 个工具：`vein_search`、`vein_read`、`vein_create`、`vein_update`、`vein_verify`、`vein_trust`、`vein_move`、`vein_delete`、`vein_lease`。
+- **入口与访问策略**：stdio 默认关闭，启用后默认 `read-write`；HTTP 与 HTTPS 是两个独立端点，默认均关闭、各自开启后默认 `read-only`。stdio 与每个 HTTP/HTTPS 端点都支持 `read-only` / `create-only` / `read-write` 三种写权限模式；**HTTP 与 HTTPS 各有独立的 Bearer 令牌、`write_mode`、`allow_delete`、监听地址与端口**（桌面配置中分别保留 `write_enabled` 兼容镜像），HTTPS 另有独立 TLS 配置；桌面设置持久化为 `[http]` 与 `[https]` 两张表，读取旧版共用单表配置时迁移并把旧共享令牌/写权限复制给两个端点。永久删除是写模式之外的独立能力：stdio 的 `.vein/config.toml` 的 `[mcp.stdio].allow_delete` 与桌面 `desktop-settings.toml` 的 `[http]`/`[https].allow_delete` 默认均为 `false`，仅在 `read-write` 下生效；CLI 降级到其他模式会清空 stdio 的许可（配置文件校验也会拒绝非 `read-write` 下的 `allow_delete = true`），桌面设置在读取、保存与应用时把非 `read-write` 的 `allow_delete` 归一为 `false`。旧配置读入 `false`，升级后已有 `read-write` 端点也需显式开启；旧版共用单表配置不继承 `allow_delete`。三者共享 11 个工具：`vein_search`、`vein_read`、`vein_folders`、`vein_create`、`vein_update`、`vein_verify`、`vein_trust`、`vein_move`、`vein_delete_preview`、`vein_delete`、`vein_lease`；`vein_folders` 只读，在所有模式下可用；`vein_delete_preview` 是只读预览，但与 `vein_delete` 一样要求端点同时处于 `read-write` 且开启 `allow_delete`，否则返回 `READ_ONLY`（`details.reason` 为 `write_mode` 或 `delete_disabled`）。
+- **提示词与规范声明**：`initialize` 除 `instructions` 外声明 `prompts` 能力；`prompts/list` 列出 `skill`，`prompts/get` 返回 `/skill` 指令说明与构建时嵌入的 `skills/vein-knowledge/SKILL.md` 正文（去除 YAML frontmatter），并接受可选的 `task` 字符串参数。prompts 不写入数据、不检查写权限模式。`instructions` 与工具描述声明工具命名、笔记元数据字段、`title`/`body` 边界、`folder` 选择规则与信任/删除规则。
+- **删除预览与确认**：`vein_delete_preview`（`readOnlyHint: true`）只读返回目标元数据、revision、警告、租约摘要、`confirmation_text` 与短期 `preview_token`；`vein_delete` 必须携带该 token 与必填的 `idempotency_key`，先校验 token 再由 `NoteService` 校验 revision、租约与幂等。token 过期、目标或 revision 不匹配时返回 `INVALID_INPUT`（`field: preview_token`）并提示重新预览确认；token 只证明预览与版本匹配，不代表人工同意，知脉无法验证对话中的同意，AI 须先展示预览并在用户下一条明确确认后再调用。删除不触碰附件；响应丢失时用同一 `idempotency_key` 与 `preview_token` 重试，成功后幂等重放返回 `already_deleted: true` 与 `receipt`。
+- **工具 schema、回执与错误**：每个工具定义带 `title` 与 `annotations`（`readOnlyHint`、`destructiveHint`、`idempotentHint`，`openWorldHint: false`），输入 schema 声明 `additionalProperties: false` 及 `oneOf`/条件约束（`vein_read` 的 id/path、`vein_create` 的 verified 条件、`vein_update` 的 body/append 互斥、`vein_verify` 的 review 互斥、`vein_lease` 的 renew/release 令牌），未知参数返回 `INVALID_INPUT` 并带 `field` 与 `details.unknown_arguments`。写工具（create/update/verify/trust/move/delete/lease）成功时在 `structuredContent.receipt` 附带统一回执（`tool`、`ok`、`summary`、`target`、`changed`、`warnings`，可选 `revision_before`/`revision_after`/`state`）；`vein_lease` 回执不含租约令牌，顶层仍返回令牌（`token`）。工具错误使用 `isError: true`，`structuredContent.error` 保留 `code`/`message`/`current_revision`/`expires_at`/`details` 并新增 `hint`、`retryable`（仅 `REVISION_CONFLICT`、`LEASE_HELD`、`BUSY`、`INDEX_UNAVAILABLE` 为 `true`）与 `field`；文本结果同步带出 `hint`/`retryable`。权限错误不会建议用 CLI 或直接改文件绕过。
 - **传输**：stdio 为按行 JSON-RPC 2.0，stdout 只写响应；HTTP/HTTPS 为无状态 Streamable HTTP 子集，单端点 `POST /mcp`、JSON 响应，通知/响应返回 `202`，不支持会话头、GET SSE 或 DELETE，请求体上限 2 MiB。支持的协议版本为 `2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25`，未知版本回报 `2025-11-25`。
-- **鉴权与网络**：Bearer 令牌常量时间比较；未授权返回 `401`。明文 HTTP 只允许绑定回环地址；非回环必须使用 HTTPS。HTTPS 使用配置的 PEM 证书/私钥；首次启用且未提供时会生成自签名证书（SAN：`localhost`、`127.0.0.1`、`::1`）。HTTP 与 HTTPS 各自拥有监听地址/端口，共用令牌和写入权限，不能使用相同的地址与端口。
-- **一致性**：所有工具进入同一个 `handle_message` 与 `call_tool`，复用 `NoteService` 的写锁、revision、租约、幂等与路径校验。HTTP 是 JSON 子集，不是带服务器推送的完整 Streamable HTTP 实现；客户端兼容性由客户端决定。
+- **鉴权与网络**：每个端点使用自己的 Bearer 令牌并做常量时间比较；缺失/错误令牌返回 `401`，一个端点的令牌不能访问另一个端点。明文 HTTP 只允许绑定回环地址；非回环必须使用 HTTPS。HTTPS 使用配置的 PEM 证书/私钥；首次启用且未提供时会生成自签名证书（SAN：`localhost`、`127.0.0.1`、`::1`）。HTTP 与 HTTPS 可单独或同时运行，各自拥有监听地址/端口、令牌与写入权限；同时启用时不能使用相同的地址与端口。
+- **一致性**：所有工具进入同一个 `handle_message` 与 `call_tool`，复用 `NoteService` 的写锁、revision、租约、幂等、路径与 `folder` 校验；请求处理还包含正文一级标题/frontmatter 校验。HTTP 与 stdio 共用同一套 JSON-RPC 方法（含 `prompts/list`、`prompts/get`）；HTTP 是 JSON 子集，不是带服务器推送的完整 Streamable HTTP 实现；客户端兼容性由客户端决定。
 
 配置、权限、工具参数与错误恢复详见 [MCP_CLIENT_SETUP.md](MCP_CLIENT_SETUP.md)，安全边界见 [../SECURITY.md](../SECURITY.md)。
 
 ## 8. 桌面端与运行时
 
-- **界面**：`crates/vein-desktop/src/App.tsx` 管理书库、标签页、元数据/信任/归档/移动弹窗与设置；`PaperEditor.tsx` 实现块编辑、阅读、大纲、反向链接和单篇阅读样式；`GraphView.tsx` + `graph/` 实现图谱，其中 `graph/archived.ts` 统一归档笔记的标签、摘要与无障碍文案：`engine.ts` 把归档节点画成空心实线圆环并使用弱化标签颜色，活跃节点为实心点，未解析引用为虚线空心环，归档节点不参与光晕；`SettingsModal.tsx` 负责六个设置分类（含“更新与关于”）；`UpdateCenter.tsx` 渲染“…”应用菜单、软件更新弹窗与“关于知脉”；`PatrolDetailDialog.tsx` 在通知中心之上渲染二级巡检详情，`useUpdater.ts`/`updaterClient.ts` 协调更新状态、自动检查/下载与浏览器演示后端。绝大多数可见标签为中文，`README.md` 提供英文概览，`README.zh.md` 提供中文版。
-- **编辑器布局与提示**：`PaperEditor.tsx` 按实测可用宽度与 `src/lib/editorLayout.ts` 的纯公式决定将哪些尾部工具移入“更多编辑操作”（保留固定的块类型、标题级别、插入链接入口，工具栏至少保留 260 px，窗口不超过 1284 px 时收紧间距）；`App.tsx` 用同一工具栏预算实测头部与页面/边缘 gutter，约束左右栏拖拽、键盘调整、隐藏重开与窗口缩放，避免 CSS 过渡期间侵入顶栏。大纲以单行省略显示，悬停/键盘焦点滚动，ResizeObserver 重测并处理减少动态效果；复制 stdio 配置等反馈通过 `Dialogs.tsx` 的可见 Toast（`is-visible`）呈现。
-- **Tauri 命令层**：`src-tauri/src/lib.rs` 暴露 `workspace_bootstrap`、`vein_create/save/verify_personal/trust_review/set_status/delete/read/rename`、`runtime_*`、`update_*` 与窗口命令。`desktop_backend.rs` 将请求映射到 `NoteService` 与 `DesktopRuntime`，在首次打开真正的新 vault 时调用 `bootstrap` 并只写入一次入门笔记；既有空库或含未纳管 Markdown 的目录不注入。
+- **首次启动与笔记库位置**：`AppState::open` 先判断启动来源：显式 `--vault` / `VEIN_VAULT` 直接尝试打开，失败仍显示加载错误页；否则读取本机配置目录的 `vault-location.json`，已记录且可用的笔记库直接打开主窗口，缺失/不可访问/不是知脉笔记库时进入恢复态 `onboarding`，没有记录则进入选择态，默认候选为 `Documents/Vein`，不会自动创建文件。`vault_location.rs` 的 `probe_vault` 区分新建、已有、非空不可用与不可访问；`onboarding_open_vault` / `onboarding_retry_vault` 使用异步 Tauri 命令，避免在事件循环主线程执行建库与创建主 WebView 造成阻塞；前者只在用户确认后打开/创建后端，恢复态的重试不允许借机创建空库。主窗口与 `onboarding` 在 `tauri.conf.json` 中都为 `create: false`，setup 按待处理状态只创建其中一个；`onboarding` 为固定 680 × 520、不可调整/最大化、无系统装饰的窗口，前端在 `index.html?window=onboarding` 渲染 `Onboarding.tsx`（自绘标题栏只保留最小化/关闭，无品牌标识与底部分割线，内容与底部操作栏四周统一 32px 留白）。此时关闭小窗且没有主窗口会退出应用。`vault_change_location` 先由界面保存当前未落盘修改，再在后端锁内停止旧运行时、校验目标：空或不存在的目标复制到新库（跳过锁、租约与索引等临时状态，原库保留），已有知脉笔记库直接切换；打开或保存位置失败时回滚并重开旧库。`SettingsModal.tsx` 的“数据与索引”页显示当前路径/笔记数并提供「更改位置…」，成功后重新载入界面以连接新库。
+- **书库文件夹与拖拽**：`Library.tsx` 的标题为「笔记库」，视图选项（筛选）按钮右侧是「新建文件夹」；`FolderCreateModal.tsx` 在输入框下校验空名、60 字符、路径分隔符/控制字符与重名，并调用 `vein_create_folder`。`App.tsx` 在 bootstrap 后调用 `vein_folders`，用 `lib/folders.ts` 把内置分组、笔记使用的分组和持久化的空自定义文件夹合并为侧栏树；空自定义文件夹来自 `.vein/folders.toml`，`vein_delete_folder` 只移除自定义持久化记录，内置「原则」「工作方式」「项目」「草稿」始终保留为空分组并显示提示。笔记行用 Pointer Events 拖拽（鼠标移动 6 px 启动、触屏长按 400 ms 启动，菜单按钮不触发），显示目标高亮、ghost 与「松开移至此处」，靠侧栏上下边缘自动滚动；释放后先等待/合并该笔记的在途保存，再保存新 `folder`，失败只回滚分组字段，成功 Toast 6.5 秒内可撤销。触屏长按以笔记行的 `touch-action: none` 换取拖拽识别，代价是从笔记行起手不能纵向滚动列表（可从文件夹行或空白处滚动）。
+- **全局悬浮滚动条**：`lib/overlayScrollbars.ts` 在 `main.tsx` 挂载应用后安装；`app.css` 隐藏原生滚动条，模块为实际可滚动的区域在固定层上投影 4 px / 6 px 的细滑块（13 px 命中热区、至少 28 px 长），支持拖动滑块、点击轨道与在轨道上滚轮，滚动后保持 1100 ms 再以 140 ms 渐隐，并自动纳入动态弹层与 portal。`.app` 内的层使用 z-index 118（低于 Toast 120），portal 到 `body` 的层使用 z-index 1000；标签栏 `#docTabsViewport` 与 `.library-main` 不投影悬浮滚动条。
+- **反向链接与链接定位**：`lib/backlinks.ts` 从当前载入的 `notes` 正文派生 `DerivedBacklink`：扫描 `lead`/`p`/`quote`/`callout`/`list`/`tasks` 块 HTML 中的 `a.wikilink[data-link]`，按 core 的 wiki 规则解析目标：不带 `/` 的按文件名 stem、标题或 frontmatter aliases（忽略大小写），带 `/` 的按 Markdown 文件相对路径后缀；多篇笔记命中同一目标视为歧义并忽略，只在 Markdown 规则零命中时回退前端 id。按目标出现序号生成记录（来源 id/标题、类型、引文、所在小节、原始目标与 `occurrence`）；未解析目标忽略。桌面后端 `WireNote` 额外输出 `aliases`，前端 `Note` 保留 `path`/`aliases`，保存后若文件名或别名变化则同步这两个字段供后续解析。该实现是已载入笔记正文的即时派生，不读取后端 LinkGraph，也不扫描表格单元格等其它块，覆盖范围与 core 的完整链接图不同。`App.tsx` 用 `deriveBacklinks` 生成面板数据（后端与演示模式都只显示派生结果，不再回退静态种子记录）；点击反向链接打开来源并请求 `occurrence` 定位，`Ctrl/⌘` 使用新标签打开。正文 `a.wikilink` 在阅读模式或 `Ctrl/⌘` 点击时由 App 解析并打开；带 `#标题` 的目标会请求 `anchor` 定位，按标题文本或与 core 一致的 slug 规则匹配唯一标题，重复标题不猜测定位；`#^块` 可以打开目标笔记但编辑器目前无法把 Markdown 块 ID 映射到前端块，不会滚动到对应块。`PaperEditor.tsx` 在加载后查找第 `occurrence` 个同目标链接或唯一标题块，滚动到块中心并临时高亮 `.block-unit.is-link-reveal`，完成后通过请求 id 向 App 确认清除；定位请求会取消该次导航的滚动恢复，避免覆盖跳转结果；若目标标签在跳转完成前被切走，App 会清除陈旧请求。反向链接页签和标题按去重后的来源笔记数显示，列表保留每处引用。
+- **标签页视图状态**：`App.tsx` 的 `tabViewStatesRef` 按标签保存模式、脉络/附加功能状态、`contextTab`、当前活动标题与 `docScroller` 滚动位置，`saveCurrentTabView` / `restoreTabView` 在打开、切换、关闭、归档与新建路径上调用；`restoreTabView` 没有记录时沿用 `noteViewDefaults` 的首次打开默认值，并把 `contextTab` 重置为大纲、活动标题置为该笔记首个标题或空，再通过 `requestAnimationFrame` 在 PaperEditor 重新挂载后恢复滚动；新建标签与新建笔记同样重置为大纲与空活动标题。`applyBackendBootstrap` 清空该 Map 与待恢复滚动。标签切换不清空正文状态（输入时已写入 App state），但光标与选区不是已保存状态的一部分。
+- **界面**：`crates/vein-desktop/src/App.tsx` 管理书库、标签页、元数据/信任/归档/移动弹窗与设置；`PaperEditor.tsx` 实现块编辑、阅读、大纲、反向链接和单篇阅读样式；`GraphView.tsx` + `graph/` 实现图谱，其中 `graph/archived.ts` 统一归档笔记的标签、摘要与无障碍文案：`engine.ts` 把归档节点画成空心实线圆环并使用弱化标签颜色，活跃节点为实心点，未解析引用为虚线空心环，归档节点不参与光晕；`SettingsModal.tsx` 负责六个设置分类（含“更新与关于”），提供 stdio 与两个**完全独立的 HTTP / HTTPS 区块**：各自有开关（开启后才展开）、多选写权限控件（「创建」「修改」「删除」，全不选为只读，读取/检索始终允许；勾选修改或删除会自动包含前置权限，取消创建会清空全部；界面映射为后端 `write_mode` + `allow_delete`，不再有单独的删除开关）、独立 Bearer 访问令牌（生成/轮换/复制）、监听地址与端口、客户端配置二级弹窗（HTTPS 另有 TLS 证书）；每个客户端配置弹窗只保存/复制本协议的一份 JSON；“诊断详情”按端点显示统一的写权限摘要（如“创建、修改、删除”）；`lib/folders.ts` 统一书库归组（显式 `folder` 优先，缺失时沿用旧标签映射，最后落入草稿；自定义文件夹使用编码后的 UI id），`lib/httpClientConfig.ts` 生成按协议客户端配置与三态规范化的纯逻辑，`lib/writePermissions.ts` 负责写权限多选的依赖闭包、摘要与后端字段映射，均供 Node 测试；`DocumentModals.tsx` 的笔记信息表单提供 `folder` 字段；桌面后端 `WireMetadata.folder` 透传该字段，旧前端省略字段时保留原值、空字符串清空；`UpdateCenter.tsx` 渲染“…”应用菜单、软件更新弹窗与“关于知脉”；`PatrolDetailDialog.tsx` 在通知中心之上渲染二级巡检详情，`useUpdater.ts`/`updaterClient.ts` 协调更新状态、自动检查/下载与浏览器演示后端。绝大多数可见标签为中文，`README.md` 提供英文概览，`README.zh.md` 提供中文版。
+- **编辑器布局与提示**：`PaperEditor.tsx` 按实测可用宽度与 `src/lib/editorLayout.ts` 的纯公式决定将哪些尾部工具移入“更多编辑操作”（保留固定的块类型、标题级别、插入链接入口，工具栏至少保留 260 px，窗口不超过 1284 px 时收紧间距）；`App.tsx` 用同一工具栏预算实测头部与页面/边缘 gutter，约束左右栏拖拽、键盘调整、隐藏重开与窗口缩放，避免 CSS 过渡期间侵入顶栏。大纲以单行省略显示，悬停/键盘焦点滚动，ResizeObserver 重测并处理减少动态效果；复制 stdio / HTTP 配置等反馈通过 `Dialogs.tsx` 的可见 Toast（`is-visible`）呈现。
+- **Tauri 命令层**：`src-tauri/src/lib.rs` 暴露 `workspace_bootstrap`、`vein_create/save/verify_personal/trust_review/set_status/delete/read/rename`、`vein_folders`/`vein_create_folder`/`vein_delete_folder`、`onboarding_context`/`vault_probe`/`vault_pick_folder`/`onboarding_open_vault`/`onboarding_retry_vault`/`vault_change_location`、`runtime_*`、`update_*` 与窗口命令。`desktop_backend.rs` 将请求映射到 `NoteService` 与 `DesktopRuntime`，在首次打开真正的新 vault 时调用 `bootstrap` 并只写入一次入门笔记；既有空库或含未纳管 Markdown 的目录不注入。
 - **应用内更新**：`src-tauri/src/updater.rs` 提供 `UpdateManager`。它请求官方仓库 `https://github.com/sorbte/vein/releases` 的公开 Release 列表，按渠道选择最高语义版本（预览构建使用 prerelease 发布，不提供不高于当前版本的发布），并按当前平台选择安装包与 `SHA256SUMS.txt`；下载地址必须匹配官方发布前缀。下载在后台线程流式写入配置目录 `updates/` 的按下载代次命名暂存文件，同时计算 SHA-256，与校验清单核对大小和摘要。取消会立即将状态恢复为可重新下载，并令旧代次线程的进度、成功或错误结果全部失效；旧线程只清理自己的暂存文件，不能覆盖新下载。失败会清理未完成文件。成功的安装包及摘要保存在 `update-state.json`（自动更新开关、上次检查时间、待安装包）；重启时仅在待安装版本仍高于当前版本且属于当前渠道时恢复“已下载并通过校验”，已升级到该版本或更高版本后自动清理旧包，避免重复安装、阻塞后续更新或降级。前端点击“重启并安装”会先等待或保存尚未落盘的笔记修改，保存失败/冲突时取消安装；安装命令会再次核对版本、本地文件摘要，然后启动系统安装程序并退出应用；不执行无确认的安装或重启，不替换应用可执行文件。自动更新仅自动检查与下载，默认关闭；手动检查、下载与安装始终由顶栏“…”应用菜单或更新弹窗触发。预览版更新也不依赖 Tauri updater 插件或发布侧签名清单。
-- **单实例**：桌面壳在 setup 之前注册 `tauri-plugin-single-instance`，并把后端初始化延后到 Tauri setup 中进行。Windows 使用命名互斥量、macOS 使用 Unix socket、Linux 使用会话 D-Bus 来识别已有实例；Linux 会话总线不可用时插件会记录警告并退化为允许启动新实例。正常情况下，重复启动由插件把激活转发给首个实例并立即退出，不会初始化后端、HTTP/巡检/文件监听、WebView 或托盘；首个实例调用 `show_main_window` 显示、取消最小化并聚焦已有主窗口。单实例锁不包含 vault 参数：需切换 vault 时应先退出已有实例。
-- **启动可见性**：主窗口在配置中以隐藏状态创建，后端与托盘就绪后才由 setup 调用 `show_main_window` 显示，避免初始化期间出现空白窗口。`StartupVisibility` 记录启动是否完成及是否收到再次启动请求；`--hidden` 开机自启在托盘可用时保持隐藏，但初始化期间到达的再次启动请求仍会在就绪后唤回窗口；托盘不可用时回退为显示窗口。
+- **单实例**：桌面壳在 setup 之前注册 `tauri-plugin-single-instance`，并把后端初始化延后到 Tauri setup 中进行。Windows 使用命名互斥量、macOS 使用 Unix socket、Linux 使用会话 D-Bus 来识别已有实例；Linux 会话总线不可用时插件会记录警告并退化为允许启动新实例。正常情况下，重复启动由插件把激活转发给首个实例并立即退出，不会初始化后端、HTTP/巡检/文件监听、WebView 或托盘；首个实例调用 `show_main_window` 显示、取消最小化并聚焦已有窗口（没有主窗口时优先显示首次设置的 `onboarding` 小窗）。单实例锁不包含 vault 参数；通过设置页更换位置时可直接在已有实例内完成，无需退出；启动时传入的 `--vault` 等参数在已有实例上不会生效，需先退出已有实例。
+- **启动可见性**：主窗口与首次设置小窗在配置中都为隐藏且不自动创建，setup 按 `AppState` 的待处理状态只创建 `onboarding` 或 `main` 之一，并沿用初始可见性判断（`--hidden`、托盘可用与启动期间是否收到再次启动请求）。`StartupVisibility` 记录启动是否完成及是否收到再次启动请求；`--hidden` 开机自启在托盘可用时保持隐藏，但初始化期间到达的再次启动请求仍会在就绪后唤回当前窗口；托盘不可用时回退为显示窗口。`onboarding` 创建后会再次强制退出全屏，确保固定小窗约束生效。
 - **保存与并发**：前端在编辑后约 700 ms 自动保存，`Ctrl/⌘ + S` 立即保存；每次保存携带载入时的 revision。若源文件被外部修改，`REVISION_CONFLICT` 会显示冲突提示，需从磁盘重新加载并合并。运行时会通过 `notify` 记录 vault 变化，但当前桌面端不会因外部编辑自动重载正在显示的笔记；请使用“从磁盘重新加载”或重新打开笔记。正确性来自每次操作的对账与 revision。
-- **运行时**：`DesktopRuntime`（[crates/vein-runtime/src/lib.rs](../crates/vein-runtime/src/lib.rs)）组合设置、HTTP/HTTPS 宿主、递归监听、巡检调度、系统通知、自启与托盘驻留。设置持久化到本机 `desktop-settings.toml`，巡检状态与通知中心在 `patrol-state.json`；两者不在 vault。HTTP/HTTPS、自启和巡检开关默认关闭，应用内通知默认开启。
+- **运行时**：`DesktopRuntime`（[crates/vein-runtime/src/lib.rs](../crates/vein-runtime/src/lib.rs)）组合设置、HTTP/HTTPS 宿主、递归监听、巡检调度、系统通知、自启与托盘驻留。设置持久化到本机 `desktop-settings.toml`（各端点的 `write_mode`、`allow_delete` 等），巡检状态与通知中心在 `patrol-state.json`；两者不在 vault。HTTP/HTTPS、自启和巡检开关默认关闭，应用内通知默认开启。
 - **巡检**：调度器读取 `PatrolSchedule`（本地时间五段 Cron，兼容旧的 Daily/Interval 值），按 `PatrolScope`（时效/信任、链接结构、索引健康）调用只读 `doctor`；按稳定 finding key 去重：新出现通知一次，持续存在不重复，消失后再出现重新通知。巡检只写用户配置目录的状态，不写 Markdown，不调用 AI。系统通知失败只记录到巡检结果，不影响笔记或索引。每条应用内巡检通知保存产生它的 `PatrolRun` 快照（`run`，随 `patrol-state.json` 持久化；旧状态没有该字段时按缺失兼容），因此打开较旧通知仍展示那一次巡检的发现。桌面端把运行时巡检通知的目标映射为带具体类别的 `patrol:*`（`patrol:review`、`patrol:expired`、`patrol:link`、`patrol:inspect`）：点击“查看”在通知中心上方打开二级巡检详情，显示该通知携带的巡检快照（旧数据回退到 `recentPatrol`）；只有“笔记筛选”会关闭通知中心与详情，并按通知目标切换书库的评审分类（断链/引用、待复核或已过期；`patrol:inspect` 回退为全部评审相关笔记），不会停留在一个看起来没有变化的宽泛视图上。二级详情打开期间，对应已读通知即使处于“未读”筛选也保持挂载，关闭时焦点回到原“查看”按钮。旧演示通知的 `filter:review`、`note:*`、`settings:*` 目标保留直接跳转语义。
 - **后台驻留**：只有开启“关闭窗口时驻留系统托盘”且系统托盘可用时，关闭窗口才会隐藏到托盘并继续运行 HTTP 与巡检等后台服务；否则关闭窗口会退出应用并停止这些运行时服务。显式退出始终会停止监听、调度器与 HTTP 宿主。开机自启注册 `--hidden --vault <abs> --cache-dir <abs> --config-dir <abs>`，不携带任何令牌。
 - **导出**：`vein-runtime` 的 `export_note_html` 提供不执行脚本、无远程资源、带 CSP 与协议检查的单篇 HTML 输出；桌面“更多操作 → 导出为独立 HTML”当前由前端根据当前笔记内容生成并下载 HTML，不写回 vault。两者都不应被视为对原始 Markdown 的替代备份。
@@ -188,7 +203,7 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 - HTTP 传输只使用 Bearer 令牌，不提供多用户身份认证、CORS 或浏览器登录。非回环监听必须启用 TLS；自签名证书只适合本地/调试，远程访问应替换证书或置于受控 TLS 代理之后。
 - WebView 端按块渲染 Markdown，并清洗行内标签；不执行笔记中的脚本，也不加载远程图片或远程资源。桌面端当前不打开外部链接（fail-closed）：链接被按内部链接解析，不会交给系统浏览器；导出不加载远程资源。Tauri 配置启用显式生产 CSP 与更宽的本地开发 CSP，并关闭 `withGlobalTauri`（[tauri.conf.json](../crates/vein-desktop/src-tauri/tauri.conf.json)）；capabilities 只开放列出的核心窗口权限，应用命令目前不加独立命令级 ACL。
 - 桌面设置页需要展示、复制、生成和编辑 HTTP 令牌与 TLS 证书/私钥，因此受信任的内置前端会从运行时快照获得这些值。这是当前预览版的已知边界：CSP、`withGlobalTauri=false` 与 Markdown 净化用于降低脚本注入风险，但尚未把秘密操作全部移到 Rust 侧；不要向桌面窗口加载第三方页面或不受信任的脚本。
-- 信任/时效标签与“AI 删除前须获用户同意”是行为流程，不是系统门禁。MCP 工具不能验证聊天中的用户同意，也不提供审批令牌；系统只能强制 revision、锁、租约、幂等、路径与原子写入不变量。
+- 信任/时效标签、“AI 删除前须获用户同意”与 `preview_token` 都不是用户同意验证或系统审批。MCP 工具不能验证聊天中的用户同意；`preview_token` 只绑定被预览的 id 与 revision、10 分钟内有效，用于校验预览与版本，不代表人工同意。系统强制的不变量是写权限模式、默认关闭且需显式开启的 `allow_delete` 能力、删除预览令牌、revision、锁、租约、幂等、路径与原子写入；权限错误不会提示用 CLI 或直接改文件绕过。
 - 未签名/未公证的预览包不提供发布链完整性保证；应用内更新只走官方 GitHub Releases，并用发布页 `SHA256SUMS.txt` 校验安装包 SHA-256，但这不是代码签名、公证或防篡改的发布签名链。自动更新下载时会通过 HTTPS 读取公开发布数据；默认尊重环境/系统代理，下载不携带用户凭据，不访问 vault 内容。
 
 ## 10. 测试与 CI
@@ -197,10 +212,10 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 
 - `vein-core` 单元/集成测试：Markdown/链接/存储与锁、服务读写、租约/移动/删除、搜索缓存、来源与信任等；
 - `vein-cli`：CLI 与 stdio MCP 的工具/协议/崩溃恢复测试；
-- `vein-mcp`：协议与 HTTP 传输测试（鉴权、权限、TLS、请求限制等）；
+- `vein-mcp`：协议与 HTTP 传输测试（鉴权、写权限与 `allow_delete`、删除预览令牌、回执、错误 `hint`/`retryable`、TLS、请求限制等）；
 - `vein-runtime`：设置校验、HTTP 宿主、巡检流程、监听、导出等；
-- `vein-desktop`：Tauri 命令层、桌面后端、单实例/Toast 壳契约与工作区集成测试；`updater.rs` 的单元测试用本地 mock HTTP 覆盖版本选择、校验清单、完整下载/摘要校验/持久化、校验失败与取消/错误路径，另有需网络的手动忽略测试验证真实 GitHub 预览发布；
-- 前端：`pnpm typecheck`、`pnpm build` 与受版本控制的 Node 纯逻辑测试（含 `editorLayout.test.ts` 的顶栏收纳、侧栏预算与大纲滚动节奏，`noteView.test.ts` 的默认阅读/编辑模式与脉络状态，`updateDisplay.test.ts` 的自动检查周期、体积/时间格式与错误标题，`patrolFilter.test.ts` 的巡检目标到评审分类映射，以及 `graph.test.ts` 中归档节点标签/摘要等回归断言）；
+- `vein-desktop`：Tauri 命令层、桌面后端（含 vault 位置探测/复制回滚与文件夹持久化命令）、单实例/Toast 壳契约、`vault_location.rs` 单元测试与工作区集成测试；`updater.rs` 的单元测试用本地 mock HTTP 覆盖版本选择、校验清单、完整下载/摘要校验/持久化、校验失败与取消/错误路径，另有需网络的手动忽略测试验证真实 GitHub 预览发布；
+- 前端：`pnpm typecheck`、`pnpm build` 与受版本控制的 Node 纯逻辑测试（含 `editorLayout.test.ts` 的顶栏收纳、侧栏预算与大纲滚动节奏，`noteView.test.ts` 的默认阅读/编辑模式与脉络状态，`updateDisplay.test.ts` 的自动检查周期、体积/时间格式与错误标题，`patrolFilter.test.ts` 的巡检目标到评审分类映射，`httpClientConfig.test.ts` 的 HTTP 写权限三态规范化/按协议独立生成客户端配置与占位符令牌/提示文案，`writePermissions.test.ts` 的写权限多选依赖闭包/访问字段映射/摘要，`folders.test.ts` 的显式 `folder` 优先/旧标签映射/自定义文件夹 id/输入校验，`overlayScrollbars.test.ts` 的时序常量/滑块尺寸与位置/最小长度与滚动范围夹取，`backlinks.test.ts` 的 wikilink 解析/未解析与重名歧义处理/标题 slug/按路径、文件名、标题、别名解析/按出现序号派生/链接身份字段比较，以及 `graph.test.ts` 中归档节点标签/摘要等回归断言）；
 
 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 在三平台先构建嵌入 Tauri 的前端 `dist`，再运行 Rust 格式、Clippy 与测试；另设前端 typecheck、纯逻辑测试与构建。预览发布流水线见 [RELEASE.md](RELEASE.md)。测试命令与本地运行步骤见 [DEVELOPMENT.md](DEVELOPMENT.md)。
 

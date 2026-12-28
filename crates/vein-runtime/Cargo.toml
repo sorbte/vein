@@ -23,3 +23,5 @@ ulid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+rustls = { workspace = true, default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { workspace = true, default-features = false, features = ["rustls-no-provider"] }

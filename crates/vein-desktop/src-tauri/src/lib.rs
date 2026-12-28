@@ -16,6 +16,7 @@ pub mod runtime_glue;
 pub mod security;
 pub mod session;
 pub mod updater;
+pub mod vault_location;
 
 // The browse read model is UI-independent and lives in vein-core so non-GUI
 // consumers do not have to link Tauri/WebView2.
@@ -28,13 +29,15 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Emitter, Manager, Runtime, State, WebviewWindow};
+use tauri::{Emitter, Manager, Runtime, State, WebviewWindow, WebviewWindowBuilder};
 
 use args::CliArgs;
 use desktop_backend::{
-    Bootstrap, DeleteNoteRequest, DeletedNote, DesktopBackend, RenameNoteRequest, RuntimeSnapshot,
-    SaveNoteRequest, SeedNote, StatusRequest, TrustReviewRequest, VerifyPersonalRequest, WireNote,
+    Bootstrap, DeleteNoteRequest, DeletedNote, DesktopBackend, FoldersSnapshot, RenameNoteRequest,
+    RuntimeSnapshot, SaveNoteRequest, SeedNote, StatusRequest, TrustReviewRequest,
+    VerifyPersonalRequest, WireFolder, WireNote,
 };
+use vault_location::{OnboardingContext, OnboardingMode, VaultProbe, VaultProbeKind};
 
 pub const APP_NAME: &str = "知脉";
 pub const APP_IDENTIFIER: &str = "com.vein.knowledge";
@@ -68,6 +71,9 @@ pub struct AppState {
     backend: Mutex<Option<DesktopBackend>>,
     startup_error: Option<String>,
     default_vault: bool,
+    config_dir: PathBuf,
+    vault_display: Mutex<String>,
+    onboarding: Mutex<Option<OnboardingContext>>,
     tray_available: AtomicBool,
     updates: Arc<updater::UpdateManager>,
 }
@@ -83,23 +89,77 @@ impl AppState {
             APP_VERSION,
             RELEASE_CHANNEL,
         ));
-        match DesktopBackend::open(&args.vault, args.cache_dir.clone(), config_dir) {
-            Ok(backend) => Self {
-                args,
-                backend: Mutex::new(Some(backend)),
-                startup_error: None,
-                default_vault,
-                tray_available: AtomicBool::new(false),
-                updates,
-            },
-            Err(message) => Self {
-                args,
-                backend: Mutex::new(None),
-                startup_error: Some(message),
-                default_vault,
-                tray_available: AtomicBool::new(false),
-                updates,
-            },
+        let mut backend = None;
+        let mut startup_error = None;
+        let mut onboarding = None;
+        let mut vault_display = vault_location::display_path(Path::new(&args.vault));
+
+        if !default_vault {
+            // An explicit --vault / VEIN_VAULT is an intentional override for
+            // scripts and development. Keep its previous behaviour: attempt to
+            // open it directly and show the load-error view when it fails.
+            match DesktopBackend::open(&args.vault, args.cache_dir.clone(), config_dir.clone()) {
+                Ok(opened) => {
+                    vault_display = vault_location::display_path(opened.vault_root());
+                    backend = Some(opened);
+                }
+                Err(message) => startup_error = Some(message),
+            }
+        } else if let Some(saved) = vault_location::load_saved_vault(&config_dir) {
+            let probe = vault_location::probe_vault(&saved);
+            if probe.kind == VaultProbeKind::Existing {
+                match DesktopBackend::open(&saved, args.cache_dir.clone(), config_dir.clone()) {
+                    Ok(opened) => {
+                        vault_display = vault_location::display_path(opened.vault_root());
+                        backend = Some(opened);
+                    }
+                    Err(message) => {
+                        onboarding = Some(OnboardingContext {
+                            mode: OnboardingMode::Recovery,
+                            path: probe.path.clone(),
+                            probe,
+                            message: Some(message),
+                        });
+                    }
+                }
+            } else {
+                let message = match probe.kind {
+                    VaultProbeKind::New => "记住的笔记库位置已不存在或无法访问。".to_string(),
+                    _ => vault_location::refusal_message(&probe),
+                };
+                onboarding = Some(OnboardingContext {
+                    mode: OnboardingMode::Recovery,
+                    path: probe.path.clone(),
+                    probe,
+                    message: if message.is_empty() {
+                        None
+                    } else {
+                        Some(message)
+                    },
+                });
+            }
+        } else {
+            // First launch: wait for an explicit choice instead of opening or
+            // creating anything automatically.
+            let probe = vault_location::probe_vault(Path::new(&args.vault));
+            onboarding = Some(OnboardingContext {
+                mode: OnboardingMode::Choose,
+                path: probe.path.clone(),
+                probe,
+                message: None,
+            });
+        }
+
+        Self {
+            args,
+            backend: Mutex::new(backend),
+            startup_error,
+            default_vault,
+            config_dir,
+            vault_display: Mutex::new(vault_display),
+            onboarding: Mutex::new(onboarding),
+            tray_available: AtomicBool::new(false),
+            updates,
         }
     }
 }
@@ -144,7 +204,287 @@ pub fn app_info_from(args: &CliArgs) -> AppInfo {
 
 #[tauri::command]
 fn app_info(state: State<'_, AppState>) -> AppInfo {
-    app_info_from(&state.args)
+    let mut info = app_info_from(&state.args);
+    if let Ok(display) = state.vault_display.lock() {
+        info.vault = display.clone();
+    }
+    info
+}
+
+fn nearest_existing_dir(path: &Path) -> Option<PathBuf> {
+    let mut cursor = Some(path);
+    while let Some(current) = cursor {
+        if current.is_dir() {
+            return Some(current.to_path_buf());
+        }
+        cursor = current.parent();
+    }
+    None
+}
+
+fn build_window_from_config(app: &tauri::AppHandle, label: &str) -> Result<WebviewWindow, String> {
+    let window_config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == label)
+        .cloned()
+        .ok_or_else(|| format!("缺少窗口配置：{label}"))?;
+    WebviewWindowBuilder::from_config(app, &window_config)
+        .map_err(|error| format!("无法创建窗口 {label}：{error}"))?
+        .build()
+        .map_err(|error| format!("无法创建窗口 {label}：{error}"))
+}
+
+fn show_main_after_onboarding(app: &tauri::AppHandle) -> Result<(), String> {
+    let main = app
+        .get_webview_window("main")
+        .ok_or_else(|| "无法找到主窗口".to_string())?;
+    main.show()
+        .map_err(|error| format!("无法显示主窗口：{error}"))?;
+    let _ = main.set_focus();
+    if let Some(onboarding) = app.get_webview_window("onboarding") {
+        let _ = onboarding.close();
+    }
+    Ok(())
+}
+
+fn rollback_opening_backend(state: &AppState) {
+    if let Ok(mut guard) = state.backend.lock()
+        && let Some(mut backend) = guard.take()
+    {
+        backend.shutdown();
+    }
+}
+
+/// Shared first-run finish path. For a new vault this is the only place that
+/// creates files; retry-from-recovery passes `allow_create = false` so a
+/// missing remembered folder is never turned into an empty vault by accident.
+fn finish_onboarding_open(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    raw_path: &str,
+    allow_create: bool,
+) -> Result<(), String> {
+    let path = vault_location::absolute_input(raw_path)?;
+    let probe = vault_location::probe_vault(&path);
+    match probe.kind {
+        VaultProbeKind::Existing => {}
+        VaultProbeKind::New if allow_create => {}
+        VaultProbeKind::New => {
+            return Err("仍然找不到笔记库。原位置不会自动新建空库。".to_string());
+        }
+        _ => return Err(vault_location::refusal_message(&probe)),
+    }
+    {
+        let guard = state
+            .backend
+            .lock()
+            .map_err(|_| "本地数据后端锁已损坏，请重启应用".to_string())?;
+        if guard.is_some() {
+            return Err("笔记库已经打开，无需重复初始化".to_string());
+        }
+    }
+
+    let main_already_existed = app.get_webview_window("main").is_some();
+    let opened = DesktopBackend::open(
+        &path,
+        state.args.cache_dir.clone(),
+        state.config_dir.clone(),
+    )?;
+    let opened_root = opened.vault_root().to_path_buf();
+    let display = vault_location::display_path(&opened_root);
+    {
+        let mut guard = state
+            .backend
+            .lock()
+            .map_err(|_| "本地数据后端锁已损坏，请重启应用".to_string())?;
+        *guard = Some(opened);
+    }
+
+    if !main_already_existed && let Err(error) = build_window_from_config(app, "main") {
+        rollback_opening_backend(state);
+        return Err(error);
+    }
+    if let Err(error) = vault_location::save_saved_vault(&state.config_dir, &opened_root) {
+        if !main_already_existed && let Some(main) = app.get_webview_window("main") {
+            let _ = main.close();
+        }
+        rollback_opening_backend(state);
+        return Err(error);
+    }
+    if let Ok(mut display_guard) = state.vault_display.lock() {
+        *display_guard = display;
+    }
+    if let Err(error) = show_main_after_onboarding(app) {
+        // Keep the onboarding context so the user can see the failure and
+        // retry instead of being left with no visible window.
+        if let Ok(mut guard) = state.backend.lock()
+            && let Some(mut backend) = guard.take()
+        {
+            backend.shutdown();
+        }
+        if !main_already_existed && let Some(main) = app.get_webview_window("main") {
+            let _ = main.close();
+        }
+        return Err(error);
+    }
+    if let Ok(mut onboarding) = state.onboarding.lock() {
+        *onboarding = None;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn onboarding_context(state: State<'_, AppState>) -> Result<OnboardingContext, String> {
+    let guard = state
+        .onboarding
+        .lock()
+        .map_err(|_| "首次设置状态锁已损坏，请重启应用".to_string())?;
+    guard
+        .clone()
+        .ok_or_else(|| "当前不需要首次设置".to_string())
+}
+
+#[tauri::command]
+fn vault_probe(path: String) -> Result<VaultProbe, String> {
+    let path = vault_location::absolute_input(&path)?;
+    Ok(vault_location::probe_vault(&path))
+}
+
+#[tauri::command]
+async fn vault_pick_folder(start: Option<String>) -> Result<Option<String>, String> {
+    let start_dir = start.as_deref().and_then(|raw| {
+        let path = vault_location::absolute_input(raw).ok()?;
+        nearest_existing_dir(&path)
+    });
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = rfd::FileDialog::new().set_title("选择笔记库位置");
+        if let Some(dir) = start_dir {
+            dialog = dialog.set_directory(dir);
+        }
+        dialog.pick_folder()
+    })
+    .await
+    .map_err(|error| format!("文件夹选择器失败：{error}"))?;
+    Ok(picked.map(|path| vault_location::display_path(&path)))
+}
+
+#[tauri::command]
+async fn onboarding_open_vault(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), String> {
+    finish_onboarding_open(&app, &state, &path, true)
+}
+
+#[tauri::command]
+async fn onboarding_retry_vault(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), String> {
+    finish_onboarding_open(&app, &state, &path, false)
+}
+
+fn reopen_previous_backend(state: &AppState, root: &Path) -> Result<DesktopBackend, String> {
+    DesktopBackend::open(root, state.args.cache_dir.clone(), state.config_dir.clone())
+}
+
+fn rollback_location_switch(
+    guard: &mut Option<DesktopBackend>,
+    state: &AppState,
+    old_root: &Path,
+    cleanup_target: Option<(&Path, bool)>,
+    primary_error: impl Into<String>,
+) -> String {
+    let mut message = primary_error.into();
+    if let Some((target, existed)) = cleanup_target
+        && let Err(cleanup) = vault_location::cleanup_failed_copy(target, existed)
+    {
+        message.push_str(&format!("；清理未完成的目标位置失败：{cleanup}"));
+    }
+    match reopen_previous_backend(state, old_root) {
+        Ok(backend) => *guard = Some(backend),
+        Err(error) => message.push_str(&format!("；重新打开原笔记库失败：{error}")),
+    }
+    message
+}
+
+/// Switch the active vault. For an empty/non-existent target the current
+/// vault is copied first (old location kept as backup); for an existing vein
+/// vault it is opened directly (current location kept untouched). All work is
+/// serialized under the backend lock; callers must have already flushed the
+/// UI's pending edits before invoking this command.
+#[tauri::command]
+fn vault_change_location(state: State<'_, AppState>, target: String) -> Result<String, String> {
+    let target_path = vault_location::absolute_input(&target)?;
+    let mut guard = state
+        .backend
+        .lock()
+        .map_err(|_| "本地数据后端锁已损坏，请重启应用".to_string())?;
+    let mut old = guard
+        .take()
+        .ok_or_else(|| "当前没有已打开的笔记库".to_string())?;
+    let old_root = old.vault_root().to_path_buf();
+    let probe = vault_location::probe_vault(&target_path);
+    if vault_location::same_path(&old_root, &target_path) {
+        *guard = Some(old);
+        return Err("目标位置就是当前笔记库，无需切换".to_string());
+    }
+    let copying = probe.kind == VaultProbeKind::New;
+    if !copying && probe.kind != VaultProbeKind::Existing {
+        *guard = Some(old);
+        return Err(vault_location::refusal_message(&probe));
+    }
+    let target_existed = target_path.exists();
+    old.shutdown();
+    drop(old);
+
+    if copying && let Err(error) = vault_location::copy_vault_tree(&old_root, &target_path) {
+        let message = rollback_location_switch(
+            &mut guard,
+            &state,
+            &old_root,
+            None,
+            format!("复制笔记库失败：{error}"),
+        );
+        return Err(message);
+    }
+    let opened = match DesktopBackend::open(
+        &target_path,
+        state.args.cache_dir.clone(),
+        state.config_dir.clone(),
+    ) {
+        Ok(opened) => opened,
+        Err(error) => {
+            let cleanup = copying.then_some((target_path.as_path(), target_existed));
+            let message = rollback_location_switch(
+                &mut guard,
+                &state,
+                &old_root,
+                cleanup,
+                format!("无法打开新位置的笔记库：{error}"),
+            );
+            return Err(message);
+        }
+    };
+    if let Err(error) = vault_location::save_saved_vault(&state.config_dir, opened.vault_root()) {
+        let mut opened = opened;
+        opened.shutdown();
+        let cleanup = copying.then_some((target_path.as_path(), target_existed));
+        let message = rollback_location_switch(&mut guard, &state, &old_root, cleanup, error);
+        return Err(message);
+    }
+    let display = vault_location::display_path(opened.vault_root());
+    *guard = Some(opened);
+    drop(guard);
+    if let Ok(mut current) = state.vault_display.lock() {
+        *current = display.clone();
+    }
+    Ok(display)
 }
 
 fn with_backend<T>(
@@ -233,6 +573,24 @@ async fn vein_rename(
 }
 
 #[tauri::command]
+async fn vein_folders(state: State<'_, AppState>) -> Result<FoldersSnapshot, String> {
+    with_backend(&state, |backend| backend.folders())
+}
+
+#[tauri::command]
+async fn vein_create_folder(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<WireFolder, String> {
+    with_backend(&state, |backend| backend.create_folder(&name))
+}
+
+#[tauri::command]
+async fn vein_delete_folder(state: State<'_, AppState>, name: String) -> Result<(), String> {
+    with_backend(&state, |backend| backend.delete_folder(&name))
+}
+
+#[tauri::command]
 async fn runtime_snapshot(state: State<'_, AppState>) -> Result<RuntimeSnapshot, String> {
     with_backend(&state, |backend| Ok(backend.runtime_snapshot()))
 }
@@ -282,9 +640,10 @@ async fn runtime_set_stdio(
     state: State<'_, AppState>,
     enabled: bool,
     mode: Option<String>,
+    allow_delete: Option<bool>,
 ) -> Result<RuntimeSnapshot, String> {
     with_backend(&state, |backend| {
-        backend.set_stdio(enabled, mode.as_deref())
+        backend.set_stdio(enabled, mode.as_deref(), allow_delete)
     })
 }
 
@@ -376,7 +735,10 @@ fn quit_application(app: tauri::AppHandle, state: State<'_, AppState>) -> Result
 }
 
 fn show_main_window<R: Runtime>(app: &tauri::AppHandle<R>) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app
+        .get_webview_window("main")
+        .or_else(|| app.get_webview_window("onboarding"))
+    {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
@@ -520,6 +882,11 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
             // without starting HTTP/patrol/watchers or touching vault state.
             let state = AppState::open(cli, default_vault);
             let hidden_start = state.args.hidden;
+            let onboarding_pending = state
+                .onboarding
+                .lock()
+                .map(|guard| guard.is_some())
+                .unwrap_or(false);
             app.manage(state);
             let tray_ok = match setup_tray(app.handle()) {
                 Ok(()) => true,
@@ -531,8 +898,15 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
             if let Some(state) = app.try_state::<AppState>() {
                 state.tray_available.store(tray_ok, Ordering::SeqCst);
             }
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_title(APP_NAME);
+            let window_label = if onboarding_pending {
+                "onboarding"
+            } else {
+                "main"
+            };
+            let window = build_window_from_config(app.handle(), window_label)
+                .map_err(std::io::Error::other)?;
+            if onboarding_pending {
+                let _ = window.set_fullscreen(false);
             }
             let startup = app.state::<StartupVisibility>();
             // Publish readiness before reading the flag: a request arriving
@@ -544,12 +918,19 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
                 tray_ok,
                 startup.show_requested.load(Ordering::SeqCst),
             ) {
-                show_main_window(app.handle());
+                let _ = window.show();
+                let _ = window.set_focus();
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            onboarding_context,
+            vault_probe,
+            vault_pick_folder,
+            onboarding_open_vault,
+            onboarding_retry_vault,
+            vault_change_location,
             shell_capabilities,
             window_minimize,
             window_toggle_maximize,
@@ -568,6 +949,9 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
             vein_read,
             vein_take_over_lease,
             vein_rename,
+            vein_folders,
+            vein_create_folder,
+            vein_delete_folder,
             runtime_snapshot,
             runtime_save_settings,
             runtime_run_patrol,
@@ -586,6 +970,18 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
         .build(tauri::generate_context!())
         .map_err(|error| format!("启动知脉桌面窗口失败：{error}"))?;
     app.run(|handle, event| {
+        if let tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Destroyed,
+            ..
+        } = &event
+            && label == "onboarding"
+            && handle.get_webview_window("main").is_none()
+        {
+            // Closing the first-run window without completing setup exits the
+            // app; the tray must not keep an inaccessible hidden process alive.
+            handle.exit(0);
+        }
         if matches!(event, tauri::RunEvent::Exit)
             && let Some(state) = handle.try_state::<AppState>()
             && let Ok(mut guard) = state.backend.lock()

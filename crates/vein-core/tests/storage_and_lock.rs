@@ -199,6 +199,26 @@ fn atomic_replace_creates_replaces_and_leaves_no_temp_files() {
 }
 
 #[test]
+fn atomic_replace_tolerates_a_reader_holding_the_target_open() {
+    let temp = tempdir().unwrap();
+    let target = temp.path().join("note.md");
+    atomic_replace(&target, b"old bytes").unwrap();
+    let reader = fs::File::open(&target).unwrap();
+    atomic_replace(&target, b"new bytes from a lock-free writer").unwrap();
+    assert_eq!(
+        fs::read(&target).unwrap(),
+        b"new bytes from a lock-free writer"
+    );
+    drop(reader);
+    let leftovers: Vec<_> = fs::read_dir(temp.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(".vein-tmp-"))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
+}
+
+#[test]
 fn atomic_move_does_not_overwrite_and_durable_delete_removes() {
     let temp = tempdir().unwrap();
     let source = temp.path().join("source.md");
@@ -241,6 +261,62 @@ fn lock_times_out_for_a_second_thread_in_the_same_process() {
     assert!(elapsed >= Duration::from_millis(100), "elapsed {elapsed:?}");
     drop(held);
     let _reacquired = VaultLock::acquire(&root, 500).unwrap();
+}
+
+#[test]
+fn vault_lock_and_index_lock_are_independent() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("vault");
+    create_lock_dir(&root);
+
+    let vault_guard = VaultLock::acquire(&root, 500).unwrap();
+    let index_guard = VaultLock::acquire_index(&root, 500).unwrap();
+    let other_root = root.clone();
+    let index_busy = std::thread::spawn(move || {
+        VaultLock::acquire_index(&other_root, 80)
+            .err()
+            .map(|err| err.code)
+    })
+    .join()
+    .unwrap();
+    assert_eq!(
+        index_busy,
+        Some(ErrorCode::Busy),
+        "the index lock must still be exclusive"
+    );
+    drop(index_guard);
+    drop(vault_guard);
+
+    let index_guard = VaultLock::acquire_index(&root, 500).unwrap();
+    let vault_guard = VaultLock::acquire(&root, 500).unwrap();
+    drop(vault_guard);
+    drop(index_guard);
+}
+
+#[test]
+fn try_acquire_index_is_nonblocking_and_never_steals_the_lock() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("vault");
+    create_lock_dir(&root);
+
+    let held = VaultLock::try_acquire_index(&root).unwrap();
+    assert!(held.is_some(), "a free index lock must be acquired");
+    let started = std::time::Instant::now();
+    let contended = VaultLock::try_acquire_index(&root).unwrap();
+    assert!(contended.is_none(), "the index lock is already held");
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(250),
+        "try_acquire_index must not wait for the holder"
+    );
+    drop(held);
+
+    // A held vault lock does not prevent the separate index try-lock.
+    let vault_guard = VaultLock::acquire(&root, 500).unwrap();
+    let index_guard = VaultLock::try_acquire_index(&root)
+        .unwrap()
+        .expect("the index lock is independent of the vault lock");
+    drop(index_guard);
+    drop(vault_guard);
 }
 
 /// Child half of the cross-process test. Does nothing unless the parent sets

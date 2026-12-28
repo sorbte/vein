@@ -10,6 +10,8 @@ vein-core = { path = "../vein-core" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+blake3.workspace = true
+chrono.workspace = true
 axum.workspace = true
 axum-server = { workspace = true, features = ["tls-rustls-ring"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "time"] }

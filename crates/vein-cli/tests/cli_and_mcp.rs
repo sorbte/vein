@@ -86,6 +86,26 @@ impl CliEnv {
         assert_eq!(config["mcp"]["stdio"]["enabled"], true);
         assert_eq!(config["mcp"]["stdio"]["mode"], mode);
     }
+
+    fn enable_stdio_with_delete(&self, mode: &str, allow_delete: bool) {
+        let allow_delete = if allow_delete { "true" } else { "false" };
+        let config = self.run_json(&[
+            "config",
+            "set-stdio",
+            "--enabled",
+            "true",
+            "--mode",
+            mode,
+            "--allow-delete",
+            allow_delete,
+        ]);
+        assert_eq!(config["mcp"]["stdio"]["enabled"], true);
+        assert_eq!(config["mcp"]["stdio"]["mode"], mode);
+        assert_eq!(
+            config["mcp"]["stdio"]["allow_delete"],
+            allow_delete == "true"
+        );
+    }
 }
 
 struct McpProcess {
@@ -207,6 +227,7 @@ fn cli_workflow_covers_config_note_operations_graph_doctor_and_exit_codes() {
     assert_eq!(config["timezone"], "UTC");
     assert_eq!(config["mcp"]["stdio"]["enabled"], false);
     assert_eq!(config["mcp"]["stdio"]["mode"], "read-write");
+    assert_eq!(config["mcp"]["stdio"]["allow_delete"], false);
 
     // stdio MCP is refused unless explicitly enabled; stdout stays empty.
     let disabled = env
@@ -225,6 +246,8 @@ fn cli_workflow_covers_config_note_operations_graph_doctor_and_exit_codes() {
         "CLI Note",
         "--body",
         "cli unique token",
+        "--folder",
+        "项目",
         "--summary",
         "cli summary",
         "--tags",
@@ -238,6 +261,8 @@ fn cli_workflow_covers_config_note_operations_graph_doctor_and_exit_codes() {
     assert_eq!(created["metadata"]["tags"], json!(["ops", "rust"]));
     assert_eq!(created["trust"]["effective"], "trusted");
     assert_eq!(created["metadata"]["origin"], "human");
+    assert_eq!(created["folder"], "项目");
+    assert_eq!(created["metadata"]["folder"], "项目");
     assert_eq!(created["freshness"], "fresh");
     let id = created["id"].as_str().unwrap().to_string();
     let mut revision = created["revision"].as_str().unwrap().to_string();
@@ -280,8 +305,12 @@ fn cli_workflow_covers_config_note_operations_graph_doctor_and_exit_codes() {
         &revision,
         "--append",
         "appended cli token",
+        "--folder",
+        "Rust 异步",
     ]);
     assert_eq!(updated["trust"]["effective"], "trusted");
+    assert_eq!(updated["folder"], "Rust 异步");
+    assert_eq!(updated["metadata"]["folder"], "Rust 异步");
     assert!(updated["metadata"]["trust_reviewed_at"].is_string());
     assert_eq!(updated["metadata"]["origin"], "human");
     revision = updated["revision"].as_str().unwrap().to_string();
@@ -419,6 +448,44 @@ fn cli_workflow_covers_config_note_operations_graph_doctor_and_exit_codes() {
     let reenabled = env.run_json(&["config", "set-stdio", "--enabled", "true"]);
     assert_eq!(reenabled["mcp"]["stdio"]["enabled"], true);
     assert_eq!(reenabled["mcp"]["stdio"]["mode"], "read-only");
+    assert_eq!(reenabled["mcp"]["stdio"]["allow_delete"], false);
+
+    // Delete permission is explicit, requires read-write mode, and is cleared
+    // when the mode is downgraded.
+    let with_delete = env.run_json(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--mode",
+        "read-write",
+        "--allow-delete",
+        "true",
+    ]);
+    assert_eq!(with_delete["mcp"]["stdio"]["allow_delete"], true);
+    let downgraded = env.run_json(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--mode",
+        "read-only",
+    ]);
+    assert_eq!(downgraded["mcp"]["stdio"]["allow_delete"], false);
+    let rejected = env.run(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--allow-delete",
+        "true",
+    ]);
+    assert_eq!(rejected.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("allow_delete"),
+        "{}",
+        String::from_utf8_lossy(&rejected.stderr)
+    );
 
     // Read selection and stable error exit codes.
     let both = env.run(&["read", "--id", &id, "--path", "notes/cli-note.md"]);
@@ -449,7 +516,7 @@ fn cli_workflow_covers_config_note_operations_graph_doctor_and_exit_codes() {
 #[test]
 fn stdio_mcp_full_session_works_without_desktop_app_and_stdout_is_pure_jsonrpc() {
     let env = CliEnv::new();
-    env.enable_stdio("read-write");
+    env.enable_stdio_with_delete("read-write", true);
     let mut mcp = McpProcess::spawn(&env);
 
     let init = mcp.request(
@@ -471,7 +538,7 @@ fn stdio_mcp_full_session_works_without_desktop_app_and_stdout_is_pure_jsonrpc()
     let ping = mcp.request("ping", json!({}));
     assert_eq!(ping["result"], json!({}));
     let list = mcp.request("tools/list", json!({}));
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 9);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 11);
 
     // 1. New note default is unverified + untrusted, so default search omits it.
     let created = mcp.call(
@@ -765,9 +832,18 @@ fn stdio_mcp_full_session_works_without_desktop_app_and_stdout_is_pure_jsonrpc()
     );
     let grant2 = expect_ok(&grant2).clone();
     assert_eq!(grant2["fencing"], 2);
+    let preview = expect_ok(&mcp.call("vein_delete_preview", json!({"id": id}))).clone();
+    let preview_token = preview["preview_token"].as_str().unwrap().to_string();
+    assert_eq!(preview["target"]["revision"], rev);
+    assert_eq!(preview["active_lease"]["id"], id);
     let denied_delete = mcp.call(
         "vein_delete",
-        json!({"id": id, "expected_revision": rev, "idempotency_key": "mcp-delete-e2e"}),
+        json!({
+            "id": id,
+            "expected_revision": rev,
+            "idempotency_key": "mcp-delete-e2e",
+            "preview_token": preview_token.clone()
+        }),
     );
     expect_error(&denied_delete, "LEASE_HELD");
     let wrong_token_delete = mcp.call(
@@ -776,6 +852,7 @@ fn stdio_mcp_full_session_works_without_desktop_app_and_stdout_is_pure_jsonrpc()
             "id": id,
             "expected_revision": rev,
             "idempotency_key": "mcp-delete-e2e",
+            "preview_token": preview_token.clone(),
             "lease_token": "vein-lease-2-wrong"
         }),
     );
@@ -786,6 +863,7 @@ fn stdio_mcp_full_session_works_without_desktop_app_and_stdout_is_pure_jsonrpc()
             "id": id,
             "expected_revision": rev,
             "idempotency_key": "mcp-delete-e2e",
+            "preview_token": preview_token.clone(),
             "lease_token": grant2["token"]
         }),
     );
@@ -797,7 +875,12 @@ fn stdio_mcp_full_session_works_without_desktop_app_and_stdout_is_pure_jsonrpc()
     assert!(!env.vault.join(".vein/trash").exists());
     let retried = mcp.call(
         "vein_delete",
-        json!({"id": id, "expected_revision": rev, "idempotency_key": "mcp-delete-e2e"}),
+        json!({
+            "id": id,
+            "expected_revision": rev,
+            "idempotency_key": "mcp-delete-e2e",
+            "preview_token": preview_token.clone()
+        }),
     );
     let retried = expect_ok(&retried);
     assert_eq!(retried["deleted"], true);
@@ -1059,4 +1142,58 @@ fn two_cli_processes_conflict_on_the_same_expected_revision() {
             .as_str()
             .unwrap()
     );
+}
+
+#[test]
+fn stdio_read_write_without_allow_delete_rejects_delete_preview() {
+    let env = CliEnv::new();
+    // Default allow_delete is false even when stdio is read-write.
+    env.enable_stdio("read-write");
+    let mut mcp = McpProcess::spawn(&env);
+    mcp.request(
+        "initialize",
+        json!({
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": { "name": "cli-delete-default", "version": "0.1" }
+        }),
+    );
+    mcp.notify("notifications/initialized", json!({}));
+    let denied = mcp.call(
+        "vein_delete_preview",
+        json!({"id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"}),
+    );
+    let error = expect_error(&denied, "READ_ONLY");
+    assert_eq!(error["details"]["reason"], "delete_disabled");
+    assert_eq!(error["details"]["required_capability"], "allow_delete");
+    assert_eq!(error["retryable"], false);
+    assert!(
+        error["hint"]
+            .as_str()
+            .unwrap()
+            .contains("allow-delete true"),
+        "{error}"
+    );
+    let denied_delete = mcp.call(
+        "vein_delete",
+        json!({
+            "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "expected_revision": "blake3:irrelevant",
+            "idempotency_key": "never-runs",
+            "preview_token": "dp1.9999999999.deadbeef"
+        }),
+    );
+    let error = expect_error(&denied_delete, "READ_ONLY");
+    assert_eq!(error["details"]["reason"], "delete_disabled");
+
+    let (status, extra_stdout, stderr) = mcp.finish();
+    assert!(
+        status.success(),
+        "vein mcp exit={status:?}; stderr={stderr}"
+    );
+    assert!(
+        extra_stdout.trim().is_empty(),
+        "extra stdout: {extra_stdout:?}"
+    );
+    assert!(stderr.trim().is_empty(), "unexpected stderr: {stderr}");
 }

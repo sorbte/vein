@@ -15,12 +15,13 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use vein_core::NoteService;
 use vein_core::clock::{Clock, FixedClock, SystemClock};
+use vein_core::config::McpWriteMode;
 use vein_core::model::{Actor, CreateInput};
 use vein_runtime::DesktopRuntime;
 use vein_runtime::autostart::AutostartBackend;
 use vein_runtime::notifier::SystemNotifier;
 use vein_runtime::settings::{
-    BackgroundSettings, DesktopSettings, HttpSettings, PatrolSchedule, RuntimePaths,
+    BackgroundSettings, DesktopSettings, HttpSettings, HttpsSettings, PatrolSchedule, RuntimePaths,
 };
 
 pub const FIXED_NOW: &str = "2026-06-15T10:00:00Z";
@@ -245,14 +246,26 @@ pub fn snapshot_tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 /// Enable/disable HTTP while keeping other defaults.
-pub fn http_enabled(port: u16, token: &str, write_enabled: bool) -> DesktopSettings {
+pub fn http_enabled(port: u16, token: &str, write_mode: McpWriteMode) -> DesktopSettings {
     let mut settings = DesktopSettings::default();
     settings.http.enabled = true;
-    settings.http.http_enabled = true;
     settings.http.port = port;
     settings.http.bearer_token = Some(token.to_string());
-    settings.http.write_enabled = write_enabled;
+    settings.http.write_mode = write_mode;
+    settings.http.write_enabled = write_mode == McpWriteMode::ReadWrite;
     settings
+}
+
+/// Independent HTTPS endpoint with its own token and write mode.
+pub fn https_enabled(port: u16, token: &str, write_mode: McpWriteMode) -> HttpsSettings {
+    HttpsSettings {
+        enabled: true,
+        port,
+        bearer_token: Some(token.to_string()),
+        write_mode,
+        write_enabled: write_mode == McpWriteMode::ReadWrite,
+        ..HttpsSettings::default()
+    }
 }
 
 /// Enable patrol with a schedule and default scope.
@@ -269,6 +282,10 @@ pub fn background(settings: &mut DesktopSettings) -> &mut BackgroundSettings {
 
 pub fn http(settings: &mut DesktopSettings) -> &mut HttpSettings {
     &mut settings.http
+}
+
+pub fn https(settings: &mut DesktopSettings) -> &mut HttpsSettings {
+    &mut settings.https
 }
 
 /// Bind port 0 to discover a currently free loopback port.
@@ -376,6 +393,45 @@ pub fn post_mcp(
         }
         None => http_request(addr, "POST", "/mcp", &[], Some(&body)),
     }
+}
+
+/// POST a JSON-RPC message to `/mcp` over HTTPS, trusting only `cert_pem`.
+pub fn https_post_mcp(
+    addr: &str,
+    cert_pem: &str,
+    token: Option<&str>,
+    payload: &serde_json::Value,
+) -> std::result::Result<(u16, String), String> {
+    // `ring` is the provider enabled for both axum-server and this test client.
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let root = ureq::tls::Certificate::from_pem(cert_pem.as_bytes())
+        .map_err(|err| format!("解析测试证书失败：{err}"))?;
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .root_certs(ureq::tls::RootCerts::new_with_certs(&[root]))
+        .unversioned_rustls_crypto_provider(provider)
+        .build();
+    let agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(15)))
+        .tls_config(tls)
+        .build()
+        .new_agent();
+    let body = serde_json::to_string(payload).map_err(|err| err.to_string())?;
+    let mut request = agent
+        .post(&format!("https://{addr}/mcp"))
+        .header("Content-Type", "application/json");
+    if let Some(token) = token {
+        request = request.header("Authorization", &format!("Bearer {token}"));
+    }
+    let mut response = request.send(&body).map_err(|err| err.to_string())?;
+    let status = response.status().as_u16();
+    let text = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|err| err.to_string())?;
+    Ok((status, text))
 }
 
 /// `tools/call` payload for `vein_create`.

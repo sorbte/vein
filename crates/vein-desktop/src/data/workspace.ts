@@ -1,4 +1,5 @@
 import type { RuntimePatrolRun } from "../lib/backend";
+import { folderLabelForId } from "../lib/folders";
 
 export type HeadingLevel = 1 | 2 | 3;
 
@@ -69,6 +70,12 @@ export interface Backlink {
   type: string;
   quote: string;
   context: string;
+  /** Frontend id of the note containing the wikilink (derived backlinks only). */
+  sourceId?: string;
+  /** Raw wikilink target in the source note, e.g. `目标笔记#标题`. */
+  target?: string;
+  /** Zero-based occurrence of `target` inside the source note. */
+  occurrence?: number;
 }
 
 export interface Note {
@@ -80,11 +87,18 @@ export interface Note {
   reviewRequired: boolean;
   blocks: Block[];
   backlinks: Backlink[];
+  /** Vault-relative path from the backend, used for stem/path link matching. */
+  path?: string;
+  /** Frontmatter aliases, used for wikilink matching. */
+  aliases?: string[];
 }
 
 export interface Folder {
   id: string;
   label: string;
+  /** Backend folder listing metadata; absent for demo-derived folders. */
+  builtIn?: boolean;
+  noteCount?: number;
   /** Large-library demo only: 0 initial, 1 second scroll batch, 2 final batch. */
   batch?: number;
 }
@@ -202,10 +216,7 @@ export const initialFolders: Folder[] = [
   { id: "drafts", label: "草稿" },
 ];
 
-export const folderLabel = (id: string): string =>
-  id === "getting-started"
-    ? "入门"
-    : initialFolders.find((folder) => folder.id === id)?.label ?? "草稿";
+export const folderLabel = (id: string): string => folderLabelForId(id);
 
 export const initialNotes: Record<string, Note> = {
   "knowledge-web": {

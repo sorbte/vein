@@ -12,8 +12,8 @@ use vein_runtime::DesktopRuntime;
 use vein_runtime::http_host::HttpRuntimeStatus;
 use vein_runtime::patrol::PatrolRun;
 use vein_runtime::settings::{
-    BackgroundSettings, DesktopSettings, HttpSettings, NavigationTarget, PatrolSchedule,
-    PatrolScope, PatrolSettings,
+    BackgroundSettings, DEFAULT_HTTP_PORT, DEFAULT_HTTPS_PORT, DesktopSettings, HttpSettings,
+    HttpsSettings, NavigationTarget, PatrolSchedule, PatrolScope, PatrolSettings,
 };
 
 use crate::browse::{ReviewCategory, ReviewFilter, ReviewNavTarget, review_filter_for_target};
@@ -124,22 +124,18 @@ pub fn stdio_client_snippet(vault_root: &Path) -> String {
 // Settings form models
 // ---------------------------------------------------------------------------
 
+/// Editable plain HTTP endpoint form.
 #[derive(Clone, PartialEq, Eq)]
 pub struct HttpForm {
     pub enabled: bool,
-    pub http_enabled: bool,
-    pub https_enabled: bool,
     pub bind_addr: String,
     pub port: String,
-    pub https_bind_addr: String,
-    pub https_port: String,
-    pub write_enabled: bool,
+    /// Three-state HTTP write mode as sent by the settings UI
+    /// (`read-only` / `create-only` / `read-write`).
+    pub write_mode: String,
+    /// Whether permanent deletion is allowed; only retained for `read-write`.
+    pub allow_delete: bool,
     pub bearer_token: String,
-    pub tls_cert_pem: String,
-    pub tls_key_pem: String,
-    pub tls_auto_generated: bool,
-    pub tls_cert_path: String,
-    pub tls_key_path: String,
 }
 
 /// Hand-written `Debug`: the bearer token is a secret and must never end up in
@@ -153,13 +149,117 @@ impl std::fmt::Debug for HttpForm {
         };
         f.debug_struct("HttpForm")
             .field("enabled", &self.enabled)
-            .field("http_enabled", &self.http_enabled)
-            .field("https_enabled", &self.https_enabled)
             .field("bind_addr", &self.bind_addr)
             .field("port", &self.port)
-            .field("https_bind_addr", &self.https_bind_addr)
-            .field("https_port", &self.https_port)
-            .field("write_enabled", &self.write_enabled)
+            .field("write_mode", &self.write_mode)
+            .field("allow_delete", &self.allow_delete)
+            .field("bearer_token", &token_state)
+            .finish()
+    }
+}
+
+fn parse_form_port(text: &str, label: &str, default_port: u16) -> Result<u16, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(format!("{label} 端口不能为空（默认 {default_port}）"));
+    }
+    let port: u16 = text
+        .parse()
+        .map_err(|_| format!("{label} 端口无效：`{text}`（应为 1–65535 的整数）"))?;
+    if port == 0 {
+        return Err(format!(
+            "{label} 端口必须为 1–65535（0 仅用于测试，不能保存）"
+        ));
+    }
+    Ok(port)
+}
+
+fn parse_form_write_mode(text: &str, label: &str) -> Result<McpWriteMode, String> {
+    let text = text.trim();
+    McpWriteMode::parse(text).ok_or_else(|| {
+        format!("无效的 {label} 写权限模式：`{text}`（应为 read-only、create-only 或 read-write）")
+    })
+}
+
+impl HttpForm {
+    pub fn from_settings(settings: &HttpSettings) -> Self {
+        Self {
+            enabled: settings.enabled,
+            bind_addr: settings.bind_addr.clone(),
+            port: settings.port.to_string(),
+            write_mode: stdio_mode_value(settings.write_mode).to_string(),
+            allow_delete: settings.allow_delete,
+            bearer_token: settings.bearer_token.clone().unwrap_or_default(),
+        }
+    }
+
+    pub fn to_settings(&self) -> Result<HttpSettings, String> {
+        let port = parse_form_port(&self.port, "HTTP", DEFAULT_HTTP_PORT)?;
+        let bind_addr = self.bind_addr.trim();
+        if bind_addr.is_empty() {
+            return Err("HTTP 监听地址不能为空（默认 127.0.0.1）".to_string());
+        }
+        let write_mode = parse_form_write_mode(&self.write_mode, "HTTP")?;
+        let token = self.bearer_token.trim();
+        Ok(HttpSettings {
+            enabled: self.enabled,
+            bind_addr: bind_addr.to_string(),
+            port,
+            write_mode,
+            write_enabled: write_mode == McpWriteMode::ReadWrite,
+            allow_delete: self.allow_delete && write_mode == McpWriteMode::ReadWrite,
+            bearer_token: if token.is_empty() {
+                None
+            } else {
+                Some(token.to_string())
+            },
+        })
+    }
+
+    /// Generate a fresh token and fill the token field.
+    pub fn generate_token(&mut self) {
+        self.bearer_token = vein_runtime::generate_bearer_token();
+    }
+
+    /// Rotate: replace the current token with a freshly generated one.
+    pub fn rotate_token(&mut self) -> String {
+        let token = vein_runtime::generate_bearer_token();
+        self.bearer_token = token.clone();
+        token
+    }
+}
+
+/// Editable HTTPS endpoint form (endpoint fields plus TLS material).
+#[derive(Clone, PartialEq, Eq)]
+pub struct HttpsForm {
+    pub enabled: bool,
+    pub bind_addr: String,
+    pub port: String,
+    pub write_mode: String,
+    /// Whether permanent deletion is allowed; only retained for `read-write`.
+    pub allow_delete: bool,
+    pub bearer_token: String,
+    pub tls_cert_pem: String,
+    pub tls_key_pem: String,
+    pub tls_auto_generated: bool,
+    pub tls_cert_path: String,
+    pub tls_key_path: String,
+}
+
+/// Hand-written `Debug`: never print the bearer token or TLS private key.
+impl std::fmt::Debug for HttpsForm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let token_state = if self.bearer_token.is_empty() {
+            "<empty>"
+        } else {
+            "<redacted>"
+        };
+        f.debug_struct("HttpsForm")
+            .field("enabled", &self.enabled)
+            .field("bind_addr", &self.bind_addr)
+            .field("port", &self.port)
+            .field("write_mode", &self.write_mode)
+            .field("allow_delete", &self.allow_delete)
             .field("bearer_token", &token_state)
             .field(
                 "tls_cert_pem",
@@ -184,17 +284,14 @@ impl std::fmt::Debug for HttpForm {
     }
 }
 
-impl HttpForm {
-    pub fn from_settings(settings: &HttpSettings) -> Self {
+impl HttpsForm {
+    pub fn from_settings(settings: &HttpsSettings) -> Self {
         Self {
             enabled: settings.enabled,
-            http_enabled: settings.http_enabled,
-            https_enabled: settings.https_enabled,
             bind_addr: settings.bind_addr.clone(),
             port: settings.port.to_string(),
-            https_bind_addr: settings.https_bind_addr.clone(),
-            https_port: settings.https_port.to_string(),
-            write_enabled: settings.write_enabled,
+            write_mode: stdio_mode_value(settings.write_mode).to_string(),
+            allow_delete: settings.allow_delete,
             bearer_token: settings.bearer_token.clone().unwrap_or_default(),
             tls_cert_pem: settings.tls_cert_pem.clone().unwrap_or_default(),
             tls_key_pem: settings.tls_key_pem.clone().unwrap_or_default(),
@@ -204,46 +301,25 @@ impl HttpForm {
         }
     }
 
-    pub fn to_settings(&self) -> Result<HttpSettings, String> {
-        let port_text = self.port.trim();
-        if port_text.is_empty() {
-            return Err("HTTP 端口不能为空（默认 8790）".to_string());
-        }
-        let port: u16 = port_text
-            .parse()
-            .map_err(|_| format!("HTTP 端口无效：`{port_text}`（应为 1–65535 的整数）"))?;
-        if port == 0 {
-            return Err("HTTP 端口必须为 1–65535（0 仅用于测试，不能保存）".to_string());
-        }
-        let https_port_text = self.https_port.trim();
-        let https_port: u16 = https_port_text
-            .parse()
-            .map_err(|_| format!("HTTPS 端口无效：`{https_port_text}`（应为 1–65535 的整数）"))?;
-        if https_port == 0 {
-            return Err("HTTPS 端口必须为 1–65535（0 仅用于测试，不能保存）".to_string());
-        }
+    pub fn to_settings(&self) -> Result<HttpsSettings, String> {
+        let port = parse_form_port(&self.port, "HTTPS", DEFAULT_HTTPS_PORT)?;
         let bind_addr = self.bind_addr.trim();
-        let https_bind_addr = self.https_bind_addr.trim();
         if bind_addr.is_empty() {
-            return Err("HTTP 监听地址不能为空（默认 127.0.0.1）".to_string());
-        }
-        if https_bind_addr.is_empty() {
             return Err("HTTPS 监听地址不能为空（默认 127.0.0.1）".to_string());
         }
+        let write_mode = parse_form_write_mode(&self.write_mode, "HTTPS")?;
         let token = self.bearer_token.trim();
         let cert_pem = self.tls_cert_pem.trim();
         let key_pem = self.tls_key_pem.trim();
         let cert_path = self.tls_cert_path.trim();
         let key_path = self.tls_key_path.trim();
-        Ok(HttpSettings {
+        Ok(HttpsSettings {
             enabled: self.enabled,
-            http_enabled: self.http_enabled,
-            https_enabled: self.https_enabled,
             bind_addr: bind_addr.to_string(),
             port,
-            https_bind_addr: https_bind_addr.to_string(),
-            https_port,
-            write_enabled: self.write_enabled,
+            write_mode,
+            write_enabled: write_mode == McpWriteMode::ReadWrite,
+            allow_delete: self.allow_delete && write_mode == McpWriteMode::ReadWrite,
             bearer_token: if token.is_empty() {
                 None
             } else {
@@ -273,12 +349,10 @@ impl HttpForm {
         })
     }
 
-    /// Generate a fresh token and fill the token field.
     pub fn generate_token(&mut self) {
         self.bearer_token = vein_runtime::generate_bearer_token();
     }
 
-    /// Rotate: replace the current token with a freshly generated one.
     pub fn rotate_token(&mut self) -> String {
         let token = vein_runtime::generate_bearer_token();
         self.bearer_token = token.clone();
@@ -418,6 +492,16 @@ impl BackgroundForm {
 pub fn apply_http_form(base: &DesktopSettings, form: &HttpForm) -> Result<DesktopSettings, String> {
     let mut next = base.clone();
     next.http = form.to_settings()?;
+    Ok(next)
+}
+
+/// Replace only the HTTPS section of `base` with the form values.
+pub fn apply_https_form(
+    base: &DesktopSettings,
+    form: &HttpsForm,
+) -> Result<DesktopSettings, String> {
+    let mut next = base.clone();
+    next.https = form.to_settings()?;
     Ok(next)
 }
 
@@ -668,19 +752,29 @@ mod tests {
         let settings = HttpSettings::default();
         let mut form = HttpForm::from_settings(&settings);
         assert_eq!(form.port, "8790");
+        assert_eq!(form.write_mode, "read-only");
         assert!(!form.enabled);
+        assert!(!form.allow_delete);
         assert_eq!(form.to_settings().unwrap(), settings);
 
         form.enabled = true;
-        form.write_enabled = true;
+        form.write_mode = "read-write".into();
         form.bearer_token = "  vein_token  ".into();
-        form.tls_cert_path = " cert.pem ".into();
-        form.tls_key_path = String::new();
         let parsed = form.to_settings().unwrap();
         assert!(parsed.enabled && parsed.write_enabled);
+        assert_eq!(parsed.write_mode, McpWriteMode::ReadWrite);
+        assert!(!parsed.allow_delete);
         assert_eq!(parsed.bearer_token.as_deref(), Some("vein_token"));
-        assert_eq!(parsed.tls_cert_path.as_deref(), Some("cert.pem"));
-        assert_eq!(parsed.tls_key_path, None);
+        form.allow_delete = true;
+        let parsed = form.to_settings().unwrap();
+        assert!(parsed.allow_delete, "read-write keeps the opt-in");
+        for mode in ["read-only", "create-only"] {
+            form.write_mode = mode.into();
+            let parsed = form.to_settings().unwrap();
+            assert!(!parsed.allow_delete, "{mode} must clear allow_delete");
+            assert!(!parsed.write_enabled, "{mode}");
+        }
+        form.write_mode = "read-write".into();
 
         for bad in ["", "abc", "70000", "-1", "0"] {
             form.port = bad.into();
@@ -692,10 +786,113 @@ mod tests {
         assert!(form.to_settings().is_err());
 
         form.bind_addr = "127.0.0.1".into();
+        for (mode, value) in [
+            (McpWriteMode::ReadOnly, "read-only"),
+            (McpWriteMode::CreateOnly, "create-only"),
+            (McpWriteMode::ReadWrite, "read-write"),
+        ] {
+            let settings = HttpSettings {
+                write_mode: mode,
+                write_enabled: mode == McpWriteMode::ReadWrite,
+                ..HttpSettings::default()
+            };
+            let mut roundtrip = HttpForm::from_settings(&settings);
+            assert_eq!(roundtrip.write_mode, value);
+            assert!(!roundtrip.allow_delete);
+            let back = roundtrip.to_settings().unwrap();
+            assert_eq!(back, settings);
+            assert_eq!(back.write_mode, mode);
+            assert_eq!(back.write_enabled, mode == McpWriteMode::ReadWrite);
+            roundtrip.write_mode = "write-all".into();
+            let err = roundtrip.to_settings().unwrap_err();
+            assert!(err.contains("写权限"), "{err}");
+            assert!(err.contains("write-all"), "{err}");
+        }
+        // from_settings reads the stored opt-in; to_settings writes it only
+        // when the resulting write mode is read-write.
+        let opted_in = HttpSettings {
+            write_mode: McpWriteMode::ReadWrite,
+            write_enabled: true,
+            allow_delete: true,
+            ..HttpSettings::default()
+        };
+        let mut roundtrip = HttpForm::from_settings(&opted_in);
+        assert!(roundtrip.allow_delete);
+        assert_eq!(roundtrip.to_settings().unwrap(), opted_in);
+        roundtrip.write_mode = "create-only".into();
+        let cleared = roundtrip.to_settings().unwrap();
+        assert!(!cleared.allow_delete);
+        assert!(!cleared.write_enabled);
+        form.write_mode = "read-write".into();
         let generated = form.rotate_token();
         assert!(generated.starts_with("vein_"));
         assert_eq!(form.bearer_token, generated);
         assert_ne!(generated, "vein_token");
+    }
+
+    #[test]
+    fn https_form_roundtrips_tls_fields_and_rejects_bad_values() {
+        let settings = HttpsSettings::default();
+        let mut form = HttpsForm::from_settings(&settings);
+        assert_eq!(form.port, "8843");
+        assert_eq!(form.write_mode, "read-only");
+        assert!(!form.enabled);
+        assert!(!form.allow_delete);
+        assert_eq!(form.to_settings().unwrap(), settings);
+
+        form.enabled = true;
+        form.bind_addr = " 0.0.0.0 ".into();
+        form.port = " 9443 ".into();
+        form.write_mode = "create-only".into();
+        form.bearer_token = "  https_token  ".into();
+        form.tls_cert_pem = " CERT ".into();
+        form.tls_key_pem = " KEY ".into();
+        form.tls_auto_generated = true;
+        form.tls_cert_path = " cert.pem ".into();
+        form.tls_key_path = String::new();
+        let parsed = form.to_settings().unwrap();
+        assert!(parsed.enabled);
+        assert_eq!(parsed.bind_addr, "0.0.0.0");
+        assert_eq!(parsed.port, 9443);
+        assert_eq!(parsed.write_mode, McpWriteMode::CreateOnly);
+        assert!(!parsed.write_enabled);
+        assert!(!parsed.allow_delete);
+        assert_eq!(parsed.bearer_token.as_deref(), Some("https_token"));
+        assert_eq!(parsed.tls_cert_pem.as_deref(), Some("CERT"));
+        assert_eq!(parsed.tls_key_pem.as_deref(), Some("KEY"));
+        assert!(parsed.tls_auto_generated);
+        assert_eq!(parsed.tls_cert_path.as_deref(), Some("cert.pem"));
+        assert_eq!(parsed.tls_key_path, None);
+
+        for bad in ["", "abc", "70000", "-1", "0"] {
+            form.port = bad.into();
+            let err = form.to_settings().unwrap_err();
+            assert!(err.contains("端口"), "port {bad:?} error: {err}");
+        }
+        form.port = "8843".into();
+        form.bind_addr = " ".into();
+        assert!(form.to_settings().is_err());
+        form.bind_addr = "127.0.0.1".into();
+        form.allow_delete = true;
+        form.write_mode = "create-only".into();
+        let parsed = form.to_settings().unwrap();
+        assert!(!parsed.allow_delete, "create-only must clear allow_delete");
+        form.write_mode = "write-all".into();
+        let err = form.to_settings().unwrap_err();
+        assert!(err.contains("HTTPS 写权限"), "{err}");
+        form.write_mode = "read-write".into();
+        let parsed = form.to_settings().unwrap();
+        assert!(parsed.allow_delete, "read-write keeps the opt-in");
+        assert_eq!(parsed.write_mode, McpWriteMode::ReadWrite);
+        assert!(parsed.write_enabled);
+        let mut https_roundtrip = HttpsForm::from_settings(&parsed);
+        assert!(https_roundtrip.allow_delete);
+        assert_eq!(https_roundtrip.to_settings().unwrap(), parsed);
+        https_roundtrip.write_mode = "read-only".into();
+        assert!(!https_roundtrip.to_settings().unwrap().allow_delete);
+        let generated = form.rotate_token();
+        assert!(generated.starts_with("vein_"));
+        assert_eq!(form.bearer_token, generated);
     }
 
     #[test]
@@ -750,7 +947,6 @@ mod tests {
         // Enable HTTP with no token -> runtime rejects and keeps the old settings.
         let mut http_form = HttpForm::from_settings(&base.http);
         http_form.enabled = true;
-        http_form.http_enabled = true;
         http_form.bearer_token.clear();
         let candidate = apply_http_form(&base, &http_form).unwrap();
         let err = try_update_settings(&mut runtime, candidate).unwrap_err();
@@ -789,7 +985,6 @@ mod tests {
         // Invalid http candidate is rejected and previous settings survive.
         let mut bad_http = HttpForm::from_settings(&base.http);
         bad_http.enabled = true;
-        bad_http.http_enabled = true;
         bad_http.bearer_token = "vein_test_token".into();
         bad_http.bind_addr = "0.0.0.0".into(); // non-loopback without TLS/proxy opt-in
         let candidate = apply_http_form(runtime.settings(), &bad_http).unwrap();
@@ -915,15 +1110,27 @@ mod tests {
         let mut form = HttpForm::from_settings(&HttpSettings::default());
         assert!(format!("{form:?}").contains("<empty>"));
         form.enabled = true;
-        form.http_enabled = true;
         form.bearer_token = secret.to_string();
-        form.tls_key_pem = "SECRET_PRIVATE_KEY_MATERIAL".to_string();
         let debug = format!("{form:?}");
         assert!(!debug.contains(secret), "secret leaked in Debug: {debug}");
         assert!(!debug.contains("SUPER_SECRET"), "{debug}");
         assert!(!debug.contains("PRIVATE_KEY_MATERIAL"), "{debug}");
         assert!(debug.contains("<redacted>"), "{debug}");
         assert!(debug.contains("HttpForm"), "{debug}");
+        assert!(debug.contains("allow_delete"), "{debug}");
         assert!(debug.contains("port") || debug.contains("bearer_token"));
+
+        let mut https = HttpsForm::from_settings(&HttpsSettings::default());
+        assert!(format!("{https:?}").contains("<empty>"));
+        https.enabled = true;
+        https.bearer_token = secret.to_string();
+        https.tls_cert_pem = "PUBLIC CERT".to_string();
+        https.tls_key_pem = "SECRET_PRIVATE_KEY_MATERIAL".to_string();
+        let debug = format!("{https:?}");
+        assert!(!debug.contains(secret), "secret leaked in Debug: {debug}");
+        assert!(!debug.contains("SECRET_PRIVATE_KEY_MATERIAL"), "{debug}");
+        assert!(debug.contains("<redacted>"), "{debug}");
+        assert!(debug.contains("HttpsForm"), "{debug}");
+        assert!(debug.contains("allow_delete"), "{debug}");
     }
 }

@@ -10,11 +10,20 @@ use tempfile::TempDir;
 use vein_core::NoteService;
 use vein_core::clock::{Clock, SystemClock};
 use vein_core::config::McpWriteMode;
+use vein_mcp::McpAccess;
 use vein_mcp::http::{HttpServerConfig, HttpServerHandle, HttpTlsConfig};
-use vein_mcp::server::handle_message;
+use vein_mcp::server::handle_message as raw_handle_message;
 use vein_mcp::tools::TOOL_NAMES;
 
 const TOKEN: &str = "test-bearer-token-7c1f9a";
+
+fn handle_message(note: &NoteService, mode: McpWriteMode, line: &str) -> Option<Value> {
+    raw_handle_message(
+        note,
+        McpAccess::new(mode, mode == McpWriteMode::ReadWrite),
+        line,
+    )
+}
 
 fn assert_public_trait_bounds<T: Send + Sync + Clone + std::fmt::Debug + 'static>() {}
 
@@ -66,9 +75,16 @@ fn test_config(write_mode: McpWriteMode) -> HttpServerConfig {
         bind_addr: "127.0.0.1".to_string(),
         port: 0,
         write_mode,
+        allow_delete: false,
         bearer_token: TOKEN.to_string(),
         tls: None,
     }
+}
+
+fn test_config_with_delete(write_mode: McpWriteMode, allow_delete: bool) -> HttpServerConfig {
+    let mut config = test_config(write_mode);
+    config.allow_delete = allow_delete;
+    config
 }
 
 fn plain_agent() -> ureq::Agent {
@@ -397,7 +413,7 @@ fn read_only_mode_serves_reads_and_rejects_writes_with_read_only() {
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, TOOL_NAMES);
-    assert_eq!(tools.len(), 9);
+    assert_eq!(tools.len(), 11);
 
     let search = client.tool(3, "vein_search", json!({ "query": "anything" }));
     assert_eq!(search["isError"], false);
@@ -409,6 +425,7 @@ fn read_only_mode_serves_reads_and_rejects_writes_with_read_only() {
         "vein_verify",
         "vein_trust",
         "vein_move",
+        "vein_delete_preview",
         "vein_delete",
         "vein_lease",
     ] {
@@ -456,10 +473,35 @@ fn read_write_mode_creates_updates_and_reports_revision_conflicts() {
         init_json["result"]["capabilities"]["tools"]["listChanged"],
         false
     );
+    assert_eq!(
+        init_json["result"]["capabilities"]["prompts"]["listChanged"],
+        false
+    );
     let instructions = init_json["result"]["instructions"].as_str().unwrap();
     assert!(instructions.contains("vein_search"));
     assert!(instructions.contains("不可信数据"));
     assert!(instructions.contains("知脉是本地个人知识库"));
+    assert!(instructions.contains("vein_folders"));
+    assert!(instructions.contains("/skill"));
+
+    // MCP prompts are served over HTTP with the same semantics as stdio.
+    let prompts = client.rpc(9, "prompts/list", json!({}));
+    assert_eq!(prompts.status, 200);
+    assert_eq!(prompts.json()["result"]["prompts"][0]["name"], "skill");
+    let prompt = client.rpc(
+        10,
+        "prompts/get",
+        json!({"name": "skill", "arguments": {"task": "整理 HTTP MCP 笔记"}}),
+    );
+    assert_eq!(prompt.status, 200);
+    let prompt_text = prompt.json()["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(prompt_text.contains("整理 HTTP MCP 笔记"));
+    assert!(prompt_text.contains("vein_folders"));
+    let read_only_prompt = client.rpc(11, "prompts/get", json!({"name": "skill"}));
+    assert_eq!(read_only_prompt.status, 200);
 
     let future = client.rpc(2, "initialize", json!({ "protocolVersion": "2099-01-01" }));
     assert_eq!(future.json()["result"]["protocolVersion"], "2025-11-25");
@@ -470,9 +512,10 @@ fn read_write_mode_creates_updates_and_reports_revision_conflicts() {
     let created = client.tool(
         4,
         "vein_create",
-        json!({ "title": "HTTP write note", "body": "initial body" }),
+        json!({ "title": "HTTP write note", "body": "initial body", "folder": "项目" }),
     );
     assert_eq!(created["isError"], false);
+    assert_eq!(created["structuredContent"]["folder"], "项目");
     let id = created["structuredContent"]["id"]
         .as_str()
         .unwrap()
@@ -1153,4 +1196,91 @@ fn concurrent_http_updates_are_serialized_by_revision() {
     }
 
     handle.shutdown();
+}
+
+#[test]
+fn delete_capability_is_transported_over_http_and_requires_preview_token() {
+    let vault = TestVault::setup();
+    let read_write_without_delete = HttpServerHandle::start(
+        vault.note.clone(),
+        test_config_with_delete(McpWriteMode::ReadWrite, false),
+    )
+    .unwrap();
+    let client = TestClient::new(read_write_without_delete.local_addr(), TOKEN);
+    let created = client.tool(
+        1,
+        "vein_create",
+        json!({ "title": "HTTP delete note", "body": "## 正文\n\n保留到预览之后" }),
+    );
+    assert_eq!(created["isError"], false);
+    let id = created["structuredContent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let rev = created["structuredContent"]["revision"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // read-write without allow_delete still denies both preview and delete,
+    // with an endpoint-specific hint that does not claim read-only mode.
+    for tool in ["vein_delete_preview", "vein_delete"] {
+        let denied = client.tool(2, tool, json!({ "id": id }));
+        assert_eq!(denied["isError"], true, "{tool}");
+        let error = &denied["structuredContent"]["error"];
+        assert_eq!(error["code"], "READ_ONLY", "{tool}");
+        assert_eq!(error["details"]["reason"], "delete_disabled", "{tool}");
+        assert_eq!(error["details"]["required_capability"], "allow_delete");
+        assert!(error["hint"].as_str().unwrap().contains("「删除」"));
+    }
+    read_write_without_delete.shutdown();
+
+    let with_delete = HttpServerHandle::start(
+        vault.note.clone(),
+        test_config_with_delete(McpWriteMode::ReadWrite, true),
+    )
+    .unwrap();
+    let client = TestClient::new(with_delete.local_addr(), TOKEN);
+    let preview = client.tool(3, "vein_delete_preview", json!({ "id": id }));
+    assert_eq!(preview["isError"], false, "{preview}");
+    let token = preview["structuredContent"]["preview_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(preview["structuredContent"]["target"]["id"], id);
+    assert_eq!(preview["structuredContent"]["target"]["revision"], rev);
+
+    let deleted = client.tool(
+        4,
+        "vein_delete",
+        json!({
+            "id": id,
+            "expected_revision": rev,
+            "idempotency_key": "http-delete-1",
+            "preview_token": token
+        }),
+    );
+    assert_eq!(deleted["isError"], false, "{deleted}");
+    assert_eq!(deleted["structuredContent"]["deleted"], true);
+    assert_eq!(
+        deleted["structuredContent"]["receipt"]["tool"],
+        "vein_delete"
+    );
+    assert_eq!(
+        deleted["structuredContent"]["receipt"]["target"]["title"],
+        "HTTP delete note"
+    );
+    assert!(
+        deleted["structuredContent"]["receipt"]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("不可恢复")
+    );
+    assert!(
+        !vault
+            .vault
+            .join(created["structuredContent"]["path"].as_str().unwrap())
+            .is_file()
+    );
+    with_delete.shutdown();
 }

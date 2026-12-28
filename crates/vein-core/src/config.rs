@@ -76,6 +76,9 @@ pub struct StdioConfig {
     /// Disabled by default; must be explicitly enabled by a human.
     pub enabled: bool,
     pub mode: McpWriteMode,
+    /// Whether permanent deletions are allowed. Only effective with
+    /// `ReadWrite`; every other mode rejects `vein_delete` regardless.
+    pub allow_delete: bool,
 }
 
 impl Default for StdioConfig {
@@ -83,7 +86,25 @@ impl Default for StdioConfig {
         Self {
             enabled: false,
             mode: McpWriteMode::ReadWrite,
+            allow_delete: false,
         }
+    }
+}
+
+impl StdioConfig {
+    /// Drop a stale delete permission when the write mode does not allow it.
+    /// Loaded configurations are normalized in memory so a hand-edited file
+    /// cannot make the whole vault unreadable; the next save persists the
+    /// normalized value.
+    pub fn normalize_permissions(&mut self) {
+        if self.mode != McpWriteMode::ReadWrite {
+            self.allow_delete = false;
+        }
+    }
+
+    /// Deletion requires both the read-write mode and the explicit opt-in.
+    pub fn delete_allowed(&self) -> bool {
+        self.mode == McpWriteMode::ReadWrite && self.allow_delete
     }
 }
 
@@ -151,6 +172,11 @@ impl VaultConfig {
                 "lease_default_ttl_seconds must be greater than zero",
             ));
         }
+        if self.mcp.stdio.allow_delete && self.mcp.stdio.mode != McpWriteMode::ReadWrite {
+            return Err(CoreError::invalid_input(
+                "mcp.stdio.allow_delete requires mcp.stdio.mode = \"read-write\"",
+            ));
+        }
         Ok(())
     }
 }
@@ -172,8 +198,9 @@ pub fn load_config(vault_root: &Path) -> Result<VaultConfig> {
     })?;
     let text = String::from_utf8(bytes)
         .map_err(|_| CoreError::invalid_input("vault config is not valid UTF-8"))?;
-    let config: VaultConfig = toml::from_str(&text)
+    let mut config: VaultConfig = toml::from_str(&text)
         .map_err(|err| CoreError::invalid_input(format!("invalid vault config: {err}")))?;
+    config.mcp.stdio.normalize_permissions();
     config.validate()?;
     Ok(config)
 }
@@ -212,4 +239,66 @@ pub fn default_cache_root() -> PathBuf {
         return PathBuf::from(home).join(".cache").join("vein");
     }
     std::env::temp_dir().join("vein-cache")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loading_normalizes_stale_stdio_delete_permission_without_bricking_the_vault() {
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        fs::create_dir_all(vault.join(".vein")).unwrap();
+        let stale = r#"
+schema = 1
+timezone = "UTC"
+default_review_policy = "normal"
+ignored_paths = []
+lock_timeout_ms = 5000
+lease_default_ttl_seconds = 600
+
+[mcp.stdio]
+enabled = true
+mode = "read-only"
+allow_delete = true
+"#;
+        fs::write(config_path(&vault), stale).unwrap();
+        let loaded = load_config(&vault).expect("stale but fail-closed config must still load");
+        assert_eq!(loaded.mcp.stdio.mode, McpWriteMode::ReadOnly);
+        assert!(!loaded.mcp.stdio.allow_delete);
+        assert!(!loaded.mcp.stdio.delete_allowed());
+        // Loading does not rewrite the user's file; the next explicit save
+        // writes the normalized value.
+        assert!(
+            fs::read_to_string(config_path(&vault))
+                .unwrap()
+                .contains("allow_delete = true")
+        );
+        save_config(&vault, &loaded).unwrap();
+        let saved = fs::read_to_string(config_path(&vault)).unwrap();
+        assert!(saved.contains("allow_delete = false"), "{saved}");
+        assert!(saved.contains("mode = \"read-only\""), "{saved}");
+    }
+
+    #[test]
+    fn read_write_with_allow_delete_survives_load_and_save() {
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        fs::create_dir_all(vault.join(".vein")).unwrap();
+        let config = VaultConfig {
+            mcp: McpConfig {
+                stdio: StdioConfig {
+                    enabled: true,
+                    mode: McpWriteMode::ReadWrite,
+                    allow_delete: true,
+                },
+            },
+            ..VaultConfig::default()
+        };
+        save_config(&vault, &config).unwrap();
+        let loaded = load_config(&vault).unwrap();
+        assert!(loaded.mcp.stdio.allow_delete);
+        assert!(loaded.mcp.stdio.delete_allowed());
+    }
 }

@@ -2,6 +2,7 @@ use std::fs;
 use std::net::TcpListener;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use vein_core::config::McpWriteMode;
 use vein_desktop::desktop_backend::{
     DeleteNoteRequest, DesktopBackend, RenameNoteRequest, SaveNoteRequest, SeedNote, StatusRequest,
     TrustReviewRequest, VerifyPersonalRequest, WireMetadata, WireVerification,
@@ -52,6 +53,268 @@ fn open_backend(root: &std::path::Path) -> DesktopBackend {
         root.join("config"),
     )
     .expect("backend opens")
+}
+
+#[test]
+fn explicit_folder_roundtrips_and_omitted_metadata_preserves_it() {
+    let root = tempfile::tempdir().unwrap();
+    let mut backend = open_backend(root.path());
+    let mut custom = seed("文件夹笔记", "## 正文\n\n内容", false);
+    custom.metadata.folder = Some("Rust 异步".to_string());
+    let created = backend
+        .create_note(custom)
+        .expect("create note with folder");
+    assert_eq!(created.metadata.folder.as_deref(), Some("Rust 异步"));
+    let disk_path = backend.vault_root().join(&created.path);
+    assert!(
+        fs::read_to_string(&disk_path)
+            .unwrap()
+            .contains("folder: Rust 异步")
+    );
+
+    // Legacy/older metadata payloads omit `folder`: saving other fields must
+    // preserve the stored folder instead of clearing it.
+    let saved = backend
+        .save_note(SaveNoteRequest {
+            id: created.id.clone(),
+            expected_revision: created.revision.clone(),
+            title: "文件夹笔记".to_string(),
+            markdown: None,
+            metadata: WireMetadata {
+                summary: "更新摘要".to_string(),
+                kind: "knowledge".to_string(),
+                status: "active".to_string(),
+                tags: vec!["rust".to_string()],
+                ..WireMetadata::default()
+            },
+            verification: created.verification.clone(),
+        })
+        .expect("save legacy metadata");
+    assert_eq!(saved.metadata.folder.as_deref(), Some("Rust 异步"));
+    assert!(
+        fs::read_to_string(&disk_path)
+            .unwrap()
+            .contains("folder: Rust 异步")
+    );
+
+    // New frontends send an empty string to clear the explicit folder.
+    let mut cleared_meta = saved.metadata.clone();
+    cleared_meta.folder = Some(String::new());
+    let cleared = backend
+        .save_note(SaveNoteRequest {
+            id: created.id.clone(),
+            expected_revision: saved.revision.clone(),
+            title: "文件夹笔记".to_string(),
+            markdown: None,
+            metadata: cleared_meta,
+            verification: saved.verification.clone(),
+        })
+        .expect("clear folder");
+    assert_eq!(cleared.metadata.folder, None);
+    assert!(
+        !fs::read_to_string(&disk_path)
+            .unwrap()
+            .contains("folder: Rust 异步")
+    );
+    let snapshot = backend.workspace_load(false).unwrap();
+    let wire = snapshot
+        .notes
+        .iter()
+        .find(|note| note.id == created.id)
+        .unwrap();
+    assert_eq!(wire.metadata.folder, None);
+
+    // Older clients omitting the field entirely deserialize as `None`.
+    let parsed: WireMetadata = serde_json::from_value(serde_json::json!({
+        "summary": "",
+        "kind": "knowledge",
+        "status": "active",
+        "tags": [],
+        "appliesTo": [],
+        "sources": [],
+        "reviewAfter": "",
+        "expiresAt": "",
+        "supersededBy": ""
+    }))
+    .unwrap();
+    assert!(parsed.folder.is_none());
+}
+
+#[test]
+fn folder_commands_persist_empty_custom_folders_and_track_note_moves() {
+    let root = tempfile::tempdir().unwrap();
+    let mut backend = open_backend(root.path());
+
+    let initial = backend.folders().expect("list initial folders");
+    assert_eq!(initial.default_folder, "草稿");
+    assert_eq!(
+        initial
+            .folders
+            .iter()
+            .map(|folder| folder.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["原则", "工作方式", "项目", "草稿"]
+    );
+    assert!(initial.folders.iter().all(|folder| folder.built_in));
+    assert!(initial.warnings.is_empty());
+
+    let created = backend
+        .create_folder(" 读书笔记 ")
+        .expect("create custom folder");
+    assert_eq!(created.name, "读书笔记");
+    assert_eq!(created.note_count, 0);
+    assert!(!created.built_in);
+    backend
+        .create_folder("空文件夹")
+        .expect("create second custom folder");
+    let persisted = fs::read_to_string(backend.vault_root().join(".vein/folders.toml"))
+        .expect("folders.toml is written");
+    assert!(persisted.contains("读书笔记"), "{persisted}");
+    assert!(persisted.contains("空文件夹"), "{persisted}");
+    // Creating a folder never creates a filesystem directory or note.
+    assert!(!backend.vault_root().join("读书笔记").exists());
+
+    let listed = backend.folders().unwrap();
+    assert!(
+        listed
+            .folders
+            .iter()
+            .any(|folder| folder.name == "读书笔记" && folder.note_count == 0 && !folder.built_in)
+    );
+
+    // Duplicate persisted names, built-ins and invalid names map to core error codes.
+    assert!(
+        backend
+            .create_folder("读书笔记")
+            .unwrap_err()
+            .contains("TARGET_EXISTS")
+    );
+    assert!(
+        backend
+            .create_folder("项目")
+            .unwrap_err()
+            .contains("TARGET_EXISTS")
+    );
+    assert!(
+        backend
+            .create_folder("a/b")
+            .unwrap_err()
+            .contains("INVALID_INPUT")
+    );
+
+    // A note starting in a built-in folder can be moved to a custom folder by
+    // saving its metadata, mirroring the library drag/drop path.
+    let mut note = seed("可移动笔记", "## 正文\n\n内容", false);
+    note.metadata.folder = Some("项目".to_string());
+    let created_note = backend.create_note(note).expect("create note with folder");
+    let listed = backend.folders().unwrap();
+    assert_eq!(
+        listed
+            .folders
+            .iter()
+            .find(|folder| folder.name == "项目")
+            .unwrap()
+            .note_count,
+        1
+    );
+    let moved = backend
+        .save_note(SaveNoteRequest {
+            id: created_note.id.clone(),
+            expected_revision: created_note.revision.clone(),
+            title: created_note.title.clone(),
+            markdown: None,
+            metadata: WireMetadata {
+                folder: Some("读书笔记".to_string()),
+                ..created_note.metadata.clone()
+            },
+            verification: created_note.verification.clone(),
+        })
+        .expect("move note into custom folder");
+    assert_eq!(moved.metadata.folder.as_deref(), Some("读书笔记"));
+    let listed = backend.folders().unwrap();
+    assert_eq!(
+        listed
+            .folders
+            .iter()
+            .find(|folder| folder.name == "读书笔记")
+            .unwrap()
+            .note_count,
+        1
+    );
+    assert_eq!(
+        listed
+            .folders
+            .iter()
+            .find(|folder| folder.name == "项目")
+            .unwrap()
+            .note_count,
+        0
+    );
+
+    // Restart/reopen: the empty persisted folder and the custom folder with a
+    // note are both listed again from disk.
+    drop(backend);
+    let mut reopened = open_backend(root.path());
+    let listed = reopened.folders().expect("list folders after reopen");
+    assert!(
+        listed
+            .folders
+            .iter()
+            .any(|folder| folder.name == "空文件夹" && folder.note_count == 0)
+    );
+    assert!(
+        listed
+            .folders
+            .iter()
+            .any(|folder| folder.name == "读书笔记" && folder.note_count == 1)
+    );
+
+    // Deleting a persisted empty folder removes it from disk and from listings.
+    reopened
+        .delete_folder(" 空文件夹 ")
+        .expect("delete persisted empty folder");
+    let persisted = fs::read_to_string(reopened.vault_root().join(".vein/folders.toml")).unwrap();
+    assert!(!persisted.contains("空文件夹"), "{persisted}");
+    let listed = reopened.folders().unwrap();
+    assert!(
+        listed
+            .folders
+            .iter()
+            .all(|folder| folder.name != "空文件夹")
+    );
+    // Built-in and no-longer-persisted names keep their core error codes.
+    assert!(
+        reopened
+            .delete_folder("项目")
+            .unwrap_err()
+            .contains("INVALID_INPUT")
+    );
+    assert!(
+        reopened
+            .delete_folder("空文件夹")
+            .unwrap_err()
+            .contains("NOT_FOUND")
+    );
+
+    // Deleting the persisted name of a folder still used by a note only clears
+    // configuration; the note keeps its assignment and the folder stays listed.
+    reopened
+        .delete_folder("读书笔记")
+        .expect("delete persisted name used by a note");
+    let listed = reopened.folders().unwrap();
+    assert!(
+        listed
+            .folders
+            .iter()
+            .any(|folder| folder.name == "读书笔记" && !folder.built_in)
+    );
+    let snapshot = reopened.workspace_load(false).unwrap();
+    let stored = snapshot
+        .notes
+        .iter()
+        .find(|wire| wire.id == created_note.id)
+        .unwrap();
+    assert_eq!(stored.metadata.folder.as_deref(), Some("读书笔记"));
 }
 
 #[test]
@@ -577,12 +840,17 @@ fn runtime_http_patrol_index_stdio_and_config_are_real() {
     let patrol = backend.run_patrol_now().unwrap();
     assert!(patrol.recent_patrol.is_some());
 
-    let stdio = backend.set_stdio(true, Some("read-only")).unwrap();
+    let stdio = backend.set_stdio(true, Some("read-only"), None).unwrap();
     assert!(stdio.config_file.ends_with("desktop-settings.toml"));
+    assert!(!stdio.stdio_allow_delete);
     let vault_config =
         fs::read_to_string(backend.vault_root().join(".vein").join("config.toml")).unwrap();
     assert!(vault_config.contains("enabled = true"));
     assert!(vault_config.contains("read-only"));
+    assert!(
+        vault_config.contains("allow_delete = false"),
+        "{vault_config}"
+    );
 
     // Pick an unused loopback port, then let the real runtime bind it.
     let port = TcpListener::bind("127.0.0.1:0")
@@ -592,7 +860,6 @@ fn runtime_http_patrol_index_stdio_and_config_are_real() {
         .port();
     let mut settings = DesktopSettings::default();
     settings.http.enabled = true;
-    settings.http.http_enabled = true;
     settings.http.port = port;
     settings.http.bearer_token = Some("vein_runtime_test_token_only".to_string());
     settings.ui.theme = "dark".to_string();
@@ -621,5 +888,228 @@ fn runtime_http_patrol_index_stdio_and_config_are_real() {
     // Port is released after stopping.
     let rebound = TcpListener::bind(("127.0.0.1", port));
     assert!(rebound.is_ok());
+    backend.shutdown();
+}
+
+#[test]
+fn runtime_http_endpoints_serialize_snapshot_and_persist_split_toml() {
+    let root = tempfile::tempdir().unwrap();
+    let mut backend = open_backend(root.path());
+    let http_port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let https_port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut settings = DesktopSettings::default();
+    settings.http.enabled = true;
+    settings.http.port = http_port;
+    settings.http.bearer_token = Some("vein_http_endpoint_token".to_string());
+    settings.http.write_mode = McpWriteMode::CreateOnly;
+    settings.http.allow_delete = true;
+    settings.https.enabled = true;
+    settings.https.port = https_port;
+    settings.https.bearer_token = Some("vein_https_endpoint_token".to_string());
+    settings.https.write_mode = McpWriteMode::ReadWrite;
+    settings.https.write_enabled = true;
+    settings.https.allow_delete = true;
+
+    let saved = backend.runtime_save_settings(settings).unwrap();
+    assert!(saved.http_status.running, "status: {:?}", saved.http_status);
+    assert!(saved.http_status.http_running);
+    assert!(saved.http_status.https_running);
+    assert_eq!(saved.settings.http.write_mode, McpWriteMode::CreateOnly);
+    assert!(!saved.settings.http.write_enabled);
+    assert!(
+        !saved.settings.http.allow_delete,
+        "create-only must clear a stale allow_delete opt-in"
+    );
+    assert_eq!(saved.settings.https.write_mode, McpWriteMode::ReadWrite);
+    assert!(saved.settings.https.write_enabled);
+    assert!(saved.settings.https.allow_delete);
+    assert!(saved.settings.https.tls_auto_generated);
+    assert!(saved.settings.https.tls_cert_pem.is_some());
+    assert!(saved.settings.https.tls_key_pem.is_some());
+    assert_eq!(
+        saved.settings.http.bearer_token.as_deref(),
+        Some("vein_http_endpoint_token")
+    );
+    assert_eq!(
+        saved.settings.https.bearer_token.as_deref(),
+        Some("vein_https_endpoint_token")
+    );
+
+    // Runtime snapshot serializes two independent endpoint sections.
+    let snapshot = serde_json::to_value(&saved).unwrap();
+    let http = &snapshot["settings"]["http"];
+    let https = &snapshot["settings"]["https"];
+    assert_eq!(http["enabled"], true);
+    assert_eq!(http["port"], http_port);
+    assert_eq!(http["write_mode"], "create-only");
+    assert_eq!(http["write_enabled"], false);
+    assert_eq!(http["allow_delete"], false);
+    assert_eq!(http["bearer_token"], "vein_http_endpoint_token");
+    assert!(http.get("http_enabled").is_none());
+    assert!(http.get("https_enabled").is_none());
+    assert!(http.get("tls_cert_pem").is_none());
+    assert_eq!(https["enabled"], true);
+    assert_eq!(https["port"], https_port);
+    assert_eq!(https["write_mode"], "read-write");
+    assert_eq!(https["write_enabled"], true);
+    assert_eq!(https["allow_delete"], true);
+    assert_eq!(https["bearer_token"], "vein_https_endpoint_token");
+    assert_eq!(https["tls_auto_generated"], true);
+    assert!(
+        https["tls_cert_pem"]
+            .as_str()
+            .is_some_and(|text| text.contains("BEGIN CERTIFICATE"))
+    );
+
+    // The persisted file uses two independent tables and drops legacy keys.
+    let disk =
+        fs::read_to_string(root.path().join("config").join("desktop-settings.toml")).unwrap();
+    let on_disk: toml::Table = toml::from_str(&disk).unwrap();
+    assert_eq!(on_disk["http"]["enabled"].as_bool(), Some(true));
+    assert_eq!(
+        on_disk["http"]["port"].as_integer(),
+        Some(i64::from(http_port))
+    );
+    assert_eq!(on_disk["http"]["write_mode"].as_str(), Some("create-only"));
+    assert_eq!(on_disk["http"]["write_enabled"].as_bool(), Some(false));
+    assert_eq!(on_disk["http"]["allow_delete"].as_bool(), Some(false));
+    assert_eq!(on_disk["https"]["enabled"].as_bool(), Some(true));
+    assert_eq!(
+        on_disk["https"]["port"].as_integer(),
+        Some(i64::from(https_port))
+    );
+    assert_eq!(on_disk["https"]["write_mode"].as_str(), Some("read-write"));
+    assert_eq!(on_disk["https"]["write_enabled"].as_bool(), Some(true));
+    assert_eq!(on_disk["https"]["allow_delete"].as_bool(), Some(true));
+    assert!(on_disk["https"].get("tls_cert_pem").is_some());
+    for legacy in [
+        "http_enabled",
+        "https_enabled",
+        "https_bind_addr",
+        "https_port",
+        "tls_cert_pem",
+        "tls_key_pem",
+        "tls_auto_generated",
+        "tls_cert_path",
+        "tls_key_path",
+        "allow_remote_without_tls",
+    ] {
+        assert!(
+            on_disk["http"].get(legacy).is_none(),
+            "legacy key {legacy} left in [http]"
+        );
+    }
+    assert!(disk.contains("[https]"), "{disk}");
+
+    let disabled = backend
+        .runtime_save_settings(DesktopSettings::default())
+        .unwrap();
+    assert!(!disabled.http_status.running);
+    let http_probe = TcpListener::bind(("127.0.0.1", http_port));
+    assert!(http_probe.is_ok(), "HTTP port released: {http_probe:?}");
+    let https_probe = TcpListener::bind(("127.0.0.1", https_port));
+    assert!(https_probe.is_ok(), "HTTPS port released: {https_probe:?}");
+    backend.shutdown();
+}
+
+#[test]
+fn stdio_allow_delete_is_guarded_by_read_write_and_serialized_in_snapshot() {
+    let root = tempfile::tempdir().unwrap();
+    let mut backend = open_backend(root.path());
+    let config_path = backend.vault_root().join(".vein").join("config.toml");
+
+    // Defaults are off; the camelCase snapshot field is always present.
+    let initial = backend.runtime_snapshot();
+    assert!(!initial.stdio_allow_delete);
+    let json = serde_json::to_value(&initial).unwrap();
+    assert_eq!(json["stdioAllowDelete"], false);
+    assert_eq!(json["stdioMode"], "read-write");
+
+    // Explicit opt-in with read-write persists to the vault config.
+    let enabled = backend
+        .set_stdio(true, Some("read-write"), Some(true))
+        .unwrap();
+    assert!(enabled.stdio_enabled);
+    assert_eq!(enabled.stdio_mode, "read-write");
+    assert!(enabled.stdio_allow_delete);
+    let json = serde_json::to_value(&enabled).unwrap();
+    assert_eq!(json["stdioAllowDelete"], true);
+    let vault_config = fs::read_to_string(&config_path).unwrap();
+    assert!(
+        vault_config.contains("allow_delete = true"),
+        "{vault_config}"
+    );
+    assert!(
+        vault_config.contains("mode = \"read-write\""),
+        "{vault_config}"
+    );
+
+    // None preserves the existing value while the final mode stays read-write.
+    let disabled = backend.set_stdio(false, None, None).unwrap();
+    assert!(!disabled.stdio_enabled);
+    assert_eq!(disabled.stdio_mode, "read-write");
+    assert!(disabled.stdio_allow_delete);
+
+    // Leaving read-write with None clears the permission and saves false.
+    let create_only = backend.set_stdio(true, Some("create-only"), None).unwrap();
+    assert_eq!(create_only.stdio_mode, "create-only");
+    assert!(!create_only.stdio_allow_delete);
+    let vault_config = fs::read_to_string(&config_path).unwrap();
+    assert!(
+        vault_config.contains("allow_delete = false"),
+        "{vault_config}"
+    );
+
+    // Some(true) without read-write is rejected before anything is written.
+    let before_error = fs::read_to_string(&config_path).unwrap();
+    let err = backend.set_stdio(true, None, Some(true)).unwrap_err();
+    assert!(err.contains("allow_delete"), "{err}");
+    assert!(err.contains("read-write"), "{err}");
+    assert_eq!(
+        fs::read_to_string(&config_path).unwrap(),
+        before_error,
+        "a rejected stdio update must not modify the config file"
+    );
+    let err = backend
+        .set_stdio(true, Some("read-only"), Some(true))
+        .unwrap_err();
+    assert!(err.contains("allow_delete"), "{err}");
+    assert!(err.contains("read-write"), "{err}");
+    assert_eq!(fs::read_to_string(&config_path).unwrap(), before_error);
+
+    // None while read-only stays false, and switching back to read-write with
+    // None does not resurrect a previously cleared permission.
+    let read_only = backend.set_stdio(true, Some("read-only"), None).unwrap();
+    assert_eq!(read_only.stdio_mode, "read-only");
+    assert!(!read_only.stdio_allow_delete);
+    let back_to_rw = backend.set_stdio(true, Some("read-write"), None).unwrap();
+    assert_eq!(back_to_rw.stdio_mode, "read-write");
+    assert!(!back_to_rw.stdio_allow_delete);
+
+    // Some(false) explicitly turns the permission off.
+    let reenabled = backend.set_stdio(true, None, Some(true)).unwrap();
+    assert!(reenabled.stdio_allow_delete);
+    let revoked = backend.set_stdio(true, None, Some(false)).unwrap();
+    assert!(!revoked.stdio_allow_delete);
+    let vault_config = fs::read_to_string(&config_path).unwrap();
+    assert!(
+        vault_config.contains("allow_delete = false"),
+        "{vault_config}"
+    );
+
+    // Unreadable/missing config falls back to false instead of leaking a
+    // previous permission.
+    fs::remove_file(&config_path).unwrap();
+    let missing = backend.runtime_snapshot();
+    assert!(!missing.stdio_enabled);
+    assert!(!missing.stdio_allow_delete);
     backend.shutdown();
 }

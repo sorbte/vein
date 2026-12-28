@@ -7,6 +7,8 @@ pub mod display;
 pub mod doctor;
 pub mod error;
 mod fault;
+pub mod folders;
+mod id_cache;
 pub mod index;
 pub mod lease;
 pub mod links;

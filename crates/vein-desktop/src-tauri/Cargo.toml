@@ -27,6 +27,7 @@ serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.13.1", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2.5.5"
+rfd = "0.18.0"
 ulid.workspace = true
 webbrowser.workspace = true
 sha2 = "0.10.9"
@@ -34,3 +35,4 @@ ureq = { workspace = true, features = ["win-system-proxy"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+toml.workspace = true

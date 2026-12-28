@@ -2,7 +2,9 @@ mod common;
 
 use chrono::{Duration, NaiveDate};
 use common::{basic_create_input, test_env};
+use std::time::{Duration as StdDuration, Instant};
 use vein_core::config::ReviewPolicy;
+use vein_core::lock::VaultLock;
 use vein_core::model::{
     Actor, CreateInput, FreshnessStatus, InactiveReason, NoteKind, NoteStatus, Patch, TrustInput,
     TrustState, UpdateInput, VerifyInput, WriteContext, body_digest,
@@ -12,6 +14,82 @@ use vein_core::{ErrorCode, NoteService};
 
 fn ai_ctx() -> WriteContext {
     WriteContext::ai(None)
+}
+
+#[test]
+fn read_by_id_is_not_blocked_by_the_vault_write_lock() {
+    let env = test_env("UTC");
+    let created = env
+        .note
+        .create(basic_create_input("Lockless read", "body"), Actor::Ai)
+        .unwrap();
+    let id = created.note.id.clone();
+    let held = VaultLock::acquire(&env.vault, 1_000).unwrap();
+    let started = Instant::now();
+    let read = env.note.read_by_id(&id).unwrap();
+    assert_eq!(read.body, "body");
+    assert!(
+        started.elapsed() < StdDuration::from_secs(1),
+        "read_by_id waited for the vault lock: {:?}",
+        started.elapsed()
+    );
+    drop(held);
+}
+
+#[test]
+fn write_commits_while_index_lock_is_held_and_defers_only_the_cache() {
+    let env = test_env("UTC");
+    let created = env
+        .note
+        .create(basic_create_input("Deferred index", "base"), Actor::Ai)
+        .unwrap();
+    let id = created.note.id.clone();
+    let held_index = VaultLock::acquire_index(&env.vault, 1_000).unwrap();
+    let revision = env.note.read_by_id(&id).unwrap().revision;
+    let started = Instant::now();
+    let updated = env
+        .note
+        .update(
+            &id,
+            &revision,
+            UpdateInput {
+                body: Some("updated while index busy".into()),
+                ..UpdateInput::default()
+            },
+            &ai_ctx(),
+        )
+        .unwrap();
+    assert!(
+        updated.index_deferred,
+        "cache refresh must be deferred while index lock is held"
+    );
+    assert!(
+        started.elapsed() < StdDuration::from_secs(2),
+        "write waited for the index lock instead of deferring: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        env.note.read_by_id(&id).unwrap().body,
+        "updated while index busy"
+    );
+
+    drop(held_index);
+    let reconciled = env.note.reconcile().unwrap();
+    assert!(reconciled.changed);
+    let searched = env
+        .note
+        .search(&CoreSearchInput {
+            query: "busy".into(),
+            include_untrusted: true,
+            ..CoreSearchInput::default()
+        })
+        .unwrap();
+    assert!(
+        searched
+            .results
+            .iter()
+            .any(|result| result.id.as_deref() == Some(id.as_str()))
+    );
 }
 
 fn latest_revision(note: &NoteService, id: &str) -> String {

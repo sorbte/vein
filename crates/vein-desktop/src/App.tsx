@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { TitleBar } from "./components/TitleBar";
 import { Library } from "./components/Library";
+import { FolderCreateModal } from "./components/FolderCreateModal";
 import { PaperEditor } from "./components/PaperEditor";
 import { EmptyWorkspace } from "./components/EmptyWorkspace";
 import { LoadErrorPage } from "./components/LoadErrorPage";
@@ -24,6 +25,7 @@ import {
   Toast,
   type ConfirmRequest,
   type ReviewCategory,
+  type ToastAction,
 } from "./components/Dialogs";
 import {
   FolderDeleteModal,
@@ -40,6 +42,7 @@ import {
   noteHeadings,
   sanitizeInlineHtml,
   type Block,
+  type Backlink,
   folderLabel,
   type Folder,
   type Note,
@@ -63,9 +66,26 @@ import {
   maxCombinedRailWidth,
   type EditorRailGeometry,
 } from "./lib/editorLayout";
+import {
+  customFolderLabel,
+  defaultTagForFolderId,
+  folderForId,
+  folderIdForLabel,
+  folderIdForMetadata,
+  folderNameProblem,
+  foldersForVault,
+  isCoreStandardFolderLabel,
+  knownFolderNames,
+} from "./lib/folders";
 import { noteViewDefaults } from "./lib/noteView";
 import {
-  WELCOME_FOLDER,
+  deriveBacklinks,
+  linkIdentityChanged,
+  parseWikilinkTarget,
+  resolveWikilinkTarget,
+  type LinkRevealRequest,
+} from "./lib/backlinks";
+import {
   WELCOME_FOLDER_ID,
   WELCOME_LIBRARY_SEED,
   WELCOME_NOTE_ID,
@@ -107,8 +127,11 @@ import {
 import {
   backendBootstrap,
   backendClearReadNotifications,
+  backendCreateFolder,
   backendCreateNote,
+  backendDeleteFolder,
   backendDeleteNote,
+  backendFolders,
   backendMarkAllNotificationsRead,
   backendMarkNotificationRead,
   backendReadNote,
@@ -122,8 +145,10 @@ import {
   backendTakeOverLease,
   backendRuntimeSnapshot,
   backendTrustReview,
+  vaultChangeLocation,
   readShellCapabilities,
   usesNativeBackend,
+  type BackendFolder,
   type BackendMetadata,
   type BackendVerification,
   type RuntimeDesktopSettings,
@@ -187,11 +212,17 @@ function errorMessage(error: unknown): string {
   }
 }
 
+/** Core `NOT_FOUND` (e.g. deleting a folder name that was never persisted). */
+function isFolderNotPersistedError(error: unknown): boolean {
+  return errorMessage(error).includes("NOT_FOUND");
+}
+
 function backendMetadataFromUi(metadata: DocumentMetadata): BackendMetadata {
   return {
     summary: metadata.summary,
     kind: metadata.kind,
     status: metadata.status,
+    folder: metadata.folder ?? "",
     tags: metadata.tags,
     appliesTo: metadata.appliesTo,
     sources: metadata.sources,
@@ -210,6 +241,7 @@ function uiMetadataFromWire(metadata: BackendMetadata): DocumentMetadata {
     summary: metadata.summary,
     kind: metadata.kind,
     status: metadata.status,
+    folder: metadata.folder ?? "",
     tags: [...metadata.tags],
     appliesTo: [...metadata.appliesTo],
     sources: [...metadata.sources],
@@ -221,35 +253,6 @@ function uiMetadataFromWire(metadata: BackendMetadata): DocumentMetadata {
 
 function uiVerificationFromWire(verification: BackendVerification): VerificationRecord {
   return { ...verification };
-}
-
-function folderForMetadata(metadata: Pick<DocumentMetadata, "tags">): string {
-  const tags = metadata.tags;
-  if (tags.includes("入门")) return WELCOME_FOLDER_ID;
-  if (tags.some((tag) => tag === "编辑器" || tag === "全功能对照" || tag === "全功能展示")) {
-    return "showcase";
-  }
-  if (tags.includes("设计原则")) return "principles";
-  if (tags.includes("工作方式")) return "craft";
-  if (tags.includes("项目") || tags.includes("记录")) return "projects";
-  return "drafts";
-}
-
-function foldersForMetadata(metadataList: DocumentMetadata[]): Folder[] {
-  const available = new Set(metadataList.map((metadata) => folderForMetadata(metadata)));
-  const result: Folder[] = [];
-  if (available.has(WELCOME_FOLDER_ID)) result.push({ ...WELCOME_FOLDER });
-  if (available.has("showcase")) result.push({ id: "showcase", label: "全功能展示" });
-  for (const folder of initialFolders) {
-    if (available.has(folder.id)) result.push(folder);
-  }
-  return result;
-}
-
-function folderForId(folderId: string): Folder {
-  if (folderId === WELCOME_FOLDER_ID) return { ...WELCOME_FOLDER };
-  if (folderId === "showcase") return { id: "showcase", label: "全功能展示" };
-  return initialFolders.find((folder) => folder.id === folderId) ?? { id: "drafts", label: "草稿" };
 }
 
 function noteFromWire(wire: WireNote): Note {
@@ -264,11 +267,13 @@ function noteFromWire(wire: WireNote): Note {
     id: wire.id,
     title: wire.title,
     tag: metadata.tags.join(" · ") || "未分组",
-    folder: folderForMetadata(metadata),
+    folder: folderIdForMetadata(metadata),
     updated: wire.updatedAt || "刚刚更新",
     reviewRequired: verification.reviewRequired,
     blocks,
     backlinks: [],
+    path: wire.path,
+    aliases: wire.aliases ? [...wire.aliases] : [],
   };
 }
 
@@ -408,8 +413,10 @@ export default function App() {
   const [archivedVerifications, setArchivedVerifications] = useState<Record<string, VerificationRecord>>(() => clone(INITIAL_WELCOME ? {} : initialArchivedVerifications));
   const [dirtyIds, setDirtyIds] = useState<Set<string>>(new Set());
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
-  const [toastMessage, setToastMessage] = useState("");
+  const [toastState, setToastState] = useState<{ message: string; action?: ToastAction } | null>(null);
+  const [folderCreateOpen, setFolderCreateOpen] = useState(false);
   const [editorEpoch, setEditorEpoch] = useState(0);
+  const [linkReveal, setLinkReveal] = useState<LinkRevealRequest | null>(null);
   const [demoState, setDemoState] = useState<DemoState>(initialDemoState);
   const [loadErrorBusy, setLoadErrorBusy] = useState(false);
   const [backendStatus, setBackendStatus] = useState<BackendStatus>(() =>
@@ -422,6 +429,45 @@ export default function App() {
   const [patrolDetail, setPatrolDetail] = useState<PatrolDetailNotice | null>(null);
   const [pinnedPatrolNoticeId, setPinnedPatrolNoticeId] = useState<string | null>(null);
   const patrolTriggerRef = useRef<HTMLElement | null>(null);
+  const linkRevealSequenceRef = useRef(0);
+  const tabViewStatesRef = useRef(
+    new Map<
+      string,
+      {
+        mode: "edit" | "read";
+        contextOpen: boolean;
+        utilityOpen: boolean;
+        utilityRestoreContext: boolean;
+        contextTab: "outline" | "links";
+        activeHeading: string;
+        scrollTop: number;
+      }
+    >(),
+  );
+  const pendingScrollRestoreRef = useRef<{ tabId: string; scrollTop: number } | null>(null);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  // Latest committed view state, readable from async continuations that were
+  // created by an older render (e.g. note creation or archive finishing).
+  const currentTabViewRef = useRef({
+    activeTabId,
+    mode,
+    contextOpen,
+    utilityOpen,
+    utilityRestoreContext,
+    contextTab,
+    activeHeading,
+  });
+  currentTabViewRef.current = {
+    activeTabId,
+    mode,
+    contextOpen,
+    utilityOpen,
+    utilityRestoreContext,
+    contextTab,
+    activeHeading,
+  };
+  const noteCreationPendingRef = useRef(false);
 
   const notesRef = useRef(notes);
   const savedRef = useRef<Record<string, Note>>(clone(INITIAL_LIBRARY_SEED?.notes ?? initialNotes));
@@ -456,13 +502,55 @@ export default function App() {
   const savePromisesRef = useRef<Map<string, Promise<void>>>(new Map());
   const dirtyBodiesRef = useRef<Set<string>>(new Set());
   const toastTimerRef = useRef<number | null>(null);
+  // Native mode replaces this from `vein_folders` during bootstrap. Demo /
+  // preview mode seeds it from the seed folders so memory-only additions and
+  // merges keep folders such as the empty 草稿 group visible.
+  const backendFoldersRef = useRef<BackendFolder[]>(
+    backendEnabledRef.current
+      ? []
+      : folders.map((folder) => ({
+          name: folder.label,
+          noteCount: folder.noteCount ?? 0,
+          builtIn: false,
+        })),
+  );
+  const folderMovesInFlightRef = useRef<Set<string>>(new Set());
+  const folderCreatePendingRef = useRef(false);
   const libraryResizeCleanupRef = useRef<(() => void) | null>(null);
   const rightRailResizeCleanupRef = useRef<(() => void) | null>(null);
   const noteStyleSaveSeqRef = useRef(0);
+  const clearToastTimer = () => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  };
   const toast = (message: string) => {
-    setToastMessage(message);
-    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMessage(""), 2800);
+    clearToastTimer();
+    setToastState({ message });
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToastState(null);
+    }, 2800);
+  };
+  const toastWithAction = (message: string, action: ToastAction) => {
+    clearToastTimer();
+    setToastState({
+      message,
+      action: {
+        label: action.label,
+        onClick: () => {
+          clearToastTimer();
+          setToastState(null);
+          action.onClick();
+        },
+      },
+    });
+    // Undo needs a longer window than a passive status toast.
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToastState(null);
+    }, 6500);
   };
   const updater = useUpdater(toast, prepareForInstall);
   const effectiveVersion = updater.status?.currentVersion || appVersion;
@@ -470,9 +558,49 @@ export default function App() {
     themePreference === "system" ? (systemDark ? "dark" : "light") : themePreference;
   const activeNote = activeView === "editor" ? (notes[activeTabId] ?? null) : null;
   const activeNoteId = activeNote?.id ?? null;
+  const derivedBacklinks = useMemo(() => deriveBacklinks(Object.values(notes)), [notes]);
+  const activeBacklinks = useMemo<Backlink[]>(() => {
+    if (!activeNote) return [];
+    // Both native and demo modes show only links that really exist in the
+    // currently loaded note bodies; seed-only backlink records would be stale.
+    return derivedBacklinks[activeNote.id] ?? [];
+  }, [activeNote, derivedBacklinks]);
+  const editorNote = useMemo(
+    () => (activeNote ? { ...activeNote, backlinks: activeBacklinks } : null),
+    [activeNote, activeBacklinks],
+  );
   const effectiveContextOpen = activeView === "editor" && Boolean(activeNote) && contextOpen && !narrowContext;
   const unreadCount = notifications.filter((item) => item.unread).length;
   const rightRailValue = rightRailLiveWidth ?? rightRailWidth;
+
+  /**
+   * Rebuild the visible folder tree from note metadata merged with the last
+   * backend listing. The listing is what keeps empty persisted custom folders
+   * and the core's always-listed built-ins visible.
+   */
+  const mergeFoldersFromState = (listing: BackendFolder[] = backendFoldersRef.current) => {
+    const next = foldersForVault(Object.values(metadataRef.current), listing);
+    setFolders(next);
+    return next;
+  };
+
+  const refreshFoldersFromBackend = async (): Promise<boolean> => {
+    if (!backendEnabledRef.current || !backendReadyRef.current) {
+      mergeFoldersFromState();
+      return true;
+    }
+    try {
+      const listing = await backendFolders();
+      backendFoldersRef.current = listing.folders;
+      if (listing.warnings?.length) toast(listing.warnings[0]);
+      mergeFoldersFromState(listing.folders);
+      return true;
+    } catch (error) {
+      console.error("Unable to refresh library folders", error);
+      mergeFoldersFromState();
+      return false;
+    }
+  };
 
   const applyNoteView = (kind: "existing" | "new") => {
     const view = noteViewDefaults(kind);
@@ -480,6 +608,87 @@ export default function App() {
     setContextOpen(view.contextOpen);
     setUtilityOpen(view.utilityOpen);
     setUtilityRestoreContext(view.utilityRestoreContext);
+    setContextTab("outline");
+  };
+
+  /** Remember the editor mode and right-rail state per tab so returning to a
+   *  tab resumes where the user left it instead of defaulting back to reading. */
+  const saveCurrentTabView = () => {
+    const view = currentTabViewRef.current;
+    if (view.activeTabId === GRAPH_TAB) return;
+    const scroller = document.getElementById("docScroller");
+    tabViewStatesRef.current.set(view.activeTabId, {
+      mode: view.mode,
+      contextOpen: view.contextOpen,
+      utilityOpen: view.utilityOpen,
+      utilityRestoreContext: view.utilityRestoreContext,
+      contextTab: view.contextTab,
+      activeHeading: view.activeHeading,
+      scrollTop:
+        scroller?.scrollTop ?? tabViewStatesRef.current.get(view.activeTabId)?.scrollTop ?? 0,
+    });
+  };
+  const restoreTabView = (tabId: string) => {
+    const saved = tabViewStatesRef.current.get(tabId);
+    if (!saved) {
+      pendingScrollRestoreRef.current = null;
+      const targetNote = notesRef.current[tabId];
+      setActiveHeading(targetNote ? (noteHeadings(targetNote)[0]?.id ?? "") : "");
+      applyNoteView(blankPrefix(tabId) ? "new" : "existing");
+      return;
+    }
+    setMode(saved.mode);
+    setContextOpen(saved.contextOpen);
+    setUtilityOpen(saved.utilityOpen);
+    setUtilityRestoreContext(saved.utilityRestoreContext);
+    setContextTab(saved.contextTab);
+    setActiveHeading(saved.activeHeading);
+    pendingScrollRestoreRef.current = { tabId, scrollTop: saved.scrollTop };
+  };
+
+  // PaperEditor remounts for each tab. Restore the saved article position
+  // after that mount paints, unless a link reveal owns the scroll for this
+  // navigation (requestLinkReveal clears the pending restore).
+  useEffect(() => {
+    if (activeView !== "editor") return;
+    const pending = pendingScrollRestoreRef.current;
+    if (!pending || pending.tabId !== activeTabId) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (pendingScrollRestoreRef.current !== pending) return;
+      pendingScrollRestoreRef.current = null;
+      const scroller = document.getElementById("docScroller");
+      if (scroller) scroller.scrollTop = pending.scrollTop;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeTabId, activeView]);
+
+  // A link reveal belongs to the destination tab only. If the user leaves it
+  // before the editor can scroll (or enters the graph), drop the stale request
+  // so a later remount of that note does not jump unexpectedly.
+  useEffect(() => {
+    if (!linkReveal) return;
+    if (activeView !== "editor" || activeTabId !== linkReveal.noteId) {
+      setLinkReveal(null);
+    }
+  }, [activeTabId, activeView, linkReveal]);
+
+  /** Ask the editor to bring one link (or heading anchor) into view. The
+   *  sequence id lets the editor acknowledge exactly the request it handled. */
+  const requestLinkReveal = (
+    noteId: string,
+    request:
+      | { kind: "occurrence"; target: string; occurrence: number }
+      | { kind: "anchor"; anchor: string },
+  ) => {
+    pendingScrollRestoreRef.current = null;
+    setLinkReveal({
+      id: ++linkRevealSequenceRef.current,
+      noteId,
+      ...request,
+    });
+  };
+  const handleRevealLinkHandled = (requestId: number) => {
+    setLinkReveal((previous) => (previous?.id === requestId ? null : previous));
   };
 
   // Rail resizing reserves enough room for the editor's fixed toolbar
@@ -686,6 +895,7 @@ export default function App() {
             // schedule one more save against the new returned revision.
             window.setTimeout(() => void persistDirtyIds([id]).catch(() => undefined), 120);
           }
+          syncNoteLinkIdentity(id, saved);
           if (saved.warnings?.length) {
             toast(saved.warnings[0]);
           } else if (manual) {
@@ -805,6 +1015,34 @@ export default function App() {
     if (mark) markDirty(id, bodyChanged);
   };
 
+  /** Keep stem/path/alias resolution in sync after a save that may have
+   *  renamed the Markdown file or upgraded aliases without clobbering newer
+   *  edits made while the request was in flight. */
+  const syncNoteLinkIdentity = (id: string, saved: WireNote) => {
+    const current = notesRef.current[id];
+    if (!current) return;
+    const nextIdentity = {
+      id: current.id,
+      title: saved.title || current.title,
+      path: saved.path || current.path,
+      aliases: saved.aliases ?? current.aliases ?? [],
+    };
+    if (!linkIdentityChanged(current, nextIdentity)) return;
+    const all = {
+      ...notesRef.current,
+      [id]: { ...current, path: nextIdentity.path, aliases: nextIdentity.aliases },
+    };
+    notesRef.current = all;
+    setNotes(all);
+    const savedSnapshot = savedRef.current[id];
+    if (savedSnapshot && linkIdentityChanged(savedSnapshot, nextIdentity)) {
+      savedRef.current = {
+        ...savedRef.current,
+        [id]: { ...savedSnapshot, path: nextIdentity.path, aliases: nextIdentity.aliases },
+      };
+    }
+  };
+
   const saveNow = () => {
     const note = activeNote;
     if (!note) return;
@@ -862,6 +1100,7 @@ export default function App() {
       }
     }
     setTabs(remaining);
+    ids.forEach((id) => tabViewStatesRef.current.delete(id));
     clearDirtyIds(ids);
     if (closing.has(activeTabId)) {
       const target = remaining[Math.min(Math.max(index, 0), remaining.length - 1)];
@@ -873,7 +1112,7 @@ export default function App() {
         setUtilityOpen(false);
         setUtilityRestoreContext(false);
       } else {
-        applyNoteView(blankPrefix(target) ? "new" : "existing");
+        restoreTabView(target);
       }
       setModal(null);
     }
@@ -902,11 +1141,14 @@ export default function App() {
   };
   const closeTab = (id: string) => closeTabs([id], true);
 
-  const openNote = (id: string) => {
+  const openNote = (id: string, options?: { newTab?: boolean }) => {
     const note = notesRef.current[id];
     if (!note) return;
+    const switching = id !== activeTabId;
+    if (switching) saveCurrentTabView();
     setTabs((previous) => {
       if (previous.includes(id)) return previous;
+      if (options?.newTab) return [...previous, id];
       const blank = previous.find((tab) => tab === activeTabId && blankPrefix(tab));
       return blank ? previous.map((tab) => (tab === blank ? id : tab)) : [...previous, id];
     });
@@ -917,11 +1159,12 @@ export default function App() {
     setModal(null);
     setFilterOpen(false);
     setAiOpen(false);
-    applyNoteView("existing");
+    if (switching) restoreTabView(id);
   };
 
   const selectTab = (id: string) => {
     const switching = id !== activeTabId;
+    if (switching) saveCurrentTabView();
     setActiveTabId(id);
     if (id !== GRAPH_TAB && !blankPrefix(id) && notesRef.current[id]) setLastEditorNoteId(id);
     setActiveView(id === GRAPH_TAB ? "graph" : "editor");
@@ -931,7 +1174,7 @@ export default function App() {
         setUtilityOpen(false);
         setUtilityRestoreContext(false);
       } else {
-        applyNoteView(blankPrefix(id) ? "new" : "existing");
+        restoreTabView(id);
       }
     }
     setModal(null);
@@ -940,18 +1183,24 @@ export default function App() {
   };
 
   const newBlankTab = () => {
+    saveCurrentTabView();
     const id = `${BLANK_PREFIX}${++sequenceRef.current}`;
     setTabs((previous) => [...previous, id]);
     setActiveTabId(id);
     setActiveView("editor");
     applyNoteView("new");
+    setActiveHeading("");
     setModal(null);
     setFilterOpen(false);
   };
 
-  function applyBackendBootstrap(boot: Awaited<ReturnType<typeof backendBootstrap>>) {
+  function applyBackendBootstrap(
+    boot: Awaited<ReturnType<typeof backendBootstrap>>,
+    backendFolderList: BackendFolder[] = [],
+  ) {
     setPresentationScope(boot.workspace.vault);
     setNoteStyles(readNoteStyleOverrides());
+    backendFoldersRef.current = backendFolderList;
     const nextNotes: Record<string, Note> = {};
     const nextMetadata: Record<string, DocumentMetadata> = {};
     const nextVerifications: Record<string, VerificationRecord> = {};
@@ -990,18 +1239,27 @@ export default function App() {
     setArchived(nextArchived);
     setArchivedMetadata(nextArchivedMetadata);
     setArchivedVerifications(nextArchivedVerifications);
-    const nextFolders = foldersForMetadata(Object.values(nextMetadata));
+    const nextFolders = foldersForVault(Object.values(nextMetadata), backendFolderList);
     setFolders(nextFolders);
-    setFolderOpen({
+    const defaultFolderOpen: Record<string, boolean> = {
       showcase: true,
       principles: true,
       craft: true,
       projects: false,
       drafts: true,
-      ...(nextFolders.some((folder) => folder.id === WELCOME_FOLDER_ID) ? { [WELCOME_FOLDER_ID]: true } : {}),
-    });
+    };
+    // Empty/persisted folders stay visible: unknown folders (including custom
+    // folders created in an earlier session) default to expanded.
+    setFolderOpen(
+      Object.fromEntries(
+        nextFolders.map((folder) => [folder.id, defaultFolderOpen[folder.id] ?? true]),
+      ),
+    );
     const activeIds = Object.keys(nextNotes);
     const blank = `${BLANK_PREFIX}${++sequenceRef.current}`;
+    tabViewStatesRef.current.clear();
+    pendingScrollRestoreRef.current = null;
+    setLinkReveal(null);
     setTabs(activeIds.length ? [activeIds[0]] : [blank]);
     setClosedTabs([]);
     setActiveTabId(activeIds[0] ?? blank);
@@ -1052,11 +1310,25 @@ export default function App() {
     try {
       const boot = await backendBootstrap();
       const capabilities = await readShellCapabilities();
+      let folderListing: Awaited<ReturnType<typeof backendFolders>> | null = null;
+      let folderListError = "";
+      try {
+        // The listing is a separate core-computed read (empty built-ins and
+        // persisted custom folders); a failure degrades to note-derived folders.
+        folderListing = await backendFolders();
+      } catch (error) {
+        console.error("Unable to load library folders", error);
+        folderListError = errorMessage(error);
+      }
       setTrayAvailable(capabilities.trayAvailable);
-      applyBackendBootstrap(boot);
+      applyBackendBootstrap(boot, folderListing?.folders ?? []);
       setBackendStatus("ready");
-      if (boot.workspace.warnings.length > 0) {
-        toast(`已载入本地知识库；提示：${boot.workspace.warnings[0]}`);
+      const firstWarning =
+        boot.workspace.warnings[0] ??
+        folderListing?.warnings?.[0] ??
+        (folderListError ? `读取文件夹列表失败：${folderListError}` : "");
+      if (firstWarning) {
+        toast(`已载入本地知识库；提示：${firstWarning}`);
       }
     } catch (error) {
       const message = errorMessage(error);
@@ -1071,17 +1343,17 @@ export default function App() {
       toast("本地知识库尚未就绪，暂时无法新建笔记");
       return;
     }
-    const tag =
-      folderId === "principles"
-        ? "设计原则"
-        : folderId === "craft"
-          ? "工作方式"
-          : folderId === "projects"
-            ? "项目"
-            : folderId === "showcase"
-              ? "编辑器"
-              : "草稿";
+    if (noteCreationPendingRef.current) return;
+    noteCreationPendingRef.current = true;
+    const originTabId = currentTabViewRef.current.activeTabId;
+    saveCurrentTabView();
+    const customLabel = customFolderLabel(folderId);
+    const tag = defaultTagForFolderId(folderId);
     const draftMeta = metadataForNewNote(tag);
+    if (customLabel) {
+      draftMeta.folder = customLabel;
+      draftMeta.tags = [customLabel];
+    }
     const draftVerification = verificationForNewNote();
     try {
       const saved = await backendCreateNote({
@@ -1093,9 +1365,10 @@ export default function App() {
       const note = noteFromWire(saved);
       const metadata = uiMetadataFromWire(saved.metadata);
       metadata.tags = draftMeta.tags;
+      metadata.folder = draftMeta.folder;
       note.title = "";
       note.tag = tag;
-      note.folder = folderForMetadata(metadata);
+      note.folder = folderIdForMetadata(metadata);
       note.updated = "刚刚更新";
       const verification = uiVerificationFromWire(saved.verification);
       revisionsRef.current[saved.id] = saved.revision;
@@ -1109,33 +1382,40 @@ export default function App() {
       savedVerificationsRef.current = { ...savedVerificationsRef.current, [saved.id]: clone(verification) };
       setMetadata(nextMeta);
       setVerifications(nextVer);
-      setFolders((previous) =>
-        previous.some((folder) => folder.id === note.folder)
-          ? previous
-          : [...previous, folderForId(note.folder)],
-      );
+      mergeFoldersFromState();
       setFolderOpen((previous) => ({ ...previous, [note.folder]: true }));
-      setTabs((previous) => {
-        const blank = previous.find((tab) => tab === activeTabId && blankPrefix(tab));
-        return blank ? previous.map((tab) => (tab === blank ? saved.id : tab)) : [...previous, saved.id];
-      });
       notesRef.current = nextNotes;
       setNotes(nextNotes);
       clearDirtyIds([saved.id]);
-      setActiveTabId(saved.id);
-      setLastEditorNoteId(saved.id);
-      setActiveView("editor");
-      applyNoteView("new");
-      setActiveHeading("");
-      setEditorEpoch((value) => value + 1);
-      if (focusTitle) pendingTitleFocusIdRef.current = saved.id;
-      setModal(null);
-      setReviewOnly(false);
-      setReviewCategory(null);
-      toast("已新建空白笔记并写入本地 Markdown");
+      if (currentTabViewRef.current.activeTabId === originTabId) {
+        // Only take over the view if the user is still where they started the
+        // creation; otherwise add the tab in the background without stealing
+        // focus from whatever they switched to while the request was running.
+        saveCurrentTabView();
+        setTabs((previous) => {
+          const blank = previous.find((tab) => tab === originTabId && blankPrefix(tab));
+          return blank ? previous.map((tab) => (tab === blank ? saved.id : tab)) : [...previous, saved.id];
+        });
+        setActiveTabId(saved.id);
+        setLastEditorNoteId(saved.id);
+        setActiveView("editor");
+        applyNoteView("new");
+        setActiveHeading("");
+        setEditorEpoch((value) => value + 1);
+        if (focusTitle) pendingTitleFocusIdRef.current = saved.id;
+        setModal(null);
+        setReviewOnly(false);
+        setReviewCategory(null);
+        toast("已新建空白笔记并写入本地 Markdown");
+      } else {
+        setTabs((previous) => (previous.includes(saved.id) ? previous : [...previous, saved.id]));
+        toast("已新建空白笔记并写入本地 Markdown；可在标签栏打开");
+      }
     } catch (error) {
       console.error("Unable to create note", error);
       toast(`新建笔记失败：${errorMessage(error)}`);
+    } finally {
+      noteCreationPendingRef.current = false;
     }
   }
 
@@ -1144,22 +1424,23 @@ export default function App() {
       void createBackendNote(folderId, focusTitle);
       return;
     }
+    saveCurrentTabView();
     const id = `new-${Date.now().toString(36)}-${++sequenceRef.current}`;
     const note = cloneNoteForDraft(id);
+    const customLabel = customFolderLabel(folderId);
+    const tag = defaultTagForFolderId(folderId);
     note.folder = folderId;
-    note.tag =
-      folderId === "principles"
-        ? "设计原则"
-        : folderId === "craft"
-          ? "工作方式"
-          : folderId === "projects"
-            ? "项目"
-            : "草稿";
+    note.tag = tag;
     const nextNotes = { ...notesRef.current, [id]: note };
     notesRef.current = nextNotes;
     savedRef.current = { ...savedRef.current, [id]: clone(note) };
     setNotes(nextNotes);
-    const nextMetadata = { ...metadataRef.current, [id]: metadataForNewNote(note.tag) };
+    const draftMeta = metadataForNewNote(tag);
+    if (customLabel) {
+      draftMeta.folder = customLabel;
+      draftMeta.tags = [customLabel];
+    }
+    const nextMetadata = { ...metadataRef.current, [id]: draftMeta };
     const nextVerifications = { ...verificationsRef.current, [id]: verificationForNewNote() };
     metadataRef.current = nextMetadata;
     verificationsRef.current = nextVerifications;
@@ -1167,11 +1448,7 @@ export default function App() {
     savedVerificationsRef.current = { ...savedVerificationsRef.current, [id]: clone(nextVerifications[id]) };
     setMetadata(nextMetadata);
     setVerifications(nextVerifications);
-    setFolders((previous) =>
-      previous.some((folder) => folder.id === folderId)
-        ? previous
-        : [...previous, { id: folderId, label: folderLabel(folderId) }],
-    );
+    mergeFoldersFromState();
     setFolderOpen((previous) => ({ ...previous, [folderId]: true }));
     if (reviewOnly) {
       setReviewOnly(false);
@@ -1191,7 +1468,70 @@ export default function App() {
     if (focusTitle) pendingTitleFocusIdRef.current = id;
   };
 
+  /**
+   * Create a display-only folder. Native mode persists the name through
+   * `.vein/folders.toml` (empty folders survive refresh/restart); demo mode
+   * keeps it in memory only. Validation errors are thrown back to the modal.
+   */
+  const createFolderFromUi = async (rawName: string): Promise<void> => {
+    const name = rawName.trim();
+    const existing = foldersForVault(
+      Object.values(metadataRef.current),
+      backendFoldersRef.current,
+    );
+    const problem = folderNameProblem(name, knownFolderNames(existing));
+    if (problem) throw new Error(problem);
+    if (folderCreatePendingRef.current) throw new Error("正在创建文件夹，请稍候");
+    folderCreatePendingRef.current = true;
+    const folderId = folderIdForLabel(name);
+    const reveal = () => {
+      window.requestAnimationFrame(() => {
+        const group = document.querySelector<HTMLElement>(
+          `.tree-group[data-folder="${CSS.escape(folderId)}"]`,
+        );
+        group?.scrollIntoView({ block: "nearest" });
+      });
+    };
+    try {
+      if (backendEnabledRef.current) {
+        if (!backendReadyRef.current) {
+          throw new Error("本地知识库尚未就绪，暂时无法创建文件夹");
+        }
+        const created = await backendCreateFolder(name);
+        const refreshed = await refreshFoldersFromBackend();
+        if (!refreshed || !backendFoldersRef.current.some((folder) => folder.name === created.name)) {
+          // The listing refresh failed or raced with another change: keep the
+          // newly created folder visible without discarding other entries.
+          backendFoldersRef.current = [
+            ...backendFoldersRef.current.filter((folder) => folder.name !== created.name),
+            { name: created.name, noteCount: created.noteCount, builtIn: created.builtIn },
+          ];
+          mergeFoldersFromState();
+        }
+        const createdId = folderIdForLabel(created.name);
+        setFolderOpen((previous) => ({ ...previous, [createdId]: true }));
+        toast(`已创建文件夹「${created.name}」`);
+        reveal();
+        return;
+      }
+      // Demo / ?state= preview: folder names live in memory only.
+      if (!backendFoldersRef.current.some((folder) => folder.name === name)) {
+        backendFoldersRef.current = [
+          ...backendFoldersRef.current,
+          { name, noteCount: 0, builtIn: false },
+        ];
+      }
+      mergeFoldersFromState();
+      setFolderOpen((previous) => ({ ...previous, [folderId]: true }));
+      toast(`已创建文件夹「${name}」（当前界面演示，未写入磁盘）`);
+      reveal();
+    } finally {
+      folderCreatePendingRef.current = false;
+    }
+  };
+
   const openGraph = () => {
+    saveCurrentTabView();
     setTabs((previous) => (previous.includes(GRAPH_TAB) ? previous : [...previous, GRAPH_TAB]));
     setActiveTabId(GRAPH_TAB);
     setActiveView("graph");
@@ -1338,13 +1678,16 @@ export default function App() {
     const nextSavedVerifications = { ...savedVerificationsRef.current };
     delete nextSavedVerifications[id];
     savedVerificationsRef.current = nextSavedVerifications;
-    const nextClosed = closedTabs.filter((tabId) => tabId !== id);
-    setClosedTabs(nextClosed);
+    setClosedTabs((previous) => previous.filter((tabId) => tabId !== id));
     setNotes(nextNotes);
     if (
       note.folder === WELCOME_FOLDER_ID &&
-      !Object.values(nextMetadata).some((entry) => folderForMetadata(entry) === WELCOME_FOLDER_ID)
+      !Object.values(nextMetadata).some((entry) => folderIdForMetadata(entry) === WELCOME_FOLDER_ID)
     ) {
+      const welcomeLabel = folderForId(WELCOME_FOLDER_ID).label;
+      backendFoldersRef.current = backendFoldersRef.current.filter(
+        (folder) => folder.name !== welcomeLabel,
+      );
       setFolders((previous) => previous.filter((folder) => folder.id !== WELCOME_FOLDER_ID));
       setFolderOpen((previous) => {
         const next = { ...previous };
@@ -1352,12 +1695,16 @@ export default function App() {
         return next;
       });
     }
-    const remaining = tabs.filter((tab) => tab !== id);
+    const latestTabs = tabsRef.current;
+    const latestActiveTabId = currentTabViewRef.current.activeTabId;
+    const remaining = latestTabs.filter((tab) => tab !== id);
     const nextTabs = remaining.length ? remaining : [`${BLANK_PREFIX}${++sequenceRef.current}`];
     setTabs(nextTabs);
+    tabsRef.current = nextTabs;
+    tabViewStatesRef.current.delete(id);
     clearDirtyIds([id]);
-    if (activeTabId === id) {
-      const index = tabs.indexOf(id);
+    if (latestActiveTabId === id) {
+      const index = latestTabs.indexOf(id);
       const target = nextTabs[Math.min(Math.max(index, 0), nextTabs.length - 1)];
       setActiveTabId(target);
       setActiveView(target === GRAPH_TAB ? "graph" : "editor");
@@ -1366,10 +1713,9 @@ export default function App() {
         setUtilityOpen(false);
         setUtilityRestoreContext(false);
       } else {
-        applyNoteView(blankPrefix(target) ? "new" : "existing");
+        restoreTabView(target);
       }
     }
-    setEditorEpoch((value) => value + 1);
     toast(message);
   }
 
@@ -1415,6 +1761,9 @@ export default function App() {
             finalVerification,
             "已归档并写入本地 Markdown；归档笔记只能取消归档或永久删除",
           );
+          // Archived notes no longer keep implicit folders alive in the core
+          // listing; refresh so persisted/empty folder rows stay accurate.
+          void refreshFoldersFromBackend();
         } catch (error) {
           console.error("Unable to archive note", error);
           toast(`归档失败：${errorMessage(error)}`);
@@ -1479,12 +1828,9 @@ export default function App() {
           setMetadata(nextMetadata);
           setVerifications(nextVerifications);
           setNotes(nextNotes);
-          setFolders((previous) =>
-            previous.some((folder) => folder.id === activeNote.folder)
-              ? previous
-              : [...previous, folderForId(activeNote.folder)],
-          );
+          mergeFoldersFromState();
           setFolderOpen((previous) => ({ ...previous, [activeNote.folder]: true }));
+          void refreshFoldersFromBackend();
           setClosedTabs((previous) => previous.filter((tabId) => tabId !== id));
           toast(`已取消归档《${activeNote.title.trim() || "未命名笔记"}》，已恢复为活动笔记（不自动打开标签）`);
         } catch (error) {
@@ -1664,6 +2010,7 @@ export default function App() {
           setMoveTargetId(null);
           setFolderDeleteTargetId(null);
         }
+        else if (folderCreateOpen) setFolderCreateOpen(false);
         else if (updater.dialogOpen) updater.closeDialog();
         else if (updater.aboutOpen) updater.closeAbout();
         else if (patrolDetail) setPatrolDetail(null);
@@ -2080,15 +2427,61 @@ export default function App() {
     mutateNote(id, (note) => ({ ...note, title: snapshot.title, blocks: snapshot.blocks }));
     invalidateVerification(id);
   };
-  const openBacklink = (sourceTitle: string) => {
-    const match = Object.values(notesRef.current).find(
-      (note) => (note.title.trim() || "未命名笔记") === sourceTitle,
-    );
-    if (match) openNote(match.id);
-    else {
-      const archivedMatch = Object.values(archived).find((note) => note.title === sourceTitle);
-      if (archivedMatch) toast(`《${sourceTitle}》当前在归档中，取消归档后可打开`);
-      else toast(`示例库中没有来源《${sourceTitle}》`);
+  const openWikiLink = (rawTarget: string, openInNewTab: boolean) => {
+    const raw = rawTarget.trim();
+    if (!raw) return;
+    const parsed = parseWikilinkTarget(raw);
+    const current = notesRef.current[activeTabId] ?? null;
+    const target = parsed.name
+      ? resolveWikilinkTarget(Object.values(notesRef.current), raw)
+      : current
+        ? { noteId: current.id, anchor: parsed.anchor }
+        : null;
+    if (!target) {
+      const label = parsed.name || raw;
+      const archivedMatch = Object.values(archived).find(
+        (note) => (note.title.trim() || "未命名笔记") === label,
+      );
+      if (archivedMatch) toast(`《${label}》当前在归档中，取消归档后可打开`);
+      else toast(`没有找到笔记《${label}》`);
+      return;
+    }
+    if (openInNewTab) {
+      openNote(target.noteId, { newTab: true });
+    } else if (target.noteId !== activeTabId) {
+      openNote(target.noteId);
+    }
+    if (target.anchor) {
+      requestLinkReveal(target.noteId, { kind: "anchor", anchor: target.anchor });
+    }
+  };
+
+  const openBacklink = (item: Backlink, openInNewTab: boolean) => {
+    const sourceId =
+      item.sourceId && notesRef.current[item.sourceId]
+        ? item.sourceId
+        : Object.values(notesRef.current).find(
+            (note) => (note.title.trim() || "未命名笔记") === item.source,
+          )?.id;
+    if (!sourceId) {
+      const archivedMatch = Object.values(archived).find(
+        (note) => (note.title.trim() || "未命名笔记") === item.source,
+      );
+      if (archivedMatch) toast(`《${item.source}》当前在归档中，取消归档后可打开`);
+      else toast(`没有找到来源笔记《${item.source}》`);
+      return;
+    }
+    if (openInNewTab) {
+      openNote(sourceId, { newTab: true });
+    } else if (sourceId !== activeTabId) {
+      openNote(sourceId);
+    }
+    if (item.target != null) {
+      requestLinkReveal(sourceId, {
+        kind: "occurrence",
+        target: item.target,
+        occurrence: item.occurrence ?? 0,
+      });
     }
   };
 
@@ -2226,7 +2619,13 @@ export default function App() {
           if (latest) {
             const nextNotes = {
               ...notesRef.current,
-              [target]: { ...latest, title: saved.title, updated: saved.updatedAt || "刚刚更新" },
+              [target]: {
+                ...latest,
+                title: saved.title,
+                updated: saved.updatedAt || "刚刚更新",
+                path: saved.path || latest.path,
+                aliases: saved.aliases ?? latest.aliases,
+              },
             };
             notesRef.current = nextNotes;
             setNotes(nextNotes);
@@ -2253,22 +2652,265 @@ export default function App() {
     toast(`已在当前界面重命名《${nextTitle}》（未写入磁盘）`);
   };
 
+  type FolderChangeResult =
+    | {
+        ok: true;
+        changed: boolean;
+        beforeFolderId: string;
+        beforeExplicitFolder: string;
+        afterFolderId: string;
+        afterLabel: string;
+        title: string;
+      }
+    | { ok: false; error: string };
+
+  /**
+   * Change a note's explicit `folder` value with optimistic UI and full
+   * rollback on failure. Native saves serialize behind any in-flight save for
+   * the note, include pending body edits, and flush edits that arrive while
+   * the metadata save is in flight (against the revision it returned).
+   */
+  const persistNoteFolderChange = async (
+    noteId: string,
+    rawNextFolder: string,
+    expandFolderId: string | null,
+  ): Promise<FolderChangeResult> => {
+    const noteBefore = notesRef.current[noteId];
+    const metaBefore = metadataRef.current[noteId];
+    if (!noteBefore || !metaBefore) {
+      return { ok: false, error: "这篇笔记不在当前书库中" };
+    }
+    const beforeFolderId = noteBefore.folder;
+    const beforeExplicitFolder = (metaBefore.folder ?? "").trim();
+    const nextFolder = rawNextFolder.trim();
+    const title = noteBefore.title.trim() || "未命名笔记";
+    if (nextFolder === beforeExplicitFolder) {
+      return {
+        ok: true,
+        changed: false,
+        beforeFolderId,
+        beforeExplicitFolder,
+        afterFolderId: beforeFolderId,
+        afterLabel: folderForId(beforeFolderId).label,
+        title,
+      };
+    }
+    const nextMeta: DocumentMetadata = { ...metaBefore, folder: nextFolder };
+    const afterFolderId = folderIdForMetadata(nextMeta);
+    const afterLabel = folderForId(afterFolderId).label;
+    const previousExpandOpen = expandFolderId ? Boolean(folderOpen[expandFolderId]) : false;
+
+    // Optimistic UI: move the row immediately; only the folder fields change,
+    // so edits made concurrently are never overwritten by a rollback.
+    metadataRef.current = { ...metadataRef.current, [noteId]: nextMeta };
+    setMetadata(metadataRef.current);
+    notesRef.current = {
+      ...notesRef.current,
+      [noteId]: { ...noteBefore, folder: afterFolderId },
+    };
+    setNotes(notesRef.current);
+    if (expandFolderId) {
+      setFolderOpen((previous) =>
+        previous[expandFolderId] ? previous : { ...previous, [expandFolderId]: true },
+      );
+    }
+
+    const rollbackFolder = () => {
+      const latestNote = notesRef.current[noteId];
+      const latestMeta = metadataRef.current[noteId];
+      if (!latestNote || !latestMeta) return;
+      const restoredMeta: DocumentMetadata = { ...latestMeta, folder: beforeExplicitFolder };
+      const restoredFolderId = folderIdForMetadata(restoredMeta);
+      metadataRef.current = { ...metadataRef.current, [noteId]: restoredMeta };
+      setMetadata(metadataRef.current);
+      if (latestNote.folder !== restoredFolderId) {
+        notesRef.current = {
+          ...notesRef.current,
+          [noteId]: { ...latestNote, folder: restoredFolderId },
+        };
+        setNotes(notesRef.current);
+      }
+      if (expandFolderId) {
+        setFolderOpen((previous) => ({ ...previous, [expandFolderId]: previousExpandOpen }));
+      }
+    };
+
+    if (!backendEnabledRef.current) {
+      // Demo / no backend: update memory only, using the existing demo save
+      // timer so "reset to saved" follows the moved folder state.
+      markDirty(noteId, false);
+      return {
+        ok: true,
+        changed: true,
+        beforeFolderId,
+        beforeExplicitFolder,
+        afterFolderId,
+        afterLabel,
+        title,
+      };
+    }
+    if (!backendReadyRef.current) {
+      rollbackFolder();
+      return { ok: false, error: "本地知识库尚未就绪" };
+    }
+
+    const previousJob = savePromisesRef.current.get(noteId);
+    let job!: Promise<void>;
+    job = (async () => {
+      if (previousJob) {
+        await previousJob;
+        // The earlier save's cleanup may have removed its own map entry after
+        // we replaced it; reclaim the slot so later saves wait for this move.
+        savePromisesRef.current.set(noteId, job);
+      }
+      const expectedRevision = revisionsRef.current[noteId];
+      if (!expectedRevision) throw new Error("缺少已载入的笔记 revision");
+      const latestNote = notesRef.current[noteId];
+      const latestMeta = metadataRef.current[noteId];
+      const latestVerification = verificationsRef.current[noteId] ?? emptyVerification();
+      if (!latestNote || !latestMeta) throw new Error("这篇笔记不在当前书库中");
+      const bodyChanged = dirtyBodiesRef.current.has(noteId);
+      const saved = await backendSaveNote({
+        id: noteId,
+        expectedRevision,
+        title: latestNote.title.trim() || "未命名笔记",
+        markdown: bodyChanged ? blocksToMarkdown(latestNote.blocks) : undefined,
+        metadata: backendMetadataFromUi(latestMeta),
+        verification: backendVerificationFromUi(latestVerification),
+      });
+      revisionsRef.current[noteId] = saved.revision;
+      savedRef.current = { ...savedRef.current, [noteId]: clone(latestNote) };
+      savedMetadataRef.current = { ...savedMetadataRef.current, [noteId]: clone(latestMeta) };
+      savedVerificationsRef.current = {
+        ...savedVerificationsRef.current,
+        [noteId]: clone(latestVerification),
+      };
+      const unchanged =
+        notesRef.current[noteId] === latestNote &&
+        metadataRef.current[noteId] === latestMeta &&
+        (verificationsRef.current[noteId] ?? latestVerification) === latestVerification;
+      if (unchanged) {
+        clearDirtyIds([noteId]);
+      } else {
+        // Edits arrived while the move was being saved; flush them against the
+        // revision this save returned instead of silently dropping them.
+        window.setTimeout(() => void persistDirtyIds([noteId]).catch(() => undefined), 120);
+      }
+      syncNoteLinkIdentity(noteId, saved);
+      if (saved.warnings?.length) toast(saved.warnings[0]);
+    })();
+    savePromisesRef.current.set(noteId, job);
+    try {
+      await job;
+    } catch (error) {
+      console.error("Unable to save folder change", error);
+      rollbackFolder();
+      return { ok: false, error: errorMessage(error) };
+    } finally {
+      if (savePromisesRef.current.get(noteId) === job) savePromisesRef.current.delete(noteId);
+    }
+    if (expandFolderId) {
+      setFolderOpen((previous) =>
+        previous[expandFolderId] ? previous : { ...previous, [expandFolderId]: true },
+      );
+    }
+    // Refresh the listing so persisted empty folders and note counts stay in
+    // step with `.vein/folders.toml` and the note assignments just written.
+    await refreshFoldersFromBackend();
+    return {
+      ok: true,
+      changed: true,
+      beforeFolderId,
+      beforeExplicitFolder,
+      afterFolderId,
+      afterLabel,
+      title,
+    };
+  };
+
+  const undoNoteFolderMove = (
+    noteId: string,
+    originalExplicitFolder: string,
+    originalFolderId: string,
+  ) => {
+    if (folderMovesInFlightRef.current.has(noteId)) {
+      toast("这篇笔记正在保存，请稍后再撤销");
+      return;
+    }
+    if (!notesRef.current[noteId]) {
+      toast("这篇笔记已不在当前书库中，无法撤销");
+      return;
+    }
+    folderMovesInFlightRef.current.add(noteId);
+    void (async () => {
+      try {
+        const result = await persistNoteFolderChange(
+          noteId,
+          originalExplicitFolder,
+          originalFolderId,
+        );
+        if (!result.ok) {
+          toast(`撤销失败：${result.error}`);
+          return;
+        }
+        if (!result.changed) return;
+        toast(`已撤销：将《${result.title}》移回「${result.afterLabel}」`);
+      } finally {
+        folderMovesInFlightRef.current.delete(noteId);
+      }
+    })();
+  };
+
+  /** Library drag/drop entry point: move a note into another folder row. */
+  const moveNoteToFolder = (noteId: string, targetFolderId: string) => {
+    if (folderMovesInFlightRef.current.has(noteId)) return;
+    const note = notesRef.current[noteId];
+    if (!note) return;
+    // Dropping on the note's own folder is a no-op (no write, no toast).
+    if (note.folder === targetFolderId) return;
+    const targetLabel = folderForId(targetFolderId).label;
+    folderMovesInFlightRef.current.add(noteId);
+    void (async () => {
+      try {
+        const result = await persistNoteFolderChange(noteId, targetLabel, targetFolderId);
+        if (!result.ok) {
+          toast(`移动失败：${result.error}`);
+          return;
+        }
+        if (!result.changed) return;
+        const demoSuffix = backendEnabledRef.current ? "" : "（当前界面演示，未写入磁盘）";
+        toastWithAction(`已将《${result.title}》移动到「${result.afterLabel}」${demoSuffix}`, {
+          label: "撤销",
+          onClick: () => {
+            undoNoteFolderMove(noteId, result.beforeExplicitFolder, result.beforeFolderId);
+          },
+        });
+      } finally {
+        folderMovesInFlightRef.current.delete(noteId);
+      }
+    })();
+  };
+
   const commitNoteInfo = (draft: DocumentMetadata) => {
     if (!activeNote) return;
     const id = activeNote.id;
     const previousMeta = metadataOf(id, activeNote);
     const nextMeta: DocumentMetadata = { ...draft, archiveReturnLabel: previousMeta.archiveReturnLabel };
     storeMetadata(id, nextMeta);
+    const nextFolder = folderIdForMetadata(nextMeta);
     mutateNote(
       id,
       (note) => ({
         ...note,
         tag: draft.tags.join(" · ") || "未分组",
+        folder: nextFolder,
         updated: "刚刚更新",
       }),
       true,
       false,
     );
+    mergeFoldersFromState();
+    setFolderOpen((previous) => ({ ...previous, [nextFolder]: true }));
     const previousVerification = verificationOf(id);
     storeVerification(id, {
       ...previousVerification,
@@ -2464,7 +3106,6 @@ export default function App() {
   const deleteFolderFromMemory = (folderId: string) => {
     const folder = folders.find((item) => item.id === folderId);
     if (!folder) return;
-    const nextFolders = folders.filter((item) => item.id !== folderId);
     const affected: string[] = [];
     let nextNotes = { ...notesRef.current };
     const nextMetadata = { ...metadataRef.current };
@@ -2474,28 +3115,76 @@ export default function App() {
       const currentMeta = metadataOf(note.id, note);
       const tags = currentMeta.tags.filter((tag, index) => !(index === 0 && (tag === folder.label || tag === folderLabel(folderId))));
       const remaining = tags.length ? tags : [];
-      const nextFolder = remaining.some((tag) => tag === "项目")
-        ? "projects"
-        : remaining.some((tag) => tag === "工作方式")
-          ? "craft"
-          : remaining.some((tag) => tag === "设计原则") && nextFolders.some((item) => item.id === "principles")
-            ? "principles"
-            : "drafts";
+      const hadExplicitFolder = (currentMeta.folder ?? "").trim() === folder.label;
+      const nextMeta = {
+        ...currentMeta,
+        tags: remaining,
+        folder: hadExplicitFolder ? "" : currentMeta.folder,
+      };
+      const nextFolder = folderIdForMetadata(nextMeta);
       const nextTag = remaining.join(" · ") || "未分组";
       nextNotes = {
         ...nextNotes,
         [note.id]: { ...note, folder: nextFolder, tag: nextTag, updated: "刚刚更新" },
       };
-      nextMetadata[note.id] = { ...currentMeta, tags: remaining };
+      nextMetadata[note.id] = nextMeta;
       markDirty(note.id, false);
     }
     notesRef.current = nextNotes;
     metadataRef.current = nextMetadata;
     setNotes(nextNotes);
     setMetadata(nextMetadata);
-    setFolders(nextFolders);
+    // Drop the folder's own listing entry (custom folders, including demo
+    // in-memory creations) before re-deriving the tree. Built-in entries stay:
+    // the core always lists them, even when empty.
+    backendFoldersRef.current = backendFoldersRef.current.filter(
+      (entry) => entry.name !== folder.label || entry.builtIn,
+    );
+    mergeFoldersFromState();
     setFolderDeleteTargetId(null);
     setManageModal(null);
+    const builtIn = isCoreStandardFolderLabel(folder.label);
+    if (backendEnabledRef.current) {
+      if (!backendReadyRef.current) {
+        toast("本地知识库尚未就绪，文件夹变更未保存");
+        return;
+      }
+      void (async () => {
+        try {
+          // Persist the regrouped notes first: only once no active note relies
+          // on the custom folder is its `.vein/folders.toml` entry removed.
+          if (affected.length > 0) await persistDirtyIds(affected);
+          if (!builtIn) {
+            try {
+              await backendDeleteFolder(folder.label);
+            } catch (error) {
+              // Custom folders created implicitly by notes are not persisted;
+              // there is nothing to remove from folders.toml in that case.
+              if (!isFolderNotPersistedError(error)) throw error;
+            }
+          }
+          await refreshFoldersFromBackend();
+          if (builtIn) {
+            toast(
+              affected.length > 0
+                ? `已重新归组「${folder.label}」中的 ${affected.length} 篇笔记；内置文件夹仍会保留`
+                : `「${folder.label}」是内置文件夹，仍会保留在书库中`,
+            );
+          } else if (affected.length > 0) {
+            toast(`已移除文件夹「${folder.label}」并重新归组 ${affected.length} 篇笔记`);
+          } else {
+            toast(`已移除空文件夹「${folder.label}」`);
+          }
+        } catch (error) {
+          console.error("Unable to persist folder deletion", error);
+          toast(`删除文件夹未完成：${errorMessage(error)}`);
+          // Show whatever the backend actually holds: an unsaved note or a
+          // failed config write can leave the folder (and its notes) in place.
+          await refreshFoldersFromBackend();
+        }
+      })();
+      return;
+    }
     if (affected.length) {
       setFolderOpen((previous) => ({ ...previous, drafts: true }));
       toast(`已移除文件夹「${folder.label}」并重新归组 ${affected.length} 篇笔记；正文与路径未改（界面状态）`);
@@ -2593,6 +3282,17 @@ export default function App() {
   const getLatestRuntimeFromUi = async (): Promise<RuntimeSnapshot | null> => {
     await runtimeQueueRef.current;
     return runtimeInfoRef.current;
+  };
+
+  const changeVaultLocationFromUi = async (target: string): Promise<void> => {
+    if (!backendEnabledRef.current || !backendReadyRef.current) {
+      throw new Error("当前不是已就绪的本地笔记库工作区");
+    }
+    const saved = await prepareForInstall();
+    if (!saved) {
+      throw new Error("仍有未保存的修改，请先处理保存提示后再切换位置");
+    }
+    await vaultChangeLocation(target);
   };
 
   const changeGraphPreferences = (next: GraphPreferences) => {
@@ -2706,8 +3406,9 @@ export default function App() {
   const saveStdioFromUi = async (
     enabled: boolean,
     mode: "read-only" | "create-only" | "read-write",
+    allowDelete: boolean,
   ): Promise<RuntimeSnapshot> => {
-    const snapshot = await enqueueRuntime(() => backendSetStdio(enabled, mode));
+    const snapshot = await enqueueRuntime(() => backendSetStdio(enabled, mode, allowDelete));
     applyRuntimeSnapshot(snapshot);
     return snapshot;
   };
@@ -2832,6 +3533,13 @@ export default function App() {
           onNewNote={createNote}
           onArchiveNote={archiveNote}
           onRequestMove={(noteId) => requestMoveNote(noteId)}
+          onMoveNoteToFolder={moveNoteToFolder}
+          onOpenNewFolder={() => {
+            setFilterOpen(false);
+            setAiOpen(false);
+            setFolderCreateOpen(true);
+          }}
+          newFolderOpen={folderCreateOpen}
           onRequestDeleteFolder={(folderId) => {
             setFolderDeleteTargetId(folderId);
             setManageModal("folderDelete");
@@ -2853,7 +3561,7 @@ export default function App() {
         ) : activeNote ? (
           <PaperEditor
             key={`${activeNote.id}-${editorEpoch}`}
-            note={activeNote}
+            note={editorNote ?? activeNote}
             allNotes={notes}
             mode={mode}
             dirty={dirtyIds.has(activeNote.id)}
@@ -2872,7 +3580,10 @@ export default function App() {
             onNoteStyleReset={resetActiveNoteStyleField}
             onContextTabChange={setContextTab}
             onActiveHeadingChange={setActiveHeading}
+            onOpenWikilink={openWikiLink}
             onOpenBacklink={openBacklink}
+            revealLink={linkReveal}
+            onRevealLinkHandled={handleRevealLinkHandled}
             onToast={toast}
             onReloadFromDisk={requestReloadFromDisk}
             onUpdateTitle={changeTitle}
@@ -3041,6 +3752,7 @@ export default function App() {
           appVersion={effectiveVersion}
           autoUpdate={updater.autoUpdate}
           onToggleAutoUpdate={updater.toggleAutoUpdate}
+          onChangeVaultLocation={changeVaultLocationFromUi}
         />
       ) : null}
 
@@ -3117,11 +3829,19 @@ export default function App() {
         );
       })()}
 
+      {folderCreateOpen ? (
+        <FolderCreateModal
+          existingLabels={knownFolderNames(folders)}
+          onClose={() => setFolderCreateOpen(false)}
+          onCreate={createFolderFromUi}
+        />
+      ) : null}
+
       {confirmRequest ? (
         <ConfirmDialog request={confirmRequest} onCancel={() => setConfirmRequest(null)} />
       ) : null}
 
-      <Toast message={toastMessage} />
+      <Toast message={toastState?.message ?? ""} action={toastState?.action ?? null} />
     </div>
   );
 }

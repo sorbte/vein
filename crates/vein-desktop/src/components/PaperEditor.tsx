@@ -19,6 +19,7 @@ import { Icon } from "./Icon";
 import { Editable } from "./Editable";
 import { UtilityPane } from "./UtilityPane";
 import type { NoteStyle, NoteStyleField, NoteStylePatch } from "../lib/noteStyle";
+import { findHeadingForAnchor, type LinkRevealRequest } from "../lib/backlinks";
 import {
   TOOLBAR_OVERFLOW_GROUPS,
   chooseToolbarOverflow,
@@ -53,6 +54,7 @@ import {
   countNoteCharacters,
   noteHeadings,
   sanitizeInlineHtml,
+  type Backlink,
   type Block,
   type CodeLanguage,
   type CodeFontSize,
@@ -277,7 +279,11 @@ interface PaperEditorProps {
   onNoteStyleReset?: (field: NoteStyleField) => void;
   onContextTabChange: (tab: "outline" | "links") => void;
   onActiveHeadingChange: (headingId: string) => void;
-  onOpenBacklink: (sourceTitle: string) => void;
+  onOpenWikilink: (rawTarget: string, openInNewTab: boolean) => void;
+  onOpenBacklink: (item: Backlink, openInNewTab: boolean) => void;
+  /** Scroll a just-opened note to the inline link or heading that led here. */
+  revealLink?: LinkRevealRequest | null;
+  onRevealLinkHandled?: (requestId: number) => void;
   onToast: (message: string) => void;
   onReloadFromDisk: () => void;
   onUpdateTitle: (title: string) => void;
@@ -810,7 +816,10 @@ export function PaperEditor({
   onNoteStyleReset,
   onContextTabChange,
   onActiveHeadingChange,
+  onOpenWikilink,
   onOpenBacklink,
+  revealLink,
+  onRevealLinkHandled,
   onToast,
   onReloadFromDisk,
   onUpdateTitle,
@@ -989,6 +998,80 @@ export function PaperEditor({
     if (titleEl.textContent !== nextTitle) titleEl.textContent = nextTitle;
     titleEl.setAttribute("data-empty", nextTitle.length ? "false" : "true");
   }, [note.id, note.title, mode, epoch]);
+
+  // A wikilink or backlink click can switch notes (mounting this editor) or
+  // stay in place. Once the target document is on screen, bring the exact
+  // occurrence/heading into view and leave a short highlight behind.
+  const revealTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    const request = revealLink;
+    if (!request || request.noteId !== note.id) return;
+    let cancelled = false;
+    const frame = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      const root = blocksRef.current;
+      let unit: HTMLElement | null = null;
+      if (root && request.kind === "occurrence" && request.target != null) {
+        const links = Array.from(root.querySelectorAll<HTMLAnchorElement>("a.wikilink"));
+        const matching = links.filter(
+          (link) => (link.dataset.link || link.textContent || "").trim() === request.target,
+        );
+        const link = matching[request.occurrence ?? 0] ?? matching[0] ?? null;
+        unit = link?.closest<HTMLElement>(".block-unit") ?? null;
+      } else if (root && request.kind === "anchor") {
+        const anchor = (request.anchor ?? "").replace(/^#/, "").trim();
+        if (anchor.startsWith("^")) {
+          unit = root.querySelector<HTMLElement>(
+            `.block-unit[data-block-id="${CSS.escape(anchor.slice(1))}"]`,
+          );
+        } else if (anchor) {
+          const heading = findHeadingForAnchor(note.blocks, anchor);
+          if (heading) {
+            unit = root.querySelector<HTMLElement>(
+              `.block-unit[data-block-id="${CSS.escape(heading.id)}"]`,
+            );
+          }
+        }
+      }
+      if (unit) {
+        root?.querySelectorAll<HTMLElement>(".block-unit.is-link-reveal").forEach((previous) => {
+          previous.classList.remove("is-link-reveal");
+        });
+        unit.classList.add("is-link-reveal");
+        const reduceMotion =
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        unit.scrollIntoView({
+          behavior: reduceMotion ? "auto" : "smooth",
+          block: "center",
+          inline: "nearest",
+        });
+        if (revealTimerRef.current !== null) window.clearTimeout(revealTimerRef.current);
+        const highlighted = unit;
+        revealTimerRef.current = window.setTimeout(() => {
+          highlighted.classList.remove("is-link-reveal");
+          revealTimerRef.current = null;
+        }, 2400);
+      }
+      onRevealLinkHandled?.(request.id);
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+    };
+    // The request id is the acknowledgement key; transient prop identities
+    // (the blocks array or callback) must not scroll the same request twice.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealLink?.id, revealLink?.noteId, note.id]);
+  useEffect(
+    () => () => {
+      if (revealTimerRef.current !== null) {
+        window.clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   const pendingFocusRef = useRef<FocusTarget | null>(null);
   const slashRef = useRef<SlashState | null>(null);
@@ -4588,6 +4671,10 @@ export function PaperEditor({
   const contextStyle = { "--segment-index": contextTab === "outline" ? 0 : 1, "--segment-count": 2 } as CSSProperties;
   const showContext = contextOpen && !contextDisabled;
   const showUtility = showContext && utilityOpen;
+  // Entries are link occurrences; the badge/caption count distinct source notes.
+  const backlinkSourceCount = new Set(
+    note.backlinks.map((item) => item.sourceId ?? item.source),
+  ).size;
   const paperStyle = {
     "--prose-size": `${noteStyle.bodySize}px`,
     "--prose-gap-extra": noteStyle.paragraphSpacing === "relaxed" ? "8px" : "0px",
@@ -5577,7 +5664,7 @@ export function PaperEditor({
                 event.preventDefault();
                 const dataLink = link.dataset.link || link.textContent || "";
                 if (mode === "read" || event.ctrlKey || event.metaKey) {
-                  onOpenBacklink(dataLink);
+                  onOpenWikilink(dataLink, event.ctrlKey || event.metaKey);
                 } else {
                   const after = document.createRange();
                   after.setStartAfter(link);
@@ -5767,7 +5854,7 @@ export function PaperEditor({
             <span className="segment-indicator" aria-hidden="true" />
             <button className={`context-tab${contextTab === "outline" ? " is-active" : ""}`} type="button" role="tab" aria-selected={contextTab === "outline"} tabIndex={contextTab === "outline" ? 0 : -1} onClick={() => onContextTabChange("outline")}>大纲</button>
             <button className={`context-tab${contextTab === "links" ? " is-active" : ""}`} type="button" role="tab" aria-selected={contextTab === "links"} tabIndex={contextTab === "links" ? 0 : -1} onClick={() => onContextTabChange("links")}>
-              反向链接 <span className="tab-count">{note.backlinks.length}</span>
+              反向链接 <span className="tab-count">{backlinkSourceCount}</span>
             </button>
           </div>
           <div className="context-panel" id="outlinePanel" role="tabpanel" hidden={contextTab !== "outline"}>
@@ -5806,10 +5893,21 @@ export function PaperEditor({
             </nav>
           </div>
           <div className="context-panel links-panel" id="linksPanel" role="tabpanel" hidden={contextTab !== "links"}>
-            <p className="panel-caption">{note.backlinks.length ? `有 ${note.backlinks.length} 篇笔记提到了这里` : "还没有笔记提到这里"}</p>
+            <p className="panel-caption">{backlinkSourceCount ? `有 ${backlinkSourceCount} 篇笔记提到了这里` : "还没有笔记提到这里"}</p>
             <div>
               {note.backlinks.map((item) => (
-                <button className="backlink" type="button" aria-label={`打开来源笔记：${item.source}`} key={`${item.source}-${item.quote}`} onClick={() => onOpenBacklink(item.source)}>
+                <button
+                  className="backlink"
+                  type="button"
+                  aria-label={`打开来源笔记：${item.source}`}
+                  title={
+                    item.target != null
+                      ? "点击定位到来源笔记中的链接位置；Ctrl/⌘+点击在新标签页打开"
+                      : "打开来源笔记；Ctrl/⌘+点击在新标签页打开"
+                  }
+                  key={`${item.sourceId ?? item.source}-${item.occurrence ?? 0}-${item.type}-${item.quote}`}
+                  onClick={(event) => onOpenBacklink(item, event.ctrlKey || event.metaKey)}
+                >
                   <div className="backlink-top"><span className="backlink-source">{item.source}</span><span className="backlink-type">{item.type}</span></div>
                   <p className="backlink-quote">{item.quote}</p>
                   <p className="backlink-context">{item.context}</p>

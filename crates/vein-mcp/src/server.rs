@@ -1,15 +1,16 @@
 use std::io::{BufRead, Write};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use vein_core::NoteService;
-use vein_core::config::McpWriteMode;
+use vein_core::{ErrorCode, NoteService};
 
+use crate::prompts::{get_prompt, prompt_definitions};
 use crate::protocol::{initialize_result, rpc_error, rpc_result, tool_error};
-use crate::tools::{call_tool, is_known_tool, tool_definitions};
+use crate::tools::{McpAccess, call_tool, is_known_tool, tool_definitions};
 
 /// Handle one line-delimited JSON-RPC message. Returns `None` for
 /// notifications (messages without an `id`).
-pub fn handle_message(note: &NoteService, mode: McpWriteMode, line: &str) -> Option<Value> {
+pub fn handle_message(note: &NoteService, access: McpAccess, line: &str) -> Option<Value> {
     let message: Value = match serde_json::from_str(line) {
         Ok(value) => value,
         Err(_) => {
@@ -59,7 +60,9 @@ pub fn handle_message(note: &NoteService, mode: McpWriteMode, line: &str) -> Opt
         }
         "ping" => Some(Ok(json!({}))),
         "tools/list" => Some(Ok(json!({ "tools": tool_definitions() }))),
-        "tools/call" => Some(handle_tool_call(note, mode, &params)),
+        "tools/call" => Some(handle_tool_call(note, access, &params)),
+        "prompts/list" => Some(Ok(json!({ "prompts": prompt_definitions() }))),
+        "prompts/get" => Some(handle_prompt_get(&params)),
         m if m.starts_with("notifications/") => {
             if id.is_some() {
                 Some(Ok(json!({})))
@@ -77,9 +80,29 @@ pub fn handle_message(note: &NoteService, mode: McpWriteMode, line: &str) -> Opt
     })
 }
 
+fn handle_prompt_get(params: &Value) -> Result<Value, (i64, String)> {
+    let Some(name) = params.get("name").and_then(Value::as_str) else {
+        return Err((
+            -32602,
+            "Invalid params: prompts/get requires a prompt name".to_string(),
+        ));
+    };
+    let arguments = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if !arguments.is_object() && !arguments.is_null() {
+        return Err((
+            -32602,
+            "Invalid params: prompt arguments must be a JSON object".to_string(),
+        ));
+    }
+    get_prompt(name, &arguments).map_err(|message| (-32602, message))
+}
+
 fn handle_tool_call(
     note: &NoteService,
-    mode: McpWriteMode,
+    access: McpAccess,
     params: &Value,
 ) -> Result<Value, (i64, String)> {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
@@ -101,10 +124,34 @@ fn handle_tool_call(
             "Invalid params: tool arguments must be a JSON object".to_string(),
         ));
     }
-    match call_tool(note, mode, name, &arguments) {
+    // BUSY is produced before a mutation starts (lock acquisition failed), so
+    // retrying the same logical operation cannot duplicate a committed write.
+    // Two short jittered retries smooth over transient contention; the third
+    // BUSY is returned to the client with the usual retryable hint.
+    const BUSY_ATTEMPTS: usize = 3;
+    let mut attempt = 1usize;
+    let call_result = loop {
+        match call_tool(note, access, name, &arguments) {
+            Err(error) if error.code == ErrorCode::Busy && attempt < BUSY_ATTEMPTS => {
+                std::thread::sleep(busy_retry_delay(attempt));
+                attempt += 1;
+            }
+            result => break result,
+        }
+    };
+    match call_result {
         Ok(call_result) => Ok(call_result),
         Err(error) => Ok(tool_error(&error)),
     }
+}
+
+fn busy_retry_delay(attempt: usize) -> Duration {
+    let base_ms = 25u64 << (attempt.saturating_sub(1));
+    let jitter_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| u64::from(elapsed.subsec_nanos()) % 25)
+        .unwrap_or(0);
+    Duration::from_millis(base_ms + jitter_ms)
 }
 
 /// Serve newline-delimited JSON-RPC on `input`/`output` until EOF.
@@ -113,7 +160,7 @@ fn handle_tool_call(
 /// to stderr. Notifications produce no output.
 pub fn serve_stdio<R: BufRead, W: Write>(
     note: &NoteService,
-    mode: McpWriteMode,
+    access: McpAccess,
     mut input: R,
     mut output: W,
 ) -> std::io::Result<()> {
@@ -128,7 +175,7 @@ pub fn serve_stdio<R: BufRead, W: Write>(
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(response) = handle_message(note, mode, trimmed) {
+        if let Some(response) = handle_message(note, access, trimmed) {
             let encoded = serde_json::to_string(&response).map_err(|err| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,

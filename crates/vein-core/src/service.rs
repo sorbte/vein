@@ -15,8 +15,15 @@ use crate::config::{
     save_config,
 };
 use crate::error::{CoreError, ErrorCode, Result, io_context};
+use crate::folders::{
+    FolderInfo, FoldersResult, STANDARD_FOLDERS, folder_for_metadata,
+    folders_result_with_persisted, load_persisted_folders, normalize_folder_name,
+    save_persisted_folders,
+};
+use crate::id_cache::IdPathCache;
 use crate::index::{
-    ReconcileOutcome, force_rebuild_locked, index_status_locked, reconcile_locked, vault_cache_dir,
+    ReconcileOutcome, force_rebuild_locked, index_status_locked, read_current_generation,
+    reconcile_locked, vault_cache_dir,
 };
 use crate::lease::{
     LeaseGrant, LeaseRelease, LeaseSummary, acquire_locked, active_summary, check_writer_locked,
@@ -57,6 +64,9 @@ pub struct ReadResult {
     pub body: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<NoteMetadata>,
+    /// Library folder: explicit `folder`, else the legacy tag mapping, else 草稿.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     pub revision: String,
     pub freshness: FreshnessStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,6 +89,8 @@ pub struct NoteView {
     pub id: String,
     pub path: String,
     pub title: String,
+    /// Library folder: explicit `folder`, else the legacy tag mapping, else 草稿.
+    pub folder: String,
     pub revision: String,
     pub metadata: NoteMetadata,
     pub freshness: FreshnessStatus,
@@ -195,6 +207,7 @@ pub struct NoteService {
     pub config: VaultConfig,
     clock: Arc<dyn Clock>,
     orphans_cleaned: Arc<AtomicBool>,
+    id_cache: Arc<IdPathCache>,
 }
 
 impl NoteService {
@@ -268,6 +281,7 @@ impl NoteService {
             config,
             clock,
             orphans_cleaned: Arc::new(AtomicBool::new(false)),
+            id_cache: Arc::new(IdPathCache::default()),
         })
     }
 
@@ -301,20 +315,56 @@ impl NoteService {
         &mut self,
         enabled: bool,
         mode: Option<McpWriteMode>,
+        allow_delete: Option<bool>,
     ) -> Result<VaultConfig> {
         let _guard = self.lock()?;
         let mut config = load_config(&self.vault_root)?;
         config.mcp.stdio.enabled = enabled;
         if let Some(mode) = mode {
             config.mcp.stdio.mode = mode;
+            // Dropping out of read-write mode must not leave a dormant delete
+            // permission behind for a later mode switch.
+            if mode != McpWriteMode::ReadWrite {
+                config.mcp.stdio.allow_delete = false;
+            }
+        }
+        if let Some(allow_delete) = allow_delete {
+            if allow_delete && config.mcp.stdio.mode != McpWriteMode::ReadWrite {
+                return Err(CoreError::invalid_input(
+                    "allow_delete requires stdio mode read-write",
+                ));
+            }
+            config.mcp.stdio.allow_delete = allow_delete;
         }
         save_config(&self.vault_root, &config)?;
         self.config = config.clone();
         Ok(config)
     }
 
-    fn try_sync_after_write_locked(&self, _guard: &VaultLock) -> bool {
-        reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, false).is_err()
+    /// Serialize index maintenance independently from Markdown mutations.
+    pub(crate) fn index_lock(&self) -> Result<VaultLock> {
+        VaultLock::acquire_index(&self.vault_root, self.config.lock_timeout_ms)
+    }
+
+    fn committed_generation_dir(&self) -> Option<PathBuf> {
+        let generation = read_current_generation(&self.cache_dir)?;
+        let dir = self.cache_dir.join(generation);
+        dir.is_dir().then_some(dir)
+    }
+
+    /// Opportunistic post-write cache refresh. The Markdown commit has already
+    /// happened and the vault lock has been released. The index lock is only
+    /// taken if it is immediately available: a Tantivy commit can be slow, and
+    /// queueing the writer behind it would extend the request without making
+    /// the committed Markdown any more durable. Otherwise report the cache as
+    /// deferred and let a later search/graph call reconcile it.
+    fn try_sync_after_write_unlocked(&self) -> bool {
+        match VaultLock::try_acquire_index(&self.vault_root) {
+            Ok(Some(_guard)) => {
+                reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, false).is_err()
+            }
+            Ok(None) | Err(_) => true,
+        }
     }
 
     fn active_lease_summary(&self, id: &str) -> Option<LeaseSummary> {
@@ -349,6 +399,7 @@ impl NoteService {
             id: metadata.id.clone(),
             path: path.to_string(),
             title: metadata.title.clone(),
+            folder: folder_for_metadata(metadata),
             revision,
             metadata: metadata.clone(),
             freshness: freshness.status,
@@ -514,6 +565,7 @@ impl NoteService {
             raw: loaded.raw.clone(),
             body,
             metadata: metadata.clone(),
+            folder: metadata.as_ref().map(folder_for_metadata),
             revision: loaded.revision.clone(),
             freshness: freshness.status,
             inactive_reason: freshness.inactive_reason,
@@ -535,34 +587,158 @@ impl NoteService {
     }
 
     pub fn read_by_id(&self, id: &str) -> Result<ReadResult> {
-        let guard = self.lock()?;
-        let loaded = self.find_note_by_id_locked(&guard, id)?;
+        // Reads only need atomic file snapshots. Taking the exclusive vault
+        // lock here serialized every reader behind writers and made a missing
+        // id even block for the full lock timeout. Retry a miss once to tolerate
+        // a concurrent create/rename moving a file during directory enumeration.
+        let loaded = match self.scan_note_by_id(id) {
+            Ok(loaded) => loaded,
+            Err(err) if err.code == ErrorCode::NotFound => self.scan_note_by_id(id)?,
+            Err(err) => return Err(err),
+        };
         self.build_read_result(&loaded)
     }
 
-    fn find_note_by_id_locked(&self, _guard: &VaultLock, id: &str) -> Result<LoadedNote> {
+    /// List library folders: built-in folders, every folder currently used by
+    /// a non-archived note, and persisted custom folders (even while empty).
+    ///
+    /// A missing `.vein/folders.toml` simply means no persisted custom
+    /// folders. If the file exists but cannot be read or parsed, the listing
+    /// still succeeds with built-in and note-derived folders only and records
+    /// the problem in [`FoldersResult::warnings`]. The strict operations
+    /// (`persisted_folders`, `create_folder`, `delete_folder`) return a clear
+    /// error instead and never overwrite the damaged file.
+    pub fn folders(&self) -> Result<FoldersResult> {
+        let (persisted, warnings) = match load_persisted_folders(&self.vault_root) {
+            Ok(persisted) => (persisted, Vec::new()),
+            Err(err) => (
+                Vec::new(),
+                vec![format!(
+                    ".vein/folders.toml could not be read; persisted custom folders were ignored ({err})"
+                )],
+            ),
+        };
+        let entries = self.note_folder_entries()?;
+        let mut result = folders_result_with_persisted(
+            entries
+                .iter()
+                .map(|(folder, archived)| (folder.as_str(), *archived)),
+            &persisted,
+        );
+        result.warnings = warnings;
+        Ok(result)
+    }
+
+    /// Names persisted in `.vein/folders.toml` (trimmed, de-duplicated and
+    /// excluding built-in folders).
+    ///
+    /// A missing file yields an empty list; malformed TOML or non-UTF-8
+    /// content returns an explicit `INVALID_INPUT` error naming the file, and
+    /// I/O failures return `INTERNAL`. Nothing is rewritten on read.
+    pub fn persisted_folders(&self) -> Result<Vec<String>> {
+        load_persisted_folders(&self.vault_root)
+    }
+
+    /// Create and persist an empty custom folder (a display grouping only; no
+    /// filesystem directory is created and no note frontmatter is changed).
+    ///
+    /// Empty, over-long, path-separator or control-character names are
+    /// rejected with `INVALID_INPUT`. Duplicate names — built-in folders,
+    /// names already in `.vein/folders.toml`, or custom folders currently used
+    /// by a non-archived note — are rejected with `TARGET_EXISTS`. On success
+    /// the new list is written atomically before returning, so `folders()` and
+    /// MCP `vein_folders` see the folder immediately.
+    pub fn create_folder(&self, name: &str) -> Result<FolderInfo> {
+        let _guard = self.lock()?;
+        let Some(normalized) = normalize_folder_name(name)? else {
+            return Err(CoreError::invalid_input("folder name must not be empty"));
+        };
+        if STANDARD_FOLDERS.contains(&normalized.as_str()) {
+            return Err(CoreError::target_exists(format!(
+                "folder already exists as a built-in folder: {normalized}"
+            )));
+        }
+        let mut persisted = load_persisted_folders(&self.vault_root)?;
+        if persisted.iter().any(|folder| folder == &normalized) {
+            return Err(CoreError::target_exists(format!(
+                "folder already exists in .vein/folders.toml: {normalized}"
+            )));
+        }
+        let entries = self.note_folder_entries()?;
+        if entries
+            .iter()
+            .any(|(folder, archived)| !*archived && folder == &normalized)
+        {
+            return Err(CoreError::target_exists(format!(
+                "folder already exists in note assignments: {normalized}"
+            )));
+        }
+        persisted.push(normalized.clone());
+        save_persisted_folders(&self.vault_root, &persisted)?;
+        Ok(FolderInfo {
+            name: normalized,
+            note_count: 0,
+            built_in: false,
+        })
+    }
+
+    /// Remove a custom folder name from `.vein/folders.toml` only.
+    ///
+    /// Note `folder` fields are intentionally left untouched: a folder still
+    /// referenced by an active note remains visible in `folders()` until those
+    /// notes are moved elsewhere. Built-in folders are rejected with
+    /// `INVALID_INPUT`; names that are not persisted records return
+    /// `NOT_FOUND`.
+    pub fn delete_folder(&self, name: &str) -> Result<()> {
+        let _guard = self.lock()?;
+        let Some(normalized) = normalize_folder_name(name)? else {
+            return Err(CoreError::invalid_input("folder name must not be empty"));
+        };
+        if STANDARD_FOLDERS.contains(&normalized.as_str()) {
+            return Err(CoreError::invalid_input(format!(
+                "built-in folder cannot be deleted: {normalized}"
+            )));
+        }
+        let mut persisted = load_persisted_folders(&self.vault_root)?;
+        let Some(index) = persisted.iter().position(|folder| folder == &normalized) else {
+            return Err(CoreError::not_found(format!(
+                "folder is not persisted in .vein/folders.toml: {normalized}"
+            )));
+        };
+        persisted.remove(index);
+        save_persisted_folders(&self.vault_root, &persisted)?;
+        Ok(())
+    }
+
+    /// `(folder, archived)` for every managed note in the vault.
+    fn note_folder_entries(&self) -> Result<Vec<(String, bool)>> {
         let paths = enumerate_note_paths(&self.vault_root, &self.config)?;
-        let mut matches = Vec::new();
+        let mut entries: Vec<(String, bool)> = Vec::new();
         for rel in paths {
             let loaded = match load_note_unchecked(&self.vault_root, &rel) {
                 Ok(loaded) => loaded,
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(err) => return Err(io_context("failed to read note while locating id", err)),
+                Err(err) => {
+                    return Err(io_context("failed to read note while listing folders", err));
+                }
             };
-            if loaded
-                .parsed
-                .note
-                .as_ref()
-                .is_some_and(|note| note.metadata.id == id)
-            {
-                matches.push(loaded);
-            }
+            let Some(note) = &loaded.parsed.note else {
+                continue;
+            };
+            entries.push((
+                folder_for_metadata(&note.metadata),
+                note.metadata.status == NoteStatus::Archived,
+            ));
         }
-        match matches.len() {
-            0 => Err(CoreError::not_found(format!("note not found: {id}"))),
-            1 => Ok(matches.remove(0)),
-            count => Err(CoreError::ambiguous_id(id, count)),
-        }
+        Ok(entries)
+    }
+
+    fn find_note_by_id_locked(&self, _guard: &VaultLock, id: &str) -> Result<LoadedNote> {
+        self.scan_note_by_id(id)
+    }
+
+    fn scan_note_by_id(&self, id: &str) -> Result<LoadedNote> {
+        self.id_cache.find_by_id(&self.vault_root, &self.config, id)
     }
 
     fn find_note_by_id_optional_locked(
@@ -714,7 +890,8 @@ impl NoteService {
                 .note
                 .as_ref()
                 .ok_or_else(|| CoreError::internal("idempotent note is unmanaged"))?;
-            let index_deferred = self.try_sync_after_write_locked(&guard);
+            drop(guard);
+            let index_deferred = self.try_sync_after_write_unlocked();
             let view = self.make_note_view(
                 &note.metadata,
                 &note.body,
@@ -772,6 +949,7 @@ impl NoteService {
         }
         metadata.kind = input.kind.unwrap_or_default();
         metadata.status = NoteStatus::Active;
+        metadata.folder = normalize_folder_name(input.folder.as_deref().unwrap_or_default())?;
         metadata.tags = normalize_tags(input.tags);
         metadata.aliases = normalize_list(input.aliases);
         metadata.applies_to = normalize_list(input.applies_to);
@@ -810,7 +988,8 @@ impl NoteService {
         let revision = revision_of(bytes);
         atomic_replace(&full_path, bytes)
             .map_err(|err| io_context("failed to write new note", err))?;
-        let index_deferred = self.try_sync_after_write_locked(&guard);
+        drop(guard);
+        let index_deferred = self.try_sync_after_write_unlocked();
         let view = self.make_note_view(
             &note.metadata,
             &note.body,
@@ -886,6 +1065,11 @@ impl NoteService {
         if let Some(tags) = input.tags {
             metadata.tags = normalize_tags(tags);
         }
+        match input.folder {
+            Patch::Missing => {}
+            Patch::Null => metadata.folder = None,
+            Patch::Value(folder) => metadata.folder = normalize_folder_name(&folder)?,
+        }
         if let Some(aliases) = input.aliases {
             metadata.aliases = normalize_list(aliases);
         }
@@ -933,7 +1117,8 @@ impl NoteService {
         atomic_replace(&loaded.full_path, bytes)
             .map_err(|err| io_context("failed to write updated note", err))?;
         let lease_warning = self.invalidate_lease_for_human(id, context);
-        let index_deferred = self.try_sync_after_write_locked(&guard);
+        drop(guard);
+        let index_deferred = self.try_sync_after_write_unlocked();
         let mut view = self.make_note_view(
             &new_note.metadata,
             &new_note.body,
@@ -1093,7 +1278,8 @@ impl NoteService {
         atomic_replace(&loaded.full_path, bytes)
             .map_err(|err| io_context("failed to write verified note", err))?;
         let lease_warning = self.invalidate_lease_for_human(id, context);
-        let index_deferred = self.try_sync_after_write_locked(&guard);
+        drop(guard);
+        let index_deferred = self.try_sync_after_write_unlocked();
         let mut view = self.make_note_view(
             &new_note.metadata,
             &new_note.body,
@@ -1160,7 +1346,8 @@ impl NoteService {
         atomic_replace(&loaded.full_path, bytes)
             .map_err(|err| io_context("failed to write trust review", err))?;
         let lease_warning = self.invalidate_lease_for_human(id, context);
-        let index_deferred = self.try_sync_after_write_locked(&guard);
+        drop(guard);
+        let index_deferred = self.try_sync_after_write_unlocked();
         let mut view = self.make_note_view(
             &new_note.metadata,
             &new_note.body,
@@ -1233,7 +1420,8 @@ impl NoteService {
         let revision = revision_of(bytes);
         atomic_replace(&loaded.full_path, bytes)
             .map_err(|err| io_context("failed to write adopted note", err))?;
-        let index_deferred = self.try_sync_after_write_locked(&guard);
+        drop(guard);
+        let index_deferred = self.try_sync_after_write_unlocked();
         Ok(self.make_note_view(
             &new_note.metadata,
             &new_note.body,
@@ -1269,7 +1457,8 @@ impl NoteService {
             // Already at target with matching id and revision: idempotent success.
             let freshness = evaluate_freshness(&note_before.metadata, today);
             let trust = assess_trust(&note_before.metadata, &note_before.body);
-            let index_deferred = self.try_sync_after_write_locked(&guard);
+            drop(guard);
+            let index_deferred = self.try_sync_after_write_unlocked();
             return Ok(MoveResult {
                 id: loaded.id_from_note(),
                 old_path: old_path.clone(),
@@ -1431,7 +1620,8 @@ impl NoteService {
         if let Some(warning) = lease_warning {
             warnings.push(warning);
         }
-        let index_deferred = self.try_sync_after_write_locked(&guard);
+        drop(guard);
+        let index_deferred = self.try_sync_after_write_unlocked();
         if index_deferred {
             warnings.push(
                 "index update deferred: Markdown changes are committed; the next search/doctor will reconcile the cache"
@@ -1485,7 +1675,8 @@ impl NoteService {
                 ));
             }
             if !record.pending {
-                let index_deferred = self.try_sync_after_write_locked(&guard);
+                drop(guard);
+                let index_deferred = self.try_sync_after_write_unlocked();
                 return Ok(DeleteResult {
                     id: record.id,
                     deleted: true,
@@ -1509,7 +1700,8 @@ impl NoteService {
                     let revision_before = record.revision_before.clone().unwrap_or_default();
                     self.save_delete_log_locked(&delete_log)?;
                     let lease_warning = self.invalidate_lease_on_human_action(id);
-                    let index_deferred = self.try_sync_after_write_locked(&guard);
+                    drop(guard);
+                    let index_deferred = self.try_sync_after_write_unlocked();
                     let mut warnings = Self::view_warnings(index_deferred);
                     if let Some(warning) = lease_warning {
                         warnings.push(warning);
@@ -1542,7 +1734,8 @@ impl NoteService {
                     record.deleted_at = Some(now);
                     self.save_delete_log_locked(&delete_log)?;
                     let lease_warning = self.invalidate_lease_on_human_action(id);
-                    let index_deferred = self.try_sync_after_write_locked(&guard);
+                    drop(guard);
+                    let index_deferred = self.try_sync_after_write_unlocked();
                     let mut warnings = Self::view_warnings(index_deferred);
                     if let Some(warning) = lease_warning {
                         warnings.push(warning);
@@ -1589,7 +1782,8 @@ impl NoteService {
         record.deleted_at = Some(now);
         self.save_delete_log_locked(&delete_log)?;
         let lease_warning = self.invalidate_lease_on_human_action(id);
-        let index_deferred = self.try_sync_after_write_locked(&guard);
+        drop(guard);
+        let index_deferred = self.try_sync_after_write_unlocked();
         let mut warnings = Self::view_warnings(index_deferred);
         if let Some(warning) = lease_warning {
             warnings.push(warning);
@@ -1691,17 +1885,17 @@ impl NoteService {
     }
 
     pub fn reconcile(&self) -> Result<ReconcileOutcome> {
-        let _guard = self.lock()?;
+        let _guard = self.index_lock()?;
         reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, false)
     }
 
     pub fn reconcile_strict(&self) -> Result<ReconcileOutcome> {
-        let _guard = self.lock()?;
+        let _guard = self.index_lock()?;
         reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, true)
     }
 
     pub fn reindex(&self) -> Result<crate::index::IndexStatus> {
-        let _guard = self.lock()?;
+        let _guard = self.index_lock()?;
         let outcome = force_rebuild_locked(&self.vault_root, &self.cache_dir, &self.config)?;
         // A fresh generation contains exactly one document and manifest entry
         // per indexed source note. Avoid a second full reconcile just to read
@@ -1717,7 +1911,7 @@ impl NoteService {
     }
 
     pub fn index_status(&self) -> Result<crate::index::IndexStatus> {
-        let _guard = self.lock()?;
+        let _guard = self.index_lock()?;
         index_status_locked(&self.vault_root, &self.cache_dir, &self.config)
     }
 
@@ -1725,14 +1919,51 @@ impl NoteService {
         let today = self.today()?;
         let mut last_error = None;
         for _attempt in 0..2 {
-            let generation_dir = {
-                let _guard = self.lock()?;
-                let outcome =
-                    reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, false)?;
-                outcome.generation_dir
-            };
+            // Refresh the derived index when it is free. A commit has to sync
+            // several files and can take hundreds of milliseconds under disk
+            // load, so a search that cannot take the lock immediately does not
+            // queue behind it: it queries the last committed generation and
+            // says so in warnings. Source files of returned hits are still
+            // re-read and revalidated, and a retry reconciles any changes the
+            // snapshot did not include yet.
+            let (generation_dir, stale_snapshot) =
+                match VaultLock::try_acquire_index(&self.vault_root) {
+                    Ok(Some(_guard)) => {
+                        let outcome = reconcile_locked(
+                            &self.vault_root,
+                            &self.cache_dir,
+                            &self.config,
+                            false,
+                        )?;
+                        (outcome.generation_dir, false)
+                    }
+                    Ok(None) => match self.committed_generation_dir() {
+                        Some(generation_dir) => (generation_dir, true),
+                        None => {
+                            // No committed cache exists yet, so there is no
+                            // snapshot to fall back to; wait for a full build.
+                            let _guard = self.index_lock()?;
+                            let outcome = reconcile_locked(
+                                &self.vault_root,
+                                &self.cache_dir,
+                                &self.config,
+                                false,
+                            )?;
+                            (outcome.generation_dir, false)
+                        }
+                    },
+                    Err(err) => return Err(err),
+                };
             match search_in_generation(&self.vault_root, &generation_dir, input, today) {
-                Ok(output) => return Ok(output),
+                Ok(mut output) => {
+                    if stale_snapshot {
+                        output.warnings.push(
+                            "index update in progress: results use the last committed index snapshot and may not include notes changed during this update; retry for the newest results"
+                                .to_string(),
+                        );
+                    }
+                    return Ok(output);
+                }
                 Err(err) if err.code == ErrorCode::IndexUnavailable => {
                     last_error = Some(err);
                     continue;
@@ -1746,7 +1977,7 @@ impl NoteService {
     }
 
     pub fn graph(&self) -> Result<LinkGraph> {
-        let _guard = self.lock()?;
+        let _guard = self.index_lock()?;
         let outcome = reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, false)?;
         Ok(outcome.graph)
     }
@@ -1756,7 +1987,7 @@ impl NoteService {
         target_id: &str,
         target_block: Option<&str>,
     ) -> Result<BacklinksResult> {
-        let _guard = self.lock()?;
+        let _guard = self.index_lock()?;
         let outcome = reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, false)?;
         backlinks_from_graph(&outcome.graph, target_id, target_block)
     }

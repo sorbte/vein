@@ -32,6 +32,11 @@ interface SettingsSelectProps {
   multiple?: boolean;
   allLabel?: string;
   emptyLabel?: string;
+  /** Optional summary for multi-select triggers; defaults to a count summary. */
+  formatSummary?: (
+    selectedOptions: SettingsSelectOption[],
+    options: SettingsSelectOption[],
+  ) => string;
 }
 
 const OPTION_MARQUEE_MIN_REVEAL = 8;
@@ -52,6 +57,7 @@ export function SettingsSelect({
   multiple = false,
   allLabel = "全部",
   emptyLabel = "未选择",
+  formatSummary,
 }: SettingsSelectProps) {
   const [open, setOpen] = useState(false);
   const [placement, setPlacement] = useState<{ position: PopupPosition; width: number }>({
@@ -61,6 +67,7 @@ export function SettingsSelect({
   const [marquee, setMarquee] = useState<{ value: string; range: number; duration: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const multipleUserScrollRef = useRef(false);
   const { ref: menuRef, style: menuStyle } = usePopupPlacement<HTMLDivElement>(
     open ? placement.position : POPUP_CLOSED,
   );
@@ -69,12 +76,15 @@ export function SettingsSelect({
   const currentValue = Array.isArray(value) ? (value[0] ?? "") : value;
   const selectedOption = options.find((option) => option.value === currentValue);
   const selectedCount = options.filter((option) => selectedValues.includes(option.value)).length;
+  const selectedOptions = options.filter((option) => selectedValues.includes(option.value));
   const summary = multiple
-    ? options.length === 0 || selectedCount === 0
-      ? emptyLabel
-      : selectedCount === options.length
-        ? `${allLabel}（${selectedCount} 项）`
-        : `已选 ${selectedCount} 项`
+    ? formatSummary
+      ? formatSummary(selectedOptions, options)
+      : options.length === 0 || selectedCount === 0
+        ? emptyLabel
+        : selectedCount === options.length
+          ? `${allLabel}（${selectedCount} 项）`
+          : `已选 ${selectedCount} 项`
     : (selectedOption?.label ?? currentValue);
   const viewportMax = typeof window === "undefined" ? 200 : Math.max(200, window.innerWidth - 16);
   const menuWidth = Math.min(viewportMax, Math.max(200, placement.width));
@@ -123,11 +133,19 @@ export function SettingsSelect({
 
   useEffect(() => {
     if (!open) return;
+    multipleUserScrollRef.current = false;
     const scroller = rootRef.current?.closest<HTMLElement>(".settings-content");
     const handleScroll = () => {
+      // In multi-select mode, layout shifts from a selection (for example an
+      // inline status notice appearing above) must not close the checkbox
+      // menu. Only a user-initiated wheel/touch scroll dismisses it.
+      if (multiple && !multipleUserScrollRef.current) return;
       setOpen(false);
       setMarquee(null);
       triggerRef.current?.focus({ preventScroll: true });
+    };
+    const markUserScroll = () => {
+      multipleUserScrollRef.current = true;
     };
     const handleResize = () => {
       const rect = triggerRef.current?.getBoundingClientRect();
@@ -140,12 +158,16 @@ export function SettingsSelect({
       });
     };
     scroller?.addEventListener("scroll", handleScroll, { passive: true });
+    scroller?.addEventListener("wheel", markUserScroll, { passive: true });
+    scroller?.addEventListener("touchmove", markUserScroll, { passive: true });
     window.addEventListener("resize", handleResize);
     return () => {
       scroller?.removeEventListener("scroll", handleScroll);
+      scroller?.removeEventListener("wheel", markUserScroll);
+      scroller?.removeEventListener("touchmove", markUserScroll);
       window.removeEventListener("resize", handleResize);
     };
-  }, [open, options.length]);
+  }, [open, options.length, multiple]);
 
   const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const menu = menuRef.current;

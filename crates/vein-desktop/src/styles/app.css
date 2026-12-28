@@ -2555,6 +2555,14 @@ html[data-theme="light"] .app {
   position: relative;
 }
 
+/* Temporary flash after a backlink/anchor jump so the landing block is easy
+   to pick out without persisting any focus state. */
+.block-unit.is-link-reveal {
+  border-radius: 8px;
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 6px var(--accent-soft);
+}
+
 .block-rail {
   position: absolute;
   top: 0;
@@ -5561,12 +5569,20 @@ body *::-webkit-scrollbar {
   pointer-events: none;
 }
 
+/* Scrollers portalled to <body> (editor menus, date/time picker, update and
+   patrol dialogs) live outside `.app`'s stacking context. Their layer must
+   outrank those body-level portals (highest: app menu at 185) while the
+   in-app layer above stays at 118, beneath the toast (120). */
+.overlay-scrollbar-layer-portal {
+  z-index: 1000;
+}
+
 .overlay-scrollbar {
   position: fixed;
   opacity: 0;
   pointer-events: none;
   touch-action: none;
-  transition: opacity 150ms ease;
+  transition: opacity 140ms ease;
 }
 
 .overlay-scrollbar.is-visible {
@@ -6034,4 +6050,176 @@ body *::-webkit-scrollbar {
   .date-time-icon {
     transition: none;
   }
+}
+
+/* ─────────────────────────  Library folders: empty state + drag-to-refolder  ───────────────────────── */
+
+/* Empty folders (persisted custom or core built-ins with no notes) keep a quiet
+   in-tree hint instead of disappearing. */
+.tree-empty {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 5px 8px 6px 28px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.65;
+  pointer-events: none;
+}
+
+.tree-empty-text {
+  min-width: 0;
+  opacity: 0.62;
+}
+
+/* Dragging a note row towards a folder row: everything dims except the drop
+   target, the source row fades further, and the target row shows the open
+   folder icon with a trailing "松开移至此处" hint. */
+.note-tree.is-note-dragging {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.note-tree.is-note-dragging > .tree-group {
+  opacity: 0.42;
+  transition: opacity 140ms ease;
+}
+
+.note-tree.is-note-dragging > .tree-group.is-drop-target {
+  opacity: 1;
+}
+
+.note-tree.is-note-dragging .note-row.is-drag-source {
+  opacity: 0.34;
+}
+
+.note-tree .tree-group.is-drop-target > .folder-row {
+  padding-right: 8px;
+  background: var(--info-soft);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--info) 62%, transparent);
+  color: var(--text);
+}
+
+.note-tree .tree-group.is-drop-target > .folder-row .tree-folder-closed {
+  display: none;
+}
+
+.note-tree .tree-group.is-drop-target > .folder-row .tree-folder-open {
+  display: inline-block;
+}
+
+.note-tree .tree-group.is-drop-target > .folder-row .tree-chevron {
+  display: none !important;
+}
+
+.note-tree .tree-group.is-drop-target > .folder-row .tree-label {
+  flex: 1 1 auto;
+}
+
+.folder-drop-hint {
+  flex: none;
+  margin-left: auto;
+  padding-left: 6px;
+  color: var(--info);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.note-row {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Touch long-press drag needs the gesture to stay a pointer drag; only
+   coarse-pointer devices lose vertical panning on note rows themselves
+   (folder rows and empty space still scroll the library). */
+@media (any-pointer: coarse) {
+  .note-row {
+    touch-action: none;
+  }
+}
+
+/* Ghost card following the pointer (portal on <body>, pointer-events: none). */
+.note-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 140;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 236px;
+  padding: 8px 12px 8px 9px;
+  border-radius: 10px;
+  background: var(--c-242424);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  box-shadow:
+    0 0 0 1px rgba(23, 24, 26, 0.1),
+    0 14px 30px -8px rgba(0, 0, 0, 0.28),
+    0 3px 8px rgba(0, 0, 0, 0.1);
+  transform: rotate(-1.4deg);
+  pointer-events: none;
+}
+
+.note-drag-ghost .icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--text-muted);
+}
+
+.note-drag-ghost-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Toast with an inline Undo action (move-note confirmation). The passive
+   status toast keeps pointer-events: none; only an action toast is clickable. */
+.toast.has-action {
+  gap: 12px;
+  padding-right: 10px;
+  pointer-events: auto;
+}
+
+.toast-message {
+  min-width: 0;
+}
+
+.toast-action {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(254, 255, 255, 0.16);
+  color: inherit;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--dur-fast);
+}
+
+.toast-action:hover {
+  background: rgba(254, 255, 255, 0.26);
+}
+
+.toast-action:active {
+  background: rgba(254, 255, 255, 0.34);
+}
+
+.toast-action:focus-visible {
+  outline: 2px solid rgba(254, 255, 255, 0.72);
+  outline-offset: 1px;
 }

@@ -1,9 +1,8 @@
 //! Hosts the MCP HTTP and HTTPS servers inside the desktop runtime.
 //!
-//! The outer `enabled` switch gates everything. `http_enabled` and
-//! `https_enabled` may run together, individually, or both be off while the
-//! outer service remains configured. Both listeners share one bearer token and
-//! write mode; each has its own address and port. TLS belongs only to HTTPS.
+//! HTTP and HTTPS are independent endpoints: each has its own enable switch,
+//! listening address/port, bearer token, write mode and failure state. HTTP is
+//! plaintext and loopback-only; HTTPS requires TLS and may bind any address.
 
 use serde::{Deserialize, Serialize};
 use vein_core::NoteService;
@@ -11,7 +10,7 @@ use vein_core::config::McpWriteMode;
 use vein_mcp::http::{HttpServerConfig, HttpServerHandle, HttpTlsConfig};
 
 use crate::error::{Result, RuntimeError};
-use crate::settings::{HttpSettings, validate_http_settings};
+use crate::settings::{HttpSettings, HttpsSettings, validate_http_endpoints};
 
 /// Observable state of the embedded MCP listeners.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -55,74 +54,103 @@ impl HttpRuntimeStatus {
     }
 }
 
-/// The subset of HTTP settings that requires the servers to be restarted when
-/// changed. Deliberately not `Debug` so secrets can never be logged.
+/// Launch-relevant settings of one enabled endpoint. Never prints the bearer
+/// token in `Debug`.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct HttpLaunchSpec {
-    enabled: bool,
-    http_enabled: bool,
-    https_enabled: bool,
+struct EndpointLaunchSpec {
     bind_addr: String,
     port: u16,
-    https_bind_addr: String,
-    https_port: u16,
-    write_enabled: bool,
+    write_mode: McpWriteMode,
+    allow_delete: bool,
     bearer_token: Option<String>,
-    tls_cert_pem: Option<String>,
-    tls_key_pem: Option<String>,
-    tls_cert_path: Option<String>,
-    tls_key_path: Option<String>,
 }
 
-impl std::fmt::Debug for HttpLaunchSpec {
+impl std::fmt::Debug for EndpointLaunchSpec {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HttpLaunchSpec")
-            .field("enabled", &self.enabled)
-            .field("http_enabled", &self.http_enabled)
-            .field("https_enabled", &self.https_enabled)
+        f.debug_struct("EndpointLaunchSpec")
             .field("bind_addr", &self.bind_addr)
             .field("port", &self.port)
-            .field("https_bind_addr", &self.https_bind_addr)
-            .field("https_port", &self.https_port)
-            .field("write_enabled", &self.write_enabled)
+            .field("write_mode", &self.write_mode)
+            .field("allow_delete", &self.allow_delete)
             .field(
                 "bearer_token",
                 &self.bearer_token.as_ref().map(|_| "<redacted>"),
             )
-            .field("tls_cert_pem", &self.tls_cert_pem.as_ref().map(|_| "<pem>"))
-            .field(
-                "tls_key_pem",
-                &self.tls_key_pem.as_ref().map(|_| "<redacted>"),
-            )
-            .field("tls_cert_path", &self.tls_cert_path)
-            .field("tls_key_path", &self.tls_key_path)
             .finish()
     }
 }
 
+/// Permanent deletion is only effective in `ReadWrite` mode. Callers that
+/// bypass settings normalization still get the effective (fail-closed) value.
+fn effective_allow_delete(write_mode: McpWriteMode, allow_delete: bool) -> bool {
+    write_mode == McpWriteMode::ReadWrite && allow_delete
+}
+
+#[derive(Clone, PartialEq, Eq, Default)]
+struct TlsLaunchSpec {
+    cert_pem: Option<String>,
+    key_pem: Option<String>,
+    cert_path: Option<String>,
+    key_path: Option<String>,
+}
+
+impl std::fmt::Debug for TlsLaunchSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TlsLaunchSpec")
+            .field("cert_pem", &self.cert_pem.as_ref().map(|_| "<pem>"))
+            .field("key_pem", &self.key_pem.as_ref().map(|_| "<redacted>"))
+            .field("cert_path", &self.cert_path)
+            .field("key_path", &self.key_path)
+            .finish()
+    }
+}
+
+/// The subset of both endpoint settings that requires the listeners to be
+/// restarted when changed. Disabled endpoints contribute no spec, so editing
+/// their retained fields does not restart the other endpoint.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct HttpLaunchSpec {
+    http: Option<EndpointLaunchSpec>,
+    https: Option<(EndpointLaunchSpec, TlsLaunchSpec)>,
+}
+
+fn trimmed_option(value: &Option<String>) -> Option<String> {
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(ToOwned::to_owned)
+}
+
 impl HttpLaunchSpec {
-    pub fn from_settings(settings: &HttpSettings) -> Self {
-        let trimmed = |value: &Option<String>| {
-            value
-                .as_deref()
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-                .map(ToOwned::to_owned)
-        };
+    pub fn from_settings(http: &HttpSettings, https: &HttpsSettings) -> Self {
+        let http_spec = http.enabled.then(|| EndpointLaunchSpec {
+            bind_addr: http.bind_addr.trim().to_string(),
+            port: http.port,
+            write_mode: http.write_mode,
+            allow_delete: effective_allow_delete(http.write_mode, http.allow_delete),
+            bearer_token: http.bearer_token.clone(),
+        });
+        let https_spec = https.enabled.then(|| {
+            (
+                EndpointLaunchSpec {
+                    bind_addr: https.bind_addr.trim().to_string(),
+                    port: https.port,
+                    write_mode: https.write_mode,
+                    allow_delete: effective_allow_delete(https.write_mode, https.allow_delete),
+                    bearer_token: https.bearer_token.clone(),
+                },
+                TlsLaunchSpec {
+                    cert_pem: trimmed_option(&https.tls_cert_pem),
+                    key_pem: trimmed_option(&https.tls_key_pem),
+                    cert_path: trimmed_option(&https.tls_cert_path),
+                    key_path: trimmed_option(&https.tls_key_path),
+                },
+            )
+        });
         Self {
-            enabled: settings.enabled,
-            http_enabled: settings.http_enabled,
-            https_enabled: settings.https_enabled,
-            bind_addr: settings.bind_addr.trim().to_string(),
-            port: settings.port,
-            https_bind_addr: settings.https_bind_addr.trim().to_string(),
-            https_port: settings.https_port,
-            write_enabled: settings.write_enabled,
-            bearer_token: settings.bearer_token.clone(),
-            tls_cert_pem: trimmed(&settings.tls_cert_pem),
-            tls_key_pem: trimmed(&settings.tls_key_pem),
-            tls_cert_path: trimmed(&settings.tls_cert_path),
-            tls_key_path: trimmed(&settings.tls_key_path),
+            http: http_spec,
+            https: https_spec,
         }
     }
 }
@@ -134,7 +162,7 @@ fn non_empty_trimmed(value: &Option<String>) -> Option<&str> {
         .filter(|text| !text.is_empty())
 }
 
-fn tls_config_from_settings(settings: &HttpSettings) -> Result<Option<HttpTlsConfig>> {
+fn tls_config_from_settings(settings: &HttpsSettings) -> Result<Option<HttpTlsConfig>> {
     let pem_cert = non_empty_trimmed(&settings.tls_cert_pem);
     let pem_key = non_empty_trimmed(&settings.tls_key_pem);
     if pem_cert.is_some() || pem_key.is_some() {
@@ -164,41 +192,32 @@ fn tls_config_from_settings(settings: &HttpSettings) -> Result<Option<HttpTlsCon
     }
 }
 
-/// Translate settings into the selected protocol's transport config.
-pub(crate) fn protocol_server_config(
-    settings: &HttpSettings,
-    https: bool,
-) -> Result<HttpServerConfig> {
-    let bearer_token = settings.bearer_token.clone().unwrap_or_default();
-    let write_mode = if settings.write_enabled {
-        McpWriteMode::ReadWrite
-    } else {
-        McpWriteMode::ReadOnly
-    };
-    let tls = if https {
-        let tls = tls_config_from_settings(settings)?;
-        if tls.is_none() {
-            return Err(RuntimeError::new(
-                "启用 HTTPS 前必须成对配置 TLS 公钥与私钥",
-            ));
-        }
-        tls
-    } else {
-        None
-    };
-    let (bind_addr, port) = if https {
-        (
-            settings.https_bind_addr.trim().to_string(),
-            settings.https_port,
-        )
-    } else {
-        (settings.bind_addr.trim().to_string(), settings.port)
-    };
+/// Transport config for the independent plain HTTP endpoint (never TLS).
+pub(crate) fn http_server_config(settings: &HttpSettings) -> HttpServerConfig {
+    HttpServerConfig {
+        bind_addr: settings.bind_addr.trim().to_string(),
+        port: settings.port,
+        write_mode: settings.write_mode,
+        allow_delete: effective_allow_delete(settings.write_mode, settings.allow_delete),
+        bearer_token: settings.bearer_token.clone().unwrap_or_default(),
+        tls: None,
+    }
+}
+
+/// Transport config for the independent HTTPS endpoint (TLS is mandatory).
+pub(crate) fn https_server_config(settings: &HttpsSettings) -> Result<HttpServerConfig> {
+    let tls = tls_config_from_settings(settings)?;
+    if tls.is_none() {
+        return Err(RuntimeError::new(
+            "启用 HTTPS 前必须成对配置 TLS 公钥与私钥",
+        ));
+    }
     Ok(HttpServerConfig {
-        bind_addr,
-        port,
-        write_mode,
-        bearer_token,
+        bind_addr: settings.bind_addr.trim().to_string(),
+        port: settings.port,
+        write_mode: settings.write_mode,
+        allow_delete: effective_allow_delete(settings.write_mode, settings.allow_delete),
+        bearer_token: settings.bearer_token.clone().unwrap_or_default(),
         tls,
     })
 }
@@ -244,28 +263,29 @@ impl HttpHost {
             .map(|handle| handle.local_addr())
     }
 
-    /// Start enabled protocol listeners with `settings`. Any previous handles
-    /// are shut down first. A failure stops any listener started in this call
-    /// and records a readable error in the returned status.
+    /// Start the enabled endpoints with `http` and `https`. Any previous
+    /// handles are shut down first. A failure stops any listener started in
+    /// this call and records a readable error in the returned status.
     pub(crate) fn start(
         &mut self,
         note: &NoteService,
-        settings: &HttpSettings,
+        http: &HttpSettings,
+        https: &HttpsSettings,
     ) -> Result<HttpRuntimeStatus> {
         self.shutdown_handles();
         self.status = HttpRuntimeStatus::stopped();
-        if !settings.enabled || (!settings.http_enabled && !settings.https_enabled) {
+        if !http.enabled && !https.enabled {
             return Ok(self.status.clone());
         }
-        if let Err(err) = validate_http_settings(settings) {
+        if let Err(err) = validate_http_endpoints(http, https) {
             let message = err.to_string();
             self.status = HttpRuntimeStatus::failed(message);
             return Err(err);
         }
 
         let mut status = HttpRuntimeStatus::stopped();
-        if settings.http_enabled {
-            match Self::start_protocol(note, settings, false) {
+        if http.enabled {
+            match Self::start_http_endpoint(note, http) {
                 Ok((handle, bound_addr)) => {
                     status.http_running = handle.is_running();
                     status.http_bound_addr = Some(bound_addr);
@@ -281,8 +301,8 @@ impl HttpHost {
                 }
             }
         }
-        if settings.https_enabled {
-            match Self::start_protocol(note, settings, true) {
+        if https.enabled {
+            match Self::start_https_endpoint(note, https) {
                 Ok((handle, bound_addr)) => {
                     status.https_running = handle.is_running();
                     status.https_bound_addr = Some(bound_addr);
@@ -292,6 +312,10 @@ impl HttpHost {
                     let message = err.to_string();
                     status.https_error = Some(message.clone());
                     status.error = Some(message);
+                    // A failure while starting HTTPS stops the HTTP listener
+                    // that was already started in this call.
+                    status.http_running = false;
+                    status.http_bound_addr = None;
                     self.shutdown_handles();
                     self.status = status;
                     return Err(err);
@@ -314,15 +338,23 @@ impl HttpHost {
         Ok(status)
     }
 
-    fn start_protocol(
+    fn start_http_endpoint(
         note: &NoteService,
         settings: &HttpSettings,
-        https: bool,
     ) -> Result<(HttpServerHandle, String)> {
-        let config = protocol_server_config(settings, https)?;
-        let label = if https { "HTTPS" } else { "HTTP" };
+        let handle = HttpServerHandle::start(note.clone(), http_server_config(settings))
+            .map_err(|err| RuntimeError::new(format!("启动 HTTP 服务失败：{err}")))?;
+        let bound_addr = handle.local_addr().to_string();
+        Ok((handle, bound_addr))
+    }
+
+    fn start_https_endpoint(
+        note: &NoteService,
+        settings: &HttpsSettings,
+    ) -> Result<(HttpServerHandle, String)> {
+        let config = https_server_config(settings)?;
         let handle = HttpServerHandle::start(note.clone(), config)
-            .map_err(|err| RuntimeError::new(format!("启动 {label} 服务失败：{err}")))?;
+            .map_err(|err| RuntimeError::new(format!("启动 HTTPS 服务失败：{err}")))?;
         let bound_addr = handle.local_addr().to_string();
         Ok((handle, bound_addr))
     }
@@ -359,145 +391,335 @@ impl Drop for HttpHost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::validate_http_settings;
+    use crate::settings::{
+        validate_http_endpoints, validate_http_settings, validate_https_settings,
+    };
 
     fn http_only(port: u16) -> HttpSettings {
         HttpSettings {
             enabled: true,
-            http_enabled: true,
             bind_addr: "127.0.0.1".into(),
             port,
-            bearer_token: Some("token-abc".into()),
+            bearer_token: Some("http-token".into()),
             ..HttpSettings::default()
         }
     }
 
+    fn https_only(port: u16) -> HttpsSettings {
+        HttpsSettings {
+            enabled: true,
+            bind_addr: "127.0.0.1".into(),
+            port,
+            bearer_token: Some("https-token".into()),
+            tls_cert_pem: Some(
+                "-----BEGIN CERTIFICATE-----\nCERT\n-----END CERTIFICATE-----".into(),
+            ),
+            tls_key_pem: Some("-----BEGIN PRIVATE KEY-----\nKEY\n-----END PRIVATE KEY-----".into()),
+            ..HttpsSettings::default()
+        }
+    }
+
     #[test]
-    fn config_mapping_defaults_to_read_only_loopback() {
-        let settings = http_only(0);
-        let config = protocol_server_config(&settings, false).unwrap();
+    fn http_config_maps_endpoint_fields_and_three_state_modes() {
+        let mut settings = http_only(0);
+        let config = http_server_config(&settings);
         assert_eq!(config.bind_addr, "127.0.0.1");
         assert_eq!(config.port, 0);
         assert_eq!(config.write_mode, McpWriteMode::ReadOnly);
-        assert_eq!(config.bearer_token, "token-abc");
+        assert!(!config.allow_delete);
+        assert_eq!(config.bearer_token, "http-token");
         assert!(config.tls.is_none());
+        for mode in [
+            McpWriteMode::ReadOnly,
+            McpWriteMode::CreateOnly,
+            McpWriteMode::ReadWrite,
+        ] {
+            settings.write_mode = mode;
+            let config = http_server_config(&settings);
+            assert_eq!(config.write_mode, mode);
+            assert!(!config.allow_delete);
+            assert!(config.tls.is_none());
+        }
+        // allow_delete is passed through only in read-write mode; stale values
+        // outside read-write fail closed even when callers skip normalization.
+        settings.allow_delete = true;
+        settings.write_mode = McpWriteMode::ReadWrite;
+        let config = http_server_config(&settings);
+        assert!(config.allow_delete);
+        for mode in [McpWriteMode::ReadOnly, McpWriteMode::CreateOnly] {
+            settings.write_mode = mode;
+            let config = http_server_config(&settings);
+            assert!(!config.allow_delete, "{mode:?}");
+        }
+        settings.write_mode = McpWriteMode::ReadWrite;
+        settings.bind_addr = " 127.0.0.1 ".into();
+        settings.port = 8800;
+        let config = http_server_config(&settings);
+        assert_eq!(config.bind_addr, "127.0.0.1");
+        assert_eq!(config.port, 8800);
+        assert!(config.allow_delete);
     }
 
     #[test]
-    fn config_mapping_uses_independent_https_endpoint_and_pem_tls() {
-        let mut settings = http_only(8800);
-        settings.https_enabled = true;
-        settings.https_bind_addr = " 0.0.0.0 ".into();
-        settings.https_port = 8844;
-        settings.write_enabled = true;
-        settings.bearer_token = Some("token-shared".into());
-        settings.tls_cert_pem =
-            Some("-----BEGIN CERTIFICATE-----\nCERT\n-----END CERTIFICATE-----".into());
-        settings.tls_key_pem =
-            Some("-----BEGIN PRIVATE KEY-----\nKEY\n-----END PRIVATE KEY-----".into());
-        validate_http_settings(&settings).unwrap();
-
-        let http_config = protocol_server_config(&settings, false).unwrap();
-        assert_eq!(http_config.bind_addr, "127.0.0.1");
-        assert_eq!(http_config.port, 8800);
-        assert!(http_config.tls.is_none());
-        assert_eq!(http_config.write_mode, McpWriteMode::ReadWrite);
-        assert_eq!(http_config.bearer_token, "token-shared");
-
-        let https_config = protocol_server_config(&settings, true).unwrap();
-        assert_eq!(https_config.bind_addr, "0.0.0.0");
-        assert_eq!(https_config.port, 8844);
-        let tls = https_config.tls.expect("tls configured");
+    fn https_config_uses_independent_fields_and_pem_tls() {
+        let mut settings = https_only(8844);
+        settings.bind_addr = " 0.0.0.0 ".into();
+        settings.write_mode = McpWriteMode::CreateOnly;
+        validate_https_settings(&settings).unwrap();
+        let config = https_server_config(&settings).unwrap();
+        assert_eq!(config.bind_addr, "0.0.0.0");
+        assert_eq!(config.port, 8844);
+        assert_eq!(config.write_mode, McpWriteMode::CreateOnly);
+        assert!(!config.allow_delete);
+        assert_eq!(config.bearer_token, "https-token");
+        let tls = config.tls.expect("tls configured");
         assert!(String::from_utf8_lossy(&tls.cert_pem).contains("CERT"));
         assert!(String::from_utf8_lossy(&tls.key_pem).contains("KEY"));
-        assert_eq!(https_config.write_mode, McpWriteMode::ReadWrite);
-        assert_eq!(https_config.bearer_token, "token-shared");
+
+        settings.write_mode = McpWriteMode::ReadWrite;
+        settings.allow_delete = true;
+        let config = https_server_config(&settings).unwrap();
+        assert!(config.allow_delete);
+        settings.write_mode = McpWriteMode::CreateOnly;
+        let config = https_server_config(&settings).unwrap();
+        assert!(!config.allow_delete, "stale opt-in must fail closed");
+
+        let mut missing = https_only(8844);
+        missing.tls_cert_pem = None;
+        missing.tls_key_pem = None;
+        let err = https_server_config(&missing).unwrap_err().to_string();
+        assert!(err.contains("TLS"), "{err}");
     }
 
     #[test]
-    fn config_rejects_bad_inputs_without_leaking_secrets() {
+    fn validation_rejects_bad_endpoints_without_leaking_secrets() {
+        assert!(validate_http_settings(&HttpSettings::default()).is_ok());
+        assert!(validate_https_settings(&HttpsSettings::default()).is_ok());
+        assert!(
+            validate_http_endpoints(&HttpSettings::default(), &HttpsSettings::default()).is_ok()
+        );
+
         let mut settings = http_only(0);
-        settings.bearer_token = Some("very-secret-bearer-token-777".into());
+        settings.bearer_token = Some("very-secret-http-token-777".into());
         let err = validate_http_settings(&settings).unwrap_err().to_string();
-        assert!(!err.contains("very-secret-bearer-token-777"), "{err}");
+        assert!(!err.contains("very-secret-http-token-777"), "{err}");
         assert!(err.contains("端口"), "{err}");
         settings.port = 8790;
         assert!(validate_http_settings(&settings).is_ok());
-        settings.bearer_token = None;
+        settings.bind_addr = "0.0.0.0".into();
+        let err = validate_http_settings(&settings).unwrap_err().to_string();
+        assert!(err.contains("HTTPS"), "{err}");
+        assert!(!err.contains("very-secret-http-token-777"), "{err}");
+        settings.bind_addr = "127.0.0.1".into();
+        settings.bearer_token = Some("   ".into());
         let err = validate_http_settings(&settings).unwrap_err().to_string();
         assert!(err.contains("bearer_token"), "{err}");
 
-        let mut non_loopback = http_only(8790);
-        non_loopback.bind_addr = "0.0.0.0".into();
-        let err = validate_http_settings(&non_loopback)
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("HTTPS"), "{err}");
-        assert!(!err.contains("token-abc"), "{err}");
-
-        let mut https_missing = http_only(8790);
-        https_missing.https_enabled = true;
-        let err = validate_http_settings(&https_missing)
-            .unwrap_err()
-            .to_string();
+        let mut https = https_only(8843);
+        https.bind_addr = "0.0.0.0".into();
+        assert!(validate_https_settings(&https).is_ok());
+        https.bearer_token = Some("very-secret-https-token-888".into());
+        https.port = 0;
+        let err = validate_https_settings(&https).unwrap_err().to_string();
+        assert!(err.contains("端口"), "{err}");
+        assert!(!err.contains("very-secret-https-token-888"), "{err}");
+        https.port = 8843;
+        https.bind_addr = "  ".into();
+        let err = validate_https_settings(&https).unwrap_err().to_string();
+        assert!(err.contains("bind_addr"), "{err}");
+        https.bind_addr = "127.0.0.1".into();
+        https.bearer_token = None;
+        let err = validate_https_settings(&https).unwrap_err().to_string();
+        assert!(err.contains("bearer_token"), "{err}");
+        assert!(!err.contains("https-token"), "{err}");
+        https.bearer_token = Some("https-token".into());
+        https.tls_cert_pem = Some("cert".into());
+        https.tls_key_pem = None;
+        let err = validate_https_settings(&https).unwrap_err().to_string();
         assert!(err.contains("TLS"), "{err}");
+        https.tls_key_pem = Some("key".into());
+        assert!(validate_https_settings(&https).is_ok());
 
-        let mut both = http_only(8790);
-        both.https_enabled = true;
-        both.https_bind_addr = "127.0.0.1".into();
-        both.https_port = 8790;
-        both.tls_cert_pem = Some("cert".into());
-        both.tls_key_pem = Some("key".into());
-        let err = validate_http_settings(&both).unwrap_err().to_string();
+        let http = http_only(8790);
+        let https_same_port = https_only(8790);
+        let err = validate_http_endpoints(&http, &https_same_port)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("相同"), "{err}");
+        assert!(validate_http_endpoints(&http_only(8791), &https_same_port).is_ok());
+        let other_bind = HttpSettings {
+            bind_addr: "localhost".into(),
+            ..http.clone()
+        };
+        assert!(validate_http_endpoints(&other_bind, &https_same_port).is_ok());
+        let trimmed_bind = HttpSettings {
+            bind_addr: " 127.0.0.1 ".into(),
+            ..http.clone()
+        };
+        let err = validate_http_endpoints(&trimmed_bind, &https_same_port)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("相同"), "{err}");
     }
 
     #[test]
-    fn both_protocols_may_be_off_under_outer_master() {
-        let mut settings = HttpSettings::default();
-        assert!(validate_http_settings(&settings).is_ok());
-        settings.enabled = true;
-        assert!(validate_http_settings(&settings).is_ok());
-        settings.http_enabled = false;
-        settings.https_enabled = false;
-        assert!(validate_http_settings(&settings).is_ok());
+    fn endpoints_may_be_enabled_independently() {
+        let http = HttpSettings::default();
+        let https = HttpsSettings::default();
+        assert!(validate_http_endpoints(&http, &https).is_ok());
+        let http_no_token = HttpSettings {
+            enabled: true,
+            ..HttpSettings::default()
+        };
+        assert!(validate_http_endpoints(&http_no_token, &https).is_err());
+        let http = HttpSettings {
+            enabled: true,
+            bearer_token: Some("http-token".into()),
+            ..HttpSettings::default()
+        };
+        assert!(validate_http_endpoints(&http, &https).is_ok());
+        let https_no_material = HttpsSettings {
+            enabled: true,
+            bearer_token: Some("https-token".into()),
+            ..HttpsSettings::default()
+        };
+        assert!(validate_http_endpoints(&http, &https_no_material).is_err());
+        let https = HttpsSettings {
+            enabled: true,
+            bearer_token: Some("https-token".into()),
+            tls_cert_pem: Some("cert".into()),
+            tls_key_pem: Some("key".into()),
+            ..HttpsSettings::default()
+        };
+        assert!(validate_http_endpoints(&HttpSettings::default(), &https).is_ok());
+        assert!(validate_http_endpoints(&http, &https).is_ok());
+        let https_conflict = HttpsSettings {
+            port: http.port,
+            ..https.clone()
+        };
+        let err = validate_http_endpoints(&http, &https_conflict)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("相同"), "{err}");
     }
 
     #[test]
-    fn launch_spec_detects_effective_changes_but_ignores_bind_whitespace() {
-        let base = http_only(8790);
+    fn launch_spec_detects_changes_per_endpoint_and_ignores_disabled_fields() {
+        let http = http_only(8790);
+        let https = HttpsSettings::default();
+        let base = HttpLaunchSpec::from_settings(&http, &https);
         let same = HttpSettings {
             bind_addr: " 127.0.0.1 ".into(),
-            ..base.clone()
+            ..http.clone()
+        };
+        assert_eq!(base, HttpLaunchSpec::from_settings(&same, &https));
+
+        // Disabled endpoint fields do not take part in the launch spec.
+        let disabled_https = HttpsSettings {
+            port: 9999,
+            bearer_token: Some("disabled-token".into()),
+            tls_cert_pem: Some("disabled-cert".into()),
+            allow_delete: true,
+            ..https.clone()
+        };
+        assert_eq!(base, HttpLaunchSpec::from_settings(&http, &disabled_https));
+        let disabled_http = HttpSettings {
+            enabled: false,
+            bearer_token: Some("disabled-token".into()),
+            ..http.clone()
+        };
+        assert_ne!(base, HttpLaunchSpec::from_settings(&disabled_http, &https));
+        let disabled_http_other = HttpSettings {
+            enabled: false,
+            bind_addr: "localhost".into(),
+            port: 9999,
+            write_mode: McpWriteMode::ReadWrite,
+            allow_delete: true,
+            ..http.clone()
         };
         assert_eq!(
-            HttpLaunchSpec::from_settings(&base),
-            HttpLaunchSpec::from_settings(&same)
+            HttpLaunchSpec::from_settings(&disabled_http, &https),
+            HttpLaunchSpec::from_settings(&disabled_http_other, &https)
         );
-        let rotated = HttpSettings {
-            bearer_token: Some("secret2".into()),
-            ..base.clone()
+
+        // HTTP changes: token, mode, port, bind and enable switch.
+        let http_changed = |configure: &dyn Fn(&mut HttpSettings)| {
+            let mut candidate = http.clone();
+            configure(&mut candidate);
+            HttpLaunchSpec::from_settings(&candidate, &https)
         };
         assert_ne!(
-            HttpLaunchSpec::from_settings(&base),
-            HttpLaunchSpec::from_settings(&rotated)
+            base,
+            http_changed(&|s| s.bearer_token = Some("rotated".into()))
         );
-        let writable = HttpSettings {
-            write_enabled: true,
-            ..base.clone()
+        assert_ne!(
+            base,
+            http_changed(&|s| s.write_mode = McpWriteMode::CreateOnly)
+        );
+        assert_ne!(base, http_changed(&|s| s.port = 8791));
+        assert_ne!(base, http_changed(&|s| s.bind_addr = "localhost".into()));
+        assert_ne!(base, http_changed(&|s| s.enabled = false));
+        // Toggling allow_delete in read-write mode must restart the endpoint.
+        assert_ne!(
+            http_changed(&|s| s.write_mode = McpWriteMode::ReadWrite),
+            http_changed(&|s| {
+                s.write_mode = McpWriteMode::ReadWrite;
+                s.allow_delete = true;
+            })
+        );
+
+        // Enabling HTTPS changes the spec; its fields and TLS material matter.
+        let https_on = https_only(8844);
+        let with_https = HttpLaunchSpec::from_settings(&http, &https_on);
+        assert_ne!(base, with_https);
+        assert_eq!(
+            with_https,
+            HttpLaunchSpec::from_settings(
+                &http,
+                &HttpsSettings {
+                    bind_addr: " 127.0.0.1 ".into(),
+                    ..https_on.clone()
+                }
+            )
+        );
+        let https_changed = |configure: &dyn Fn(&mut HttpsSettings)| {
+            let mut candidate = https_on.clone();
+            configure(&mut candidate);
+            HttpLaunchSpec::from_settings(&http, &candidate)
         };
         assert_ne!(
-            HttpLaunchSpec::from_settings(&base),
-            HttpLaunchSpec::from_settings(&writable)
+            with_https,
+            https_changed(&|s| s.bearer_token = Some("https-rotated".into()))
         );
-        let https = HttpSettings {
-            https_enabled: true,
-            ..base.clone()
-        };
         assert_ne!(
-            HttpLaunchSpec::from_settings(&base),
-            HttpLaunchSpec::from_settings(&https)
+            with_https,
+            https_changed(&|s| s.write_mode = McpWriteMode::ReadWrite)
         );
+        assert_ne!(with_https, https_changed(&|s| s.port = 8845));
+        assert_ne!(
+            with_https,
+            https_changed(&|s| s.bind_addr = "0.0.0.0".into())
+        );
+        assert_ne!(
+            with_https,
+            https_changed(&|s| s.tls_cert_pem = Some("OTHER CERT".into()))
+        );
+        assert_ne!(with_https, https_changed(&|s| s.tls_key_pem = None));
+        assert_ne!(with_https, https_changed(&|s| s.enabled = false));
+        assert_ne!(
+            https_changed(&|s| s.write_mode = McpWriteMode::ReadWrite),
+            https_changed(&|s| {
+                s.write_mode = McpWriteMode::ReadWrite;
+                s.allow_delete = true;
+            })
+        );
+
+        // Launch spec Debug never prints tokens or private keys.
+        let debug = format!("{:?}", HttpLaunchSpec::from_settings(&http, &https_on));
+        assert!(!debug.contains("http-token"), "{debug}");
+        assert!(!debug.contains("https-token"), "{debug}");
+        assert!(!debug.contains("\nKEY\n"), "{debug}");
+        assert!(debug.contains("<redacted>"), "{debug}");
     }
 
     #[test]

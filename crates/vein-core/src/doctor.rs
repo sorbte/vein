@@ -178,7 +178,8 @@ pub fn run_doctor(note: &NoteService, strict_hash: bool) -> Result<DoctorReport>
     let today = note.today()?;
     let now = note.now();
     let mut issues: Vec<DoctorIssue> = Vec::new();
-    let cache =
+    let cache = {
+        let _index_guard = note.index_lock()?;
         match reconcile_locked(&note.vault_root, &note.cache_dir, &note.config, strict_hash) {
             Ok(outcome) => {
                 let generation = outcome.generation.clone();
@@ -223,7 +224,8 @@ pub fn run_doctor(note: &NoteService, strict_hash: bool) -> Result<DoctorReport>
                     error: Some(err.message.clone()),
                 }
             }
-        };
+        }
+    };
 
     // Always scan source truth directly so doctor still reports note issues
     // even when the cache cannot be built. Load and process one note at a

@@ -2157,6 +2157,13 @@
   line-height: 1.5;
 }
 
+.info-field-hint {
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+  opacity: 0.85;
+}
+
 .info-field input,
 .info-field select,
 .info-field textarea {
@@ -3927,4 +3934,371 @@
 /* r28b: each protocol owns its listening address + port modal. */
 .sub-modal-grid.is-address-port {
   grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+}
+
+/* ─────────────────────────────  Vault location (settings card + modal)  ───────────────────────────── */
+
+.vault-location-card .vault-location-row {
+  align-items: center;
+  gap: 16px;
+  padding: 14px 18px;
+}
+
+.vault-location-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vault-location-title-line h3 {
+  flex: none;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.vault-location-path {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--surface-hover);
+  color: var(--text-soft);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vault-location-meta {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.vault-location-row .page-action {
+  flex: none;
+}
+
+.vault-location-modal {
+  width: min(600px, calc(100vw - 48px));
+}
+
+.vault-location-body {
+  gap: 14px;
+  padding-top: 8px;
+}
+
+.vault-location-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.vault-location-section-label {
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.vault-location-target-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vault-location-target-hint {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: right;
+}
+
+.vault-location-current,
+.vault-location-target {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+}
+
+.vault-location-current {
+  background: var(--surface-hover);
+}
+
+.vault-location-target {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+
+.vault-location-card-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  color: var(--text-muted);
+}
+
+.vault-location-card-icon .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.vault-location-card-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vault-location-card-path {
+  overflow: hidden;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vault-location-card-path.is-placeholder {
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-weight: 400;
+}
+
+.vault-location-card-meta {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vault-location-current-tag {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  color: var(--text-soft);
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.vault-location-target .page-action {
+  flex: none;
+}
+
+.vault-location-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-hover);
+}
+
+.vault-location-callout-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: var(--text-soft);
+}
+
+.vault-location-callout-icon .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.vault-location-callout-copy {
+  min-width: 0;
+}
+
+.vault-location-callout-copy strong {
+  display: block;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.vault-location-callout-copy span {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.vault-location-notes {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vault-location-notes li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.vault-location-notes .icon {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  color: var(--text-soft);
+}
+
+.vault-location-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--error-soft);
+  color: var(--error);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.vault-location-error .icon {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+}
+
+.vault-location-modal .modal-close-btn:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+/* ─────────────────────────────  New folder dialog  ─────────────────────────────
+   Folder names are library groupings only; nothing is created on disk except
+   the persisted name in .vein/folders.toml. Mirrors the confirmed design. */
+
+.app-modal.folder-create-modal {
+  width: min(440px, calc(100vw - 48px));
+  height: auto;
+  max-height: calc(100vh - 48px);
+  padding: 18px var(--modal-footer-inset-x) var(--modal-footer-inset-bottom);
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--c-242424);
+  color: var(--text-soft);
+}
+
+.folder-create-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.folder-create-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 24px;
+  color: var(--text-soft);
+}
+
+.folder-create-icon .icon {
+  width: 19px;
+  height: 19px;
+}
+
+.folder-create-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+}
+
+.folder-create-head .modal-close-btn {
+  margin-right: -4px;
+}
+
+.folder-create-head .modal-close-btn:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.folder-create-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.folder-create-field {
+  gap: 6px;
+}
+
+.folder-create-field input {
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 8px;
+  font-size: var(--text-sm);
+}
+
+.folder-create-desc {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.folder-create-desc .inline-code {
+  padding: 0.04em 0.3em;
+  background: var(--a-006);
+  color: var(--text-soft);
+}
+
+.folder-create-error {
+  margin: 0;
+  color: var(--error);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.folder-create-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--modal-actions-gap);
+  min-height: 30px;
+  margin-top: 16px;
 }

@@ -104,17 +104,40 @@ fn replace_temp(temp: &Path, target: &Path) -> std::io::Result<()> {
     // MoveFileExW replaces an existing target (or creates it) and
     // MOVEFILE_WRITE_THROUGH requests that the operation is flushed before the
     // call returns. The temp file was already fsynced before this call.
-    let ok = unsafe {
-        MoveFileExW(
-            temp_wide.as_ptr(),
-            target_wide.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-    if ok == 0 {
-        return Err(std::io::Error::last_os_error());
+    //
+    // MoveFileExW rejects a target that is currently open by a lock-free
+    // reader. Readers only hold such a handle for the duration of one atomic
+    // read, so retry the durable path briefly and then fall back to Rust's
+    // rename, which replaces an open target atomically on Windows. The writer
+    // still holds the vault lock, so no second writer can race this fallback.
+    let mut permission_error = None;
+    for attempt in 0..3 {
+        let ok = unsafe {
+            MoveFileExW(
+                temp_wide.as_ptr(),
+                target_wide.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if ok != 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::PermissionDenied {
+            return Err(error);
+        }
+        permission_error = Some(error);
+        if attempt < 2 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
-    Ok(())
+    fs::rename(temp, target).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::PermissionDenied {
+            permission_error.unwrap_or(error)
+        } else {
+            error
+        }
+    })
 }
 
 /// Atomically move a file to a path that must not already exist.

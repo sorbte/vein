@@ -25,6 +25,7 @@ use vein_core::NoteService;
 use vein_core::config::McpWriteMode;
 
 use crate::server::handle_message;
+use crate::tools::McpAccess;
 
 /// Requests larger than this are rejected with `413 Payload Too Large`.
 const MAX_REQUEST_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -58,6 +59,9 @@ pub struct HttpServerConfig {
     pub port: u16,
     /// Default read-only when callers pass [`McpWriteMode::ReadOnly`].
     pub write_mode: McpWriteMode,
+    /// Permanent deletion requires the read-write mode and this explicit
+    /// opt-in; otherwise `vein_delete`/`vein_delete_preview` are denied.
+    pub allow_delete: bool,
     /// Must be non-empty. Requests need `Authorization: Bearer <token>`.
     pub bearer_token: String,
     /// When set, serve HTTPS using these PEM files.
@@ -70,6 +74,7 @@ impl std::fmt::Debug for HttpServerConfig {
             .field("bind_addr", &self.bind_addr)
             .field("port", &self.port)
             .field("write_mode", &self.write_mode)
+            .field("allow_delete", &self.allow_delete)
             .field("bearer_token", &"<redacted>")
             .field("tls", &self.tls)
             .finish()
@@ -154,7 +159,7 @@ impl HttpServerHandle {
 
         let state = AppState {
             note,
-            write_mode: config.write_mode,
+            access: McpAccess::new(config.write_mode, config.allow_delete),
             bearer_token: Arc::from(config.bearer_token.as_bytes()),
         };
         let app = router(state);
@@ -303,7 +308,7 @@ impl HttpServerHandle {
 #[derive(Clone)]
 struct AppState {
     note: NoteService,
-    write_mode: McpWriteMode,
+    access: McpAccess,
     bearer_token: Arc<[u8]>,
 }
 
@@ -368,9 +373,9 @@ async fn process_post(state: AppState, request: Request) -> Response {
     }
 
     let note = state.note.clone();
-    let write_mode = state.write_mode;
+    let access = state.access;
     let owned = text.to_owned();
-    match tokio::task::spawn_blocking(move || handle_message(&note, write_mode, &owned)).await {
+    match tokio::task::spawn_blocking(move || handle_message(&note, access, &owned)).await {
         Ok(Some(response)) => json_response(StatusCode::OK, &response),
         Ok(None) => accepted_empty(),
         Err(_) => rpc_http_error(StatusCode::INTERNAL_SERVER_ERROR, -32603, "Internal error"),

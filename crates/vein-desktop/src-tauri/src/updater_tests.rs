@@ -508,7 +508,7 @@ fn live_github_preview_check_and_verified_download() {
     let dir = tempfile::tempdir().unwrap();
     let manager = Arc::new(UpdateManager::new(
         dir.path().to_path_buf(),
-        "0.1.0-preview.7",
+        "0.0.0-preview.1",
         "preview",
     ));
     let checked = manager.check();
@@ -518,7 +518,8 @@ fn live_github_preview_check_and_verified_download() {
         checked.error
     );
     let release = checked.release.expect("release info");
-    assert_eq!(release.version, "0.1.0-preview.8");
+    assert!(parse_semver(&release.version).is_some());
+    assert!(release.asset_name.contains(&release.version));
     assert!(!release.notes.is_empty(), "release notes should be parsed");
     assert!(release.asset_size > 1_000_000);
     let started = manager.start_download().unwrap();

@@ -12,6 +12,7 @@
 - 发布 Tag 为 `v<version>`，必须与 `preview.json` 完全一致；非预览标签（例如 `v0.1.0`）会被拒绝，不会构建或发布。
 - 发布命名使用英文：GitHub Release 标题为 `Vein <version> · Preview`，资产名为 `vein-<version>-...`，便携包元数据 `product: "Vein"`、`channel: "preview"`、`channelLabel: "Preview"`。
 - 不能通过重命名、改参数或手动操作把预览版重新标记为正式版/Latest。
+- 何时升 `x.y.z`（修订/次版本/主版本）、何时只升 `preview.N`，以及当前后续系列规划见 [docs/RELEASE.md §1.1](../docs/RELEASE.md#11-版本递增判定)。每次交付本地安装更新或公开预览前必须更新 `release/preview.json` 为新版本，禁止覆盖或复用已交付版本；纯文档/测试/CI 改动不升版本但仍须提交。
 
 ## 多端预览版流水线
 

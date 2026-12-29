@@ -1,6 +1,6 @@
 # 用户指南
 
-本指南面向安装和使用知脉（Vein）桌面预览版的用户。当前公开预览版本是 **`0.1.0-preview.12`**（开发调试阶段只发布 preview 预览版，不提供生产/正式版本）；当前源码／本地体验构建版本为 **`0.2.0-preview.1`**（尚未公开发布），请先阅读下面的预览版边界；开发、贡献与架构细节分别见 [DEVELOPMENT.md](DEVELOPMENT.md)、[CONTRIBUTING.md](../CONTRIBUTING.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)。
+本指南面向安装和使用知脉（Vein）桌面预览版的用户。当前公开预览版本是 **`0.1.0-preview.12`**（开发调试阶段只发布 preview 预览版，不提供生产/正式版本）；当前源码／本地体验构建版本为 **`0.2.0-preview.2`**（尚未公开发布），请先阅读下面的预览版边界；开发、贡献与架构细节分别见 [DEVELOPMENT.md](DEVELOPMENT.md)、[CONTRIBUTING.md](../CONTRIBUTING.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ## 1. 体验版边界
 
@@ -11,7 +11,7 @@
 - **桌面快速搜索不是完整索引检索**：`Ctrl/⌘ + K` 只在当前已载入的笔记中过滤标题、标签和正文。完整 Tantivy 检索通过 `vein search` 或 MCP 的 `vein_search` 使用。
 - **删除是永久的**：没有回收站或内置撤销。归档（`status: archived`）是把笔记移出书库并默认不参与搜索，不等于删除。
 - **不使用遥测**：当前版本不包含遥测或云同步；应用不会主动上传笔记。
-- **本地体验预览构建**：本文档包含加密秘密桌面接入（行内字段、加密密钥设置与恢复备份、MCP「加密」权限），版本源已升为 `0.2.0-preview.1` 并用于本地体验安装；此构建尚未上传 GitHub Release、打 tag 或公开发布，最新公开预览版仍是 `0.1.0-preview.12`，其产物不包含这些改动。
+- **本地体验预览构建**：本文档包含加密秘密桌面接入（行内字段、加密密钥设置与恢复备份、MCP「加密」权限）以及按设计稿完成的界面对齐修正（共享远程搜索、归档来源文件夹分组、stdio 配置等），版本源已升为 `0.2.0-preview.2` 并用于本地体验安装；此构建尚未上传 GitHub Release、打 tag 或公开发布，最新公开预览版仍是 `0.1.0-preview.12`，其产物不包含这些改动。
 
 ## 2. 安装与首次启动
 
@@ -140,7 +140,7 @@
 - **AI 写入与修改**：要写入新的加密内容，对应端点必须显式勾选「加密」；AI 先调用 `vein_secret_encrypt`（`display_text`/`plaintext`）取得完整行内 `field`，再原样放进 `vein_create` 或 `vein_update` 的正文。`display_text` 必须单行、可为空、最多 160 个 Unicode 字符且不含换行/控制字符（U+2028/U+2029 也拒绝）；它不写笔记，也不返回密钥或明文；若生成后未写入、取消或撤销，可能留下未使用的密钥库条目。更新已有字段用 `vein_secret_update`（笔记 id、当前 `expected_revision`、`secret_id`、`plaintext`），需要同时有「加密」和「修改」，保留显示文本、不返回明文；它先更新密钥库中的秘密元数据（`updated_at`），再按 revision 与租约写回笔记，两步不是同一事务：冲突或笔记写入失败时不返回成功且不改写笔记，但 `updated_at` 可能已更新，DEK 不变所以旧密文仍可解。笔记中该 `secret_id` 必须恰好出现一处，反引号行内代码中的示例不计入也不会被改写。
 - **使用与返回明文**：`vein_secret_list`、`vein_secret_use`、`vein_secret_reveal`、`vein_secret_encrypt`、`vein_secret_update` 全部需要「加密」。`vein_secret_use` 当前仅支持 `http_request`，不设每秘密 URL 白名单，只允许 https 或回环 http 并拒绝 userinfo/query/fragment 与编码路径穿越，不跟随重定向，只返回遮蔽后的有限响应，不返回密钥或明文。`vein_secret_reveal` 没有程序侧策略开关或门禁，只应在你在**当前对话**明确要求查看或允许返回明文时由 AI 调用；一旦返回，明文会进入对话、模型上下文与客户端记录且无法撤回，这依赖 MCP 客户端/模型遵守工具与协议规则，不是服务端审批门禁。每秘密 AI 使用策略、URL 白名单与 CLI 旧参数已移除；旧策略字段仅为密钥库完整性兼容保留，不再执行。
 - **命令行（从源码构建的 CLI）**：`vein secret init` 初始化/显示密钥库；`vein secret add <笔记 id> --display <显示文本> [--kind <类型>]` 从 stdin 读取实际内容并追加行内字段（`--label` 是兼容别名）；显示文本必须单行、可为空、最多 160 个 Unicode 字符，且不允许 CR/LF、其他控制字符或 U+2028/U+2029。`vein secret list` 只列元数据；`vein secret rotate` 轮换主密钥；`vein secret show <id>` 在标准输入输出均为交互终端并再次输入 id 确认后才显示明文，拒绝非交互管道与重定向输出。`vein secret policy`、`--allow-url`、`--allow-chat-plaintext` 已不存在；恢复备份目前通过桌面端「加密密钥」导出/导入。
-- **验证范围**：密钥库、主密钥轮换、备份导出/导入、加密/更新/移除、延迟清理及损坏密钥库边界等真实桌面壳 Rust 命令由单元与集成测试覆盖；UI 回归当前 23 个用例，运行在无头 Chrome 与 mock Tauri 命令上，尚未在真实原生 WebView/DPAPI 环境手工点击验证备份文件的选择与下载。
+- **验证范围**：密钥库、主密钥轮换、备份导出/导入、加密/更新/移除、延迟清理及损坏密钥库边界等真实桌面壳 Rust 命令由单元与集成测试覆盖；UI 回归当前 29 个用例，运行在无头 Chrome 与 mock Tauri 命令上，尚未在真实原生 WebView/DPAPI 环境手工点击验证备份文件的选择与下载。
 
 ### 巡检与通知
 

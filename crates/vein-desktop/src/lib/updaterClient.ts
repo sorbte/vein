@@ -29,13 +29,13 @@ export const nativeUpdaterApi: UpdaterApi = {
 /* Browser-only preview backend. The packaged desktop app always uses the
    native Rust updater above; this keeps the static frontend demo interactive
    without ever contacting the network or touching files. */
-const DEMO_VERSION = "0.2.0-preview.1";
-const DEMO_NEXT_VERSION = "0.2.0-preview.2";
+const DEMO_VERSION = "0.2.0-preview.2";
+const DEMO_NEXT_VERSION = "0.2.0-preview.3";
 const DEMO_TOTAL_BYTES = 60_817_408;
 const DEMO_RELEASE_NOTES = [
-  "编辑器支持行内加密字段、锚定插入与编辑复制 popup；悬停条只保留编辑和移除，不再提供查看弹窗。",
-  "设置新增独立「加密密钥」分类，可确认更换主密钥并导出或导入恢复备份。",
-  "MCP 写权限新增独立「加密」选项；新增 vein_secret_encrypt 与 vein_secret_update，支持 AI 写入或修改笔记中的加密内容。",
+  "插入链接的搜索框改用与编辑已有链接相同的远程搜索组件：独立浮层结果、加载状态、防抖与键盘选择，空查询不再显示列表。",
+  "笔记信息的类型、状态与替代笔记下拉改为独立弹层，选中勾右对齐；设置中的 stdio 配置保持 args 单行，复制恢复为主按钮。",
+  "归档按来源文件夹分组与排序，删除确认和通知动作文案对齐设计；启动持续较慢时显示「知识库有点大…」，首次启动页脚不再有分隔线。",
 ];
 
 function demoInitialState(): UpdateStateDto {
@@ -86,9 +86,9 @@ const demoUpdaterApi: UpdaterApi = {
     demoState.release = {
       version: DEMO_NEXT_VERSION,
       tag: `v${DEMO_NEXT_VERSION}`,
-      publishedAt: "2026-12-29",
+      publishedAt: "2026-12-30",
       notes: [...DEMO_RELEASE_NOTES],
-      assetName: "vein-0.2.0-preview.2-windows-x64-setup.exe",
+      assetName: "vein-0.2.0-preview.3-windows-x64-setup.exe",
       assetSize: DEMO_TOTAL_BYTES,
     };
     return demoSnapshot();

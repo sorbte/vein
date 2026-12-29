@@ -30,6 +30,7 @@ use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, Runtime, State, WebviewWindow, WebviewWindowBuilder};
+use vein_core::config::{McpPermission, McpPermissions};
 
 use args::CliArgs;
 use desktop_backend::{
@@ -639,11 +640,10 @@ async fn runtime_rebuild_index(state: State<'_, AppState>) -> Result<RuntimeSnap
 async fn runtime_set_stdio(
     state: State<'_, AppState>,
     enabled: bool,
-    mode: Option<String>,
-    allow_delete: Option<bool>,
+    permissions: Vec<McpPermission>,
 ) -> Result<RuntimeSnapshot, String> {
     with_backend(&state, |backend| {
-        backend.set_stdio(enabled, mode.as_deref(), allow_delete)
+        backend.set_stdio(enabled, McpPermissions::from_list(&permissions))
     })
 }
 

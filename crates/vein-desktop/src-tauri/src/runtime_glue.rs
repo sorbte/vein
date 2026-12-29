@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use vein_core::config::McpWriteMode;
+use vein_core::config::{McpPermission, McpPermissions};
 use vein_core::service::NoteService;
 use vein_runtime::DesktopRuntime;
 use vein_runtime::http_host::HttpRuntimeStatus;
@@ -84,28 +84,6 @@ pub fn http_status_text(status: &HttpRuntimeStatus) -> String {
     }
 }
 
-pub const STDIO_MODES: [McpWriteMode; 3] = [
-    McpWriteMode::ReadOnly,
-    McpWriteMode::CreateOnly,
-    McpWriteMode::ReadWrite,
-];
-
-pub fn stdio_mode_value(mode: McpWriteMode) -> &'static str {
-    match mode {
-        McpWriteMode::ReadOnly => "read-only",
-        McpWriteMode::CreateOnly => "create-only",
-        McpWriteMode::ReadWrite => "read-write",
-    }
-}
-
-pub fn stdio_mode_label(mode: McpWriteMode) -> &'static str {
-    match mode {
-        McpWriteMode::ReadOnly => "read-only（只读）",
-        McpWriteMode::CreateOnly => "create-only（仅创建）",
-        McpWriteMode::ReadWrite => "read-write（读写）",
-    }
-}
-
 /// Client configuration snippet for the local stdio MCP server. The vault path
 /// is the current vault's absolute path.
 pub fn stdio_client_snippet(vault_root: &Path) -> String {
@@ -130,11 +108,10 @@ pub struct HttpForm {
     pub enabled: bool,
     pub bind_addr: String,
     pub port: String,
-    /// Three-state HTTP write mode as sent by the settings UI
-    /// (`read-only` / `create-only` / `read-write`).
-    pub write_mode: String,
-    /// Whether permanent deletion is allowed; only retained for `read-write`.
-    pub allow_delete: bool,
+    /// Independently selected create / modify / delete capabilities. Legacy
+    /// `write_mode` / `allow_delete` values are treated as display-only
+    /// mirrors and are derived again from this authoritative selection.
+    pub permissions: Vec<McpPermission>,
     pub bearer_token: String,
 }
 
@@ -151,8 +128,7 @@ impl std::fmt::Debug for HttpForm {
             .field("enabled", &self.enabled)
             .field("bind_addr", &self.bind_addr)
             .field("port", &self.port)
-            .field("write_mode", &self.write_mode)
-            .field("allow_delete", &self.allow_delete)
+            .field("permissions", &self.permissions)
             .field("bearer_token", &token_state)
             .finish()
     }
@@ -174,21 +150,13 @@ fn parse_form_port(text: &str, label: &str, default_port: u16) -> Result<u16, St
     Ok(port)
 }
 
-fn parse_form_write_mode(text: &str, label: &str) -> Result<McpWriteMode, String> {
-    let text = text.trim();
-    McpWriteMode::parse(text).ok_or_else(|| {
-        format!("无效的 {label} 写权限模式：`{text}`（应为 read-only、create-only 或 read-write）")
-    })
-}
-
 impl HttpForm {
     pub fn from_settings(settings: &HttpSettings) -> Self {
         Self {
             enabled: settings.enabled,
             bind_addr: settings.bind_addr.clone(),
             port: settings.port.to_string(),
-            write_mode: stdio_mode_value(settings.write_mode).to_string(),
-            allow_delete: settings.allow_delete,
+            permissions: settings.effective_permissions().to_vec(),
             bearer_token: settings.bearer_token.clone().unwrap_or_default(),
         }
     }
@@ -199,21 +167,20 @@ impl HttpForm {
         if bind_addr.is_empty() {
             return Err("HTTP 监听地址不能为空（默认 127.0.0.1）".to_string());
         }
-        let write_mode = parse_form_write_mode(&self.write_mode, "HTTP")?;
         let token = self.bearer_token.trim();
-        Ok(HttpSettings {
+        let mut settings = HttpSettings {
             enabled: self.enabled,
             bind_addr: bind_addr.to_string(),
             port,
-            write_mode,
-            write_enabled: write_mode == McpWriteMode::ReadWrite,
-            allow_delete: self.allow_delete && write_mode == McpWriteMode::ReadWrite,
             bearer_token: if token.is_empty() {
                 None
             } else {
                 Some(token.to_string())
             },
-        })
+            ..HttpSettings::default()
+        };
+        settings.set_permissions(McpPermissions::from_list(&self.permissions));
+        Ok(settings)
     }
 
     /// Generate a fresh token and fill the token field.
@@ -235,9 +202,10 @@ pub struct HttpsForm {
     pub enabled: bool,
     pub bind_addr: String,
     pub port: String,
-    pub write_mode: String,
-    /// Whether permanent deletion is allowed; only retained for `read-write`.
-    pub allow_delete: bool,
+    /// Independently selected create / modify / delete capabilities. Legacy
+    /// `write_mode` / `allow_delete` values are treated as display-only
+    /// mirrors and are derived again from this authoritative selection.
+    pub permissions: Vec<McpPermission>,
     pub bearer_token: String,
     pub tls_cert_pem: String,
     pub tls_key_pem: String,
@@ -258,8 +226,7 @@ impl std::fmt::Debug for HttpsForm {
             .field("enabled", &self.enabled)
             .field("bind_addr", &self.bind_addr)
             .field("port", &self.port)
-            .field("write_mode", &self.write_mode)
-            .field("allow_delete", &self.allow_delete)
+            .field("permissions", &self.permissions)
             .field("bearer_token", &token_state)
             .field(
                 "tls_cert_pem",
@@ -290,8 +257,7 @@ impl HttpsForm {
             enabled: settings.enabled,
             bind_addr: settings.bind_addr.clone(),
             port: settings.port.to_string(),
-            write_mode: stdio_mode_value(settings.write_mode).to_string(),
-            allow_delete: settings.allow_delete,
+            permissions: settings.effective_permissions().to_vec(),
             bearer_token: settings.bearer_token.clone().unwrap_or_default(),
             tls_cert_pem: settings.tls_cert_pem.clone().unwrap_or_default(),
             tls_key_pem: settings.tls_key_pem.clone().unwrap_or_default(),
@@ -307,19 +273,15 @@ impl HttpsForm {
         if bind_addr.is_empty() {
             return Err("HTTPS 监听地址不能为空（默认 127.0.0.1）".to_string());
         }
-        let write_mode = parse_form_write_mode(&self.write_mode, "HTTPS")?;
         let token = self.bearer_token.trim();
         let cert_pem = self.tls_cert_pem.trim();
         let key_pem = self.tls_key_pem.trim();
         let cert_path = self.tls_cert_path.trim();
         let key_path = self.tls_key_path.trim();
-        Ok(HttpsSettings {
+        let mut settings = HttpsSettings {
             enabled: self.enabled,
             bind_addr: bind_addr.to_string(),
             port,
-            write_mode,
-            write_enabled: write_mode == McpWriteMode::ReadWrite,
-            allow_delete: self.allow_delete && write_mode == McpWriteMode::ReadWrite,
             bearer_token: if token.is_empty() {
                 None
             } else {
@@ -346,7 +308,10 @@ impl HttpsForm {
             } else {
                 Some(key_path.to_string())
             },
-        })
+            ..HttpsSettings::default()
+        };
+        settings.set_permissions(McpPermissions::from_list(&self.permissions));
+        Ok(settings)
     }
 
     pub fn generate_token(&mut self) {
@@ -647,6 +612,7 @@ pub fn review_category_chips() -> Vec<(ReviewCategory, &'static str)> {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    use vein_core::config::McpWriteMode;
     use vein_core::model::{Actor, CreateInput, TrustInput, UpdateInput, WriteContext};
     use vein_runtime::RuntimePaths;
     use vein_runtime::settings::{NoteStyleSettings, UiSettings};
@@ -743,38 +709,142 @@ mod tests {
         assert_eq!(args[1], "--vault");
         assert_eq!(args[2], "E:\\notes\\my-notes");
         // Relative paths remain representable; caller passes the canonical vault.
-        assert_eq!(stdio_mode_value(McpWriteMode::CreateOnly), "create-only");
-        assert!(stdio_mode_label(McpWriteMode::ReadOnly).contains("只读"));
     }
 
     #[test]
-    fn http_form_roundtrips_and_rejects_bad_ports() {
+    fn http_form_uses_independent_permissions_and_rejects_bad_ports() {
         let settings = HttpSettings::default();
         let mut form = HttpForm::from_settings(&settings);
         assert_eq!(form.port, "8790");
-        assert_eq!(form.write_mode, "read-only");
+        assert!(form.permissions.is_empty(), "default is read-only");
         assert!(!form.enabled);
-        assert!(!form.allow_delete);
-        assert_eq!(form.to_settings().unwrap(), settings);
+        let parsed = form.to_settings().unwrap();
+        assert_eq!(parsed.permissions, Some(Vec::new()));
+        assert_eq!(parsed.effective_permissions(), McpPermissions::NONE);
+        assert_eq!(parsed.write_mode, McpWriteMode::ReadOnly);
+        assert!(!parsed.write_enabled && !parsed.allow_delete);
+        let mut normalized_default = settings.clone();
+        normalized_default.normalize_permissions();
+        assert_eq!(parsed, normalized_default);
 
         form.enabled = true;
-        form.write_mode = "read-write".into();
+        form.permissions = vec![McpPermission::Create, McpPermission::Modify];
         form.bearer_token = "  vein_token  ".into();
         let parsed = form.to_settings().unwrap();
-        assert!(parsed.enabled && parsed.write_enabled);
+        assert!(parsed.enabled);
+        assert_eq!(
+            parsed.effective_permissions(),
+            McpPermissions::new(true, true, false)
+        );
+        assert_eq!(
+            parsed.permissions,
+            Some(vec![McpPermission::Create, McpPermission::Modify])
+        );
+        // Legacy mirrors are output only; they do not decide the permissions.
         assert_eq!(parsed.write_mode, McpWriteMode::ReadWrite);
+        assert!(parsed.write_enabled);
         assert!(!parsed.allow_delete);
         assert_eq!(parsed.bearer_token.as_deref(), Some("vein_token"));
-        form.allow_delete = true;
+
+        // Delete alone is valid and survives even though the conservative
+        // legacy mirror remains read-only / allow_delete = false.
+        form.permissions = vec![McpPermission::Delete];
         let parsed = form.to_settings().unwrap();
-        assert!(parsed.allow_delete, "read-write keeps the opt-in");
-        for mode in ["read-only", "create-only"] {
-            form.write_mode = mode.into();
-            let parsed = form.to_settings().unwrap();
-            assert!(!parsed.allow_delete, "{mode} must clear allow_delete");
-            assert!(!parsed.write_enabled, "{mode}");
+        assert_eq!(
+            parsed.effective_permissions(),
+            McpPermissions::new(false, false, true)
+        );
+        assert_eq!(parsed.permissions, Some(vec![McpPermission::Delete]));
+        assert_eq!(parsed.write_mode, McpWriteMode::ReadOnly);
+        assert!(!parsed.write_enabled);
+        assert!(!parsed.allow_delete);
+
+        // Every subset roundtrips in canonical order regardless of the legacy
+        // mirrors, and duplicate / out-of-order form input is normalized.
+        for bits in 0..8u8 {
+            let permissions = McpPermissions::new(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+            let mut settings = HttpSettings {
+                enabled: true,
+                ..HttpSettings::default()
+            };
+            settings.set_permissions(permissions);
+            let mut roundtrip = HttpForm::from_settings(&settings);
+            assert_eq!(roundtrip.permissions, permissions.to_vec());
+            roundtrip.permissions.reverse();
+            if let Some(first) = roundtrip.permissions.first().copied() {
+                roundtrip.permissions.push(first);
+            }
+            let back = roundtrip.to_settings().unwrap();
+            assert_eq!(back, settings, "case {bits}");
+            assert_eq!(back.permissions, Some(permissions.to_vec()));
+            assert_eq!(back.effective_permissions(), permissions);
+            for permission in McpPermission::ALL {
+                assert_eq!(
+                    back.effective_permissions().allows(permission),
+                    permissions.allows(permission),
+                    "case {bits} permission {permission:?}"
+                );
+            }
         }
-        form.write_mode = "read-write".into();
+
+        // Legacy settings without an explicit list migrate from their tier; a
+        // stale delete opt-in that the tier never granted fails closed.
+        for (mode, allow_delete, expected) in [
+            (McpWriteMode::ReadOnly, true, McpPermissions::NONE),
+            (
+                McpWriteMode::CreateOnly,
+                true,
+                McpPermissions::new(true, false, false),
+            ),
+            (
+                McpWriteMode::ReadWrite,
+                false,
+                McpPermissions::new(true, true, false),
+            ),
+            (
+                McpWriteMode::ReadWrite,
+                true,
+                McpPermissions::new(true, true, true),
+            ),
+        ] {
+            let legacy = HttpSettings {
+                enabled: true,
+                write_mode: mode,
+                write_enabled: mode == McpWriteMode::ReadWrite,
+                allow_delete,
+                permissions: None,
+                ..HttpSettings::default()
+            };
+            let roundtrip = HttpForm::from_settings(&legacy);
+            assert_eq!(roundtrip.permissions, expected.to_vec(), "{mode:?}");
+            let back = roundtrip.to_settings().unwrap();
+            assert_eq!(back.effective_permissions(), expected, "{mode:?}");
+            assert_eq!(back.permissions, Some(expected.to_vec()), "{mode:?}");
+            assert_eq!(
+                back.allow_delete,
+                expected.legacy_mirror().1,
+                "{mode:?} mirror must derive from the effective set"
+            );
+        }
+
+        // An explicit list wins over stale legacy mirrors in the same settings.
+        let stale = HttpSettings {
+            enabled: true,
+            write_mode: McpWriteMode::ReadWrite,
+            write_enabled: true,
+            allow_delete: true,
+            permissions: Some(vec![McpPermission::Delete]),
+            ..HttpSettings::default()
+        };
+        let roundtrip = HttpForm::from_settings(&stale);
+        assert_eq!(roundtrip.permissions, vec![McpPermission::Delete]);
+        let back = roundtrip.to_settings().unwrap();
+        assert_eq!(
+            back.effective_permissions(),
+            McpPermissions::new(false, false, true)
+        );
+        assert_eq!(back.write_mode, McpWriteMode::ReadOnly);
+        assert!(!back.allow_delete);
 
         for bad in ["", "abc", "70000", "-1", "0"] {
             form.port = bad.into();
@@ -786,44 +856,7 @@ mod tests {
         assert!(form.to_settings().is_err());
 
         form.bind_addr = "127.0.0.1".into();
-        for (mode, value) in [
-            (McpWriteMode::ReadOnly, "read-only"),
-            (McpWriteMode::CreateOnly, "create-only"),
-            (McpWriteMode::ReadWrite, "read-write"),
-        ] {
-            let settings = HttpSettings {
-                write_mode: mode,
-                write_enabled: mode == McpWriteMode::ReadWrite,
-                ..HttpSettings::default()
-            };
-            let mut roundtrip = HttpForm::from_settings(&settings);
-            assert_eq!(roundtrip.write_mode, value);
-            assert!(!roundtrip.allow_delete);
-            let back = roundtrip.to_settings().unwrap();
-            assert_eq!(back, settings);
-            assert_eq!(back.write_mode, mode);
-            assert_eq!(back.write_enabled, mode == McpWriteMode::ReadWrite);
-            roundtrip.write_mode = "write-all".into();
-            let err = roundtrip.to_settings().unwrap_err();
-            assert!(err.contains("写权限"), "{err}");
-            assert!(err.contains("write-all"), "{err}");
-        }
-        // from_settings reads the stored opt-in; to_settings writes it only
-        // when the resulting write mode is read-write.
-        let opted_in = HttpSettings {
-            write_mode: McpWriteMode::ReadWrite,
-            write_enabled: true,
-            allow_delete: true,
-            ..HttpSettings::default()
-        };
-        let mut roundtrip = HttpForm::from_settings(&opted_in);
-        assert!(roundtrip.allow_delete);
-        assert_eq!(roundtrip.to_settings().unwrap(), opted_in);
-        roundtrip.write_mode = "create-only".into();
-        let cleared = roundtrip.to_settings().unwrap();
-        assert!(!cleared.allow_delete);
-        assert!(!cleared.write_enabled);
-        form.write_mode = "read-write".into();
+        form.permissions = vec![McpPermission::Create, McpPermission::Modify];
         let generated = form.rotate_token();
         assert!(generated.starts_with("vein_"));
         assert_eq!(form.bearer_token, generated);
@@ -831,19 +864,23 @@ mod tests {
     }
 
     #[test]
-    fn https_form_roundtrips_tls_fields_and_rejects_bad_values() {
+    fn https_form_uses_independent_permissions_and_roundtrips_tls_fields() {
         let settings = HttpsSettings::default();
         let mut form = HttpsForm::from_settings(&settings);
         assert_eq!(form.port, "8843");
-        assert_eq!(form.write_mode, "read-only");
+        assert!(form.permissions.is_empty(), "default is read-only");
         assert!(!form.enabled);
-        assert!(!form.allow_delete);
-        assert_eq!(form.to_settings().unwrap(), settings);
+        let parsed = form.to_settings().unwrap();
+        assert_eq!(parsed.permissions, Some(Vec::new()));
+        assert_eq!(parsed.effective_permissions(), McpPermissions::NONE);
+        let mut normalized_default = settings.clone();
+        normalized_default.normalize_permissions();
+        assert_eq!(parsed, normalized_default);
 
         form.enabled = true;
         form.bind_addr = " 0.0.0.0 ".into();
         form.port = " 9443 ".into();
-        form.write_mode = "create-only".into();
+        form.permissions = vec![McpPermission::Create];
         form.bearer_token = "  https_token  ".into();
         form.tls_cert_pem = " CERT ".into();
         form.tls_key_pem = " KEY ".into();
@@ -854,6 +891,11 @@ mod tests {
         assert!(parsed.enabled);
         assert_eq!(parsed.bind_addr, "0.0.0.0");
         assert_eq!(parsed.port, 9443);
+        assert_eq!(
+            parsed.effective_permissions(),
+            McpPermissions::new(true, false, false)
+        );
+        assert_eq!(parsed.permissions, Some(vec![McpPermission::Create]));
         assert_eq!(parsed.write_mode, McpWriteMode::CreateOnly);
         assert!(!parsed.write_enabled);
         assert!(!parsed.allow_delete);
@@ -864,6 +906,64 @@ mod tests {
         assert_eq!(parsed.tls_cert_path.as_deref(), Some("cert.pem"));
         assert_eq!(parsed.tls_key_path, None);
 
+        // Modify + delete without create is a valid independent selection;
+        // duplicates are removed and the canonical order is written.
+        form.permissions = vec![
+            McpPermission::Modify,
+            McpPermission::Delete,
+            McpPermission::Modify,
+        ];
+        let parsed = form.to_settings().unwrap();
+        assert_eq!(
+            parsed.effective_permissions(),
+            McpPermissions::new(false, true, true)
+        );
+        assert_eq!(
+            parsed.permissions,
+            Some(vec![McpPermission::Modify, McpPermission::Delete])
+        );
+        assert_eq!(parsed.write_mode, McpWriteMode::ReadOnly);
+        assert!(!parsed.write_enabled);
+        assert!(!parsed.allow_delete);
+        let https_roundtrip = HttpsForm::from_settings(&parsed);
+        assert_eq!(
+            https_roundtrip.permissions,
+            vec![McpPermission::Modify, McpPermission::Delete]
+        );
+        assert_eq!(https_roundtrip.to_settings().unwrap(), parsed);
+
+        // Legacy read-write + allow_delete keeps all capabilities after
+        // migration; a stale delete opt-in outside read-write stays dropped.
+        let legacy_all = HttpsSettings {
+            enabled: true,
+            write_mode: McpWriteMode::ReadWrite,
+            write_enabled: true,
+            allow_delete: true,
+            permissions: None,
+            ..HttpsSettings::default()
+        };
+        let migrated = HttpsForm::from_settings(&legacy_all).to_settings().unwrap();
+        assert_eq!(
+            migrated.effective_permissions(),
+            McpPermissions::new(true, true, true)
+        );
+        assert_eq!(migrated.permissions, Some(McpPermission::ALL.to_vec()));
+        assert!(migrated.write_enabled);
+        assert!(migrated.allow_delete);
+        let legacy_stale = HttpsSettings {
+            enabled: true,
+            write_mode: McpWriteMode::ReadOnly,
+            allow_delete: true,
+            permissions: None,
+            ..HttpsSettings::default()
+        };
+        let migrated = HttpsForm::from_settings(&legacy_stale)
+            .to_settings()
+            .unwrap();
+        assert_eq!(migrated.effective_permissions(), McpPermissions::NONE);
+        assert_eq!(migrated.permissions, Some(Vec::new()));
+        assert!(!migrated.allow_delete);
+
         for bad in ["", "abc", "70000", "-1", "0"] {
             form.port = bad.into();
             let err = form.to_settings().unwrap_err();
@@ -873,26 +973,50 @@ mod tests {
         form.bind_addr = " ".into();
         assert!(form.to_settings().is_err());
         form.bind_addr = "127.0.0.1".into();
-        form.allow_delete = true;
-        form.write_mode = "create-only".into();
-        let parsed = form.to_settings().unwrap();
-        assert!(!parsed.allow_delete, "create-only must clear allow_delete");
-        form.write_mode = "write-all".into();
-        let err = form.to_settings().unwrap_err();
-        assert!(err.contains("HTTPS 写权限"), "{err}");
-        form.write_mode = "read-write".into();
-        let parsed = form.to_settings().unwrap();
-        assert!(parsed.allow_delete, "read-write keeps the opt-in");
-        assert_eq!(parsed.write_mode, McpWriteMode::ReadWrite);
-        assert!(parsed.write_enabled);
-        let mut https_roundtrip = HttpsForm::from_settings(&parsed);
-        assert!(https_roundtrip.allow_delete);
-        assert_eq!(https_roundtrip.to_settings().unwrap(), parsed);
-        https_roundtrip.write_mode = "read-only".into();
-        assert!(!https_roundtrip.to_settings().unwrap().allow_delete);
+
         let generated = form.rotate_token();
         assert!(generated.starts_with("vein_"));
         assert_eq!(form.bearer_token, generated);
+    }
+
+    #[test]
+    fn endpoint_forms_replace_only_their_own_section() {
+        let base = DesktopSettings::default();
+
+        let mut http = HttpForm::from_settings(&base.http);
+        http.enabled = true;
+        http.bearer_token = "vein_http_form_token".into();
+        http.permissions = vec![McpPermission::Create, McpPermission::Delete];
+        let after_http = apply_http_form(&base, &http).unwrap();
+        assert_eq!(after_http.https, base.https);
+        assert_eq!(after_http.background, base.background);
+        assert_eq!(after_http.ui, base.ui);
+        assert_eq!(
+            after_http.http.effective_permissions(),
+            McpPermissions::new(true, false, true)
+        );
+        assert_eq!(
+            after_http.http.permissions,
+            Some(vec![McpPermission::Create, McpPermission::Delete])
+        );
+
+        let mut https = HttpsForm::from_settings(&after_http.https);
+        https.enabled = true;
+        https.permissions = vec![McpPermission::Modify];
+        https.tls_cert_pem = "CERT".into();
+        https.tls_key_pem = "KEY".into();
+        let after_https = apply_https_form(&after_http, &https).unwrap();
+        assert_eq!(after_https.http, after_http.http);
+        assert_eq!(after_https.background, base.background);
+        assert_eq!(after_https.ui, base.ui);
+        assert_eq!(
+            after_https.https.effective_permissions(),
+            McpPermissions::new(false, true, false)
+        );
+        assert_eq!(
+            after_https.https.permissions,
+            Some(vec![McpPermission::Modify])
+        );
     }
 
     #[test]
@@ -975,8 +1099,13 @@ mod tests {
         bg.in_app_notifications = true;
         let updated = apply_background_form(&base, &bg).unwrap();
         let saved = try_update_settings(&mut runtime, updated.clone()).unwrap();
-        assert_eq!(saved, updated);
-        assert_eq!(runtime.settings(), &updated);
+        // Persisting settings normalizes the legacy mirrors and materializes
+        // the authoritative permission lists.
+        let mut expected = updated;
+        expected.http.normalize_permissions();
+        expected.https.normalize_permissions();
+        assert_eq!(saved, expected);
+        assert_eq!(runtime.settings(), &expected);
         assert!(
             runtime.is_background_required(),
             "patrol/tray means background is required"
@@ -993,7 +1122,7 @@ mod tests {
         assert!(err.contains("HTTPS") || err.contains("TLS"), "{err}");
         assert_eq!(
             runtime.settings(),
-            &updated,
+            &saved,
             "old settings preserved after failure"
         );
         runtime.shutdown();
@@ -1111,13 +1240,15 @@ mod tests {
         assert!(format!("{form:?}").contains("<empty>"));
         form.enabled = true;
         form.bearer_token = secret.to_string();
+        form.permissions = vec![McpPermission::Create, McpPermission::Delete];
         let debug = format!("{form:?}");
         assert!(!debug.contains(secret), "secret leaked in Debug: {debug}");
         assert!(!debug.contains("SUPER_SECRET"), "{debug}");
         assert!(!debug.contains("PRIVATE_KEY_MATERIAL"), "{debug}");
         assert!(debug.contains("<redacted>"), "{debug}");
         assert!(debug.contains("HttpForm"), "{debug}");
-        assert!(debug.contains("allow_delete"), "{debug}");
+        assert!(debug.contains("permissions"), "{debug}");
+        assert!(debug.contains("Delete"), "{debug}");
         assert!(debug.contains("port") || debug.contains("bearer_token"));
 
         let mut https = HttpsForm::from_settings(&HttpsSettings::default());
@@ -1126,11 +1257,13 @@ mod tests {
         https.bearer_token = secret.to_string();
         https.tls_cert_pem = "PUBLIC CERT".to_string();
         https.tls_key_pem = "SECRET_PRIVATE_KEY_MATERIAL".to_string();
+        https.permissions = vec![McpPermission::Modify];
         let debug = format!("{https:?}");
         assert!(!debug.contains(secret), "secret leaked in Debug: {debug}");
         assert!(!debug.contains("SECRET_PRIVATE_KEY_MATERIAL"), "{debug}");
         assert!(debug.contains("<redacted>"), "{debug}");
         assert!(debug.contains("HttpsForm"), "{debug}");
-        assert!(debug.contains("allow_delete"), "{debug}");
+        assert!(debug.contains("permissions"), "{debug}");
+        assert!(debug.contains("Modify"), "{debug}");
     }
 }

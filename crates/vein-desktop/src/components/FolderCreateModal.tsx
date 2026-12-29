@@ -176,7 +176,7 @@ export function FolderCreateModal({ existingLabels, onClose, onCreate }: FolderC
           <p className="folder-create-error" id="newFolderError" role="alert" hidden={!error}>{error}</p>
           <div className="folder-create-actions">
             <button
-              className="page-action small"
+              className="page-action"
               id="newFolderCancel"
               type="button"
               disabled={busy}
@@ -185,7 +185,7 @@ export function FolderCreateModal({ existingLabels, onClose, onCreate }: FolderC
               取消
             </button>
             <button
-              className={`page-action small is-primary${busy ? " is-busy" : ""}`}
+              className={`page-action is-primary${busy ? " is-busy" : ""}`}
               id="newFolderConfirm"
               type="submit"
               disabled={!canSubmit}

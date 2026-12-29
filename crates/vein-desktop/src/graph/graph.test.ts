@@ -44,6 +44,7 @@ import {
 } from "./layout.ts";
 import { findGraphNodeByQuery, normalizeGraphSearchQuery } from "./search.ts";
 import { buildGraphPalette, mixRgb, parseCssColor } from "./palette.ts";
+import { brokenLinkTargets } from "../lib/review.ts";
 
 function note(id, title, tag, folder, blocks = [], backlinks = []) {
   return { id, title, tag, folder, updated: "", reviewRequired: false, blocks, backlinks };
@@ -133,6 +134,38 @@ test("graph contains only real notes plus unresolved targets — never synthetic
     assert.ok(pairs.has(left < right ? `${left}|${right}` : `${right}|${left}`), `${left} ↔ ${right}`);
   }
   assert.ok(dataset.realEdgeTypes.includes("块引用"));
+});
+
+test("id-bound wikilinks resolve in graph and review even when titles collide", () => {
+  const idA = "01ARZ3NDEKTSV4RRFFQ69G5FAA";
+  const idB = "01ARZ3NDEKTSV4RRFFQ69G5FAB";
+  const idMissing = "01ARZ3NDEKTSV4RRFFQ69G5FAC";
+  const notes = {
+    source: note("source", "来源", "设计原则", "principles", [
+      {
+        type: "p",
+        id: "p-id",
+        html:
+          `<a class="wikilink" data-link="id:${idA}">显示文字</a>` +
+          ` <a class="wikilink" data-link="id:${idA}.md#小节">带后缀</a>` +
+          ` <a class="wikilink" data-link="id:${idMissing}">缺失</a>` +
+          ` <a class="wikilink" data-link="重名目标#小节">旧式标题</a>`,
+      },
+    ]),
+    [idA]: note(idA, "重名目标", "设计原则", "principles"),
+    [idB]: note(idB, "另一篇", "项目", "projects"),
+    other: note("other", "重名目标", "项目", "projects"),
+  };
+  const dataset = buildGraphDataset(notes);
+  const broken = dataset.nodes.filter((node) => node.broken);
+  assert.equal(dataset.brokenCount, 1);
+  assert.equal(broken.length, 1);
+  assert.equal(broken[0].title, `id:${idMissing}`, "only the missing id is unresolved");
+  assert.ok(!broken.some((node) => node.title === "id:"), "no truncated id target");
+  assert.ok(pairSet(dataset).has("来源|重名目标"), "id link resolves to the intended duplicate-title note");
+  assert.equal(dataset.realEdgeTypes.filter((type) => type.includes("未解析")).length, 1);
+  assert.deepEqual(brokenLinkTargets(notes.source, notes), [`id:${idMissing}`]);
+  assert.ok((dataset.nodes.find((node) => node.noteId === idA)?.degree ?? 0) >= 1);
 });
 
 test("archived real notes are included once, marked archived/non-openable, and resolve their backlinks", () => {

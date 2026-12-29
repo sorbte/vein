@@ -208,7 +208,8 @@ export default function OnboardingApp() {
                     <code className="onboarding-path-text">{path}</code>
                     <span className="onboarding-unavailable-tag">无法访问</span>
                     <button
-                      className="onboarding-button outline small"
+                      className="onboarding-button outline"
+                      data-size="small"
                       type="button"
                       disabled={busy || picking}
                       onClick={() => void chooseFolder()}
@@ -247,7 +248,8 @@ export default function OnboardingApp() {
                       </span>
                       <code className="onboarding-path-text">{path}</code>
                       <button
-                        className="onboarding-button outline small"
+                        className="onboarding-button outline"
+                        data-size="small"
                         type="button"
                         disabled={busy || picking}
                         onClick={() => void chooseFolder()}
@@ -339,6 +341,7 @@ export default function OnboardingApp() {
               )}
               <button
                 className="onboarding-button primary"
+                data-size="large"
                 type="button"
                 disabled={primaryDisabled}
                 aria-busy={busy}

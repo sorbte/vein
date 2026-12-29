@@ -10,7 +10,7 @@
 
 ## 安装方式
 
-**方式一：MCP 提示词 `/skill`（无需安装文件）**。服务端在 `initialize` 中声明 `prompts` 能力，提供 `skill` 提示词；客户端支持 MCP prompts 时通常显示为 `/skill` 或 `/mcp__vein__skill`。调用后服务端返回与下方 `SKILL.md` 一致的正文（另加“本次任务”），并可附带具体任务文本。提示词由服务端随连接提供，不写入 vault，也不受写权限模式限制。
+**方式一：MCP 提示词 `/skill`（无需安装文件）**。服务端在 `initialize` 中声明 `prompts` 能力，提供 `skill` 提示词；客户端支持 MCP prompts 时通常显示为 `/skill` 或 `/mcp__vein__skill`。调用后服务端返回与下方 `SKILL.md` 一致的正文（另加“本次任务”），并可附带具体任务文本。提示词由服务端随连接提供，不写入 vault，也不受 MCP 写权限限制。
 
 **方式二：安装可移植 skill 文件**。把 `vein-knowledge/` 整个目录复制到客户端支持的 skills 目录（目录名保持 `vein-knowledge`，其中 `SKILL.md` 的 YAML frontmatter 包含 `name` 与 `description`）。不同客户端的 skills 位置不同（如项目级 `.claude/skills/`、用户级 `~/.claude/skills/` 或其他客户端文档指定的目录），本仓库不假定唯一的安装路径；按你使用的客户端文档放置即可。需要纯规则文件的客户端也可直接引用 `SKILL.md` 正文。
 
@@ -27,4 +27,4 @@
 
 Skill 把这些规则变成固定的“先搜 → 去重/合并 → 写高权重元数据 → 核实/信任 → 精确链接 → 搜索自测”流程。服务端的 `initialize.instructions` 仍是所有 MCP 客户端都应遵守的基础安全/行为规则；Skill 是在其上的入库与链接工作流，不会绕过任何权限或 revision 检查。
 
-Skill 假设客户端被授予完成该工作流所需的 MCP 写权限：HTTP/HTTPS 默认只读，`create-only` 模式也不能执行后续的核实/信任/更新。永久删除是独立能力，默认关闭，仅在端点处于 `read-write` 且显式开启 `allow_delete`（允许删除）时可用；Skill 的删除流程（仅当用户明确要求时）要求先调用只读的 `vein_delete_preview`、向用户展示固定确认卡并等待下一条明确确认，再带 `preview_token` 调用 `vein_delete`，并明确说明该令牌只校验预览与版本、不代表人工同意。遇到权限不足时它会要求 AI 停下并说明所需的最小权限，不会建议改用 CLI 写入或直接改文件来绕过；具体模式、预览令牌与回执/错误契约见 [`docs/MCP_CLIENT_SETUP.md`](../docs/MCP_CLIENT_SETUP.md)。
+Skill 假设客户端被授予完成该工作流所需的 MCP 写权限：HTTP/HTTPS 默认只读；「创建」「修改」「删除」是互相独立的权限，仅开启「创建」时可以新建，但不能执行后续的核实、信任或更新。永久删除由独立的「删除」权限控制，默认关闭，桌面端在写权限多选中单独勾选「删除」即可，无需开启其他权限；Skill 的删除流程（仅当用户明确要求时）要求先调用只读的 `vein_delete_preview`、向用户展示固定确认卡并等待下一条明确确认，再带 `preview_token` 调用 `vein_delete`，并明确说明该令牌只校验预览与版本、不代表人工同意。遇到权限不足时它会要求 AI 停下并说明所需的最小权限，不会建议改用 CLI 写入或直接改文件来绕过；具体权限、预览令牌与回执/错误契约见 [`docs/MCP_CLIENT_SETUP.md`](../docs/MCP_CLIENT_SETUP.md)。

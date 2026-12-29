@@ -6,7 +6,7 @@ use std::str::FromStr;
 use chrono::NaiveDate;
 use clap::{ArgAction, Parser, Subcommand, ValueEnum};
 use serde::Serialize;
-use vein_core::config::{McpWriteMode, ReviewPolicy};
+use vein_core::config::{McpPermission, McpPermissions, McpWriteMode, ReviewPolicy};
 use vein_core::doctor::run_doctor;
 use vein_core::model::{
     Actor, CreateInput, MoveInput, NoteKind, NoteOrigin, NoteStatus, Patch, TrustInput,
@@ -103,7 +103,9 @@ enum Command {
         #[arg(long)]
         origin: Option<String>,
     },
-    /// Update specific fields of a note using expected_revision.
+    /// Update specific fields of a note using expected_revision. Changing the
+    /// title without --aliases preserves the old title as an alias unless the
+    /// name is already claimed by another note.
     Update {
         id: String,
         #[arg(long)]
@@ -245,16 +247,25 @@ enum LeaseAction {
 enum ConfigCommand {
     /// Print the resolved vault configuration.
     Get,
-    /// Explicitly enable/disable stdio MCP and set its write mode.
+    /// Explicitly enable/disable stdio MCP and set its independent permissions.
     SetStdio {
         #[arg(long, action = ArgAction::Set)]
         enabled: bool,
-        /// Omit to keep the currently configured mode (default read-write).
+        /// Legacy preset applied before explicit permission flags:
+        /// read-only clears all three, create-only grants only create, and
+        /// read-write grants create + modify while preserving delete.
+        /// Omit to keep the currently configured permissions.
         #[arg(long)]
         mode: Option<String>,
-        /// Explicitly allow or forbid permanent deletion (requires read-write
-        /// mode). Omit to keep the current value unless the mode leaves
-        /// read-write, which clears it.
+        /// Independently allow or forbid creating notes.
+        #[arg(long, action = ArgAction::Set)]
+        allow_create: Option<bool>,
+        /// Independently allow or forbid updating, verifying, trusting, moving
+        /// and leasing existing notes.
+        #[arg(long, action = ArgAction::Set)]
+        allow_modify: Option<bool>,
+        /// Independently allow or forbid permanent deletion. Omit to keep the
+        /// current value unless --mode cleared it.
         #[arg(long, action = ArgAction::Set)]
         allow_delete: Option<bool>,
     },
@@ -628,18 +639,35 @@ fn run(cli: Cli) -> Result<(), CoreError> {
             ConfigCommand::SetStdio {
                 enabled,
                 mode,
+                allow_create,
+                allow_modify,
                 allow_delete,
             } => {
                 let mut note = NoteService::open_system(&vault, cache_override)?;
-                let mode = match mode {
-                    Some(mode) => Some(McpWriteMode::parse(mode.trim()).ok_or_else(|| {
+                let current = note.config.mcp.stdio.effective_permissions();
+                let mut permissions = current;
+                if let Some(mode) = mode {
+                    let mode = McpWriteMode::parse(mode.trim()).ok_or_else(|| {
                         CoreError::invalid_input(format!(
                             "invalid stdio mode `{mode}`; expected read-only, create-only or read-write"
                         ))
-                    })?),
-                    None => None,
-                };
-                let config = note.set_stdio_config(enabled, mode, allow_delete)?;
+                    })?;
+                    permissions = match mode {
+                        McpWriteMode::ReadOnly => McpPermissions::NONE,
+                        McpWriteMode::CreateOnly => McpPermissions::new(true, false, false),
+                        McpWriteMode::ReadWrite => McpPermissions::new(true, true, current.delete),
+                    };
+                }
+                for (permission, value) in [
+                    (McpPermission::Create, allow_create),
+                    (McpPermission::Modify, allow_modify),
+                    (McpPermission::Delete, allow_delete),
+                ] {
+                    if let Some(value) = value {
+                        permissions.set(permission, value);
+                    }
+                }
+                let config = note.set_stdio_config(enabled, permissions)?;
                 print_json(&config)
             }
         },
@@ -673,10 +701,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                     "stdio MCP is disabled for this vault; enable it explicitly with `vein config set-stdio --enabled true`",
                 ));
             }
-            let access = vein_mcp::McpAccess::new(
-                note.config.mcp.stdio.mode,
-                note.config.mcp.stdio.delete_allowed(),
-            );
+            let access = vein_mcp::McpAccess::new(note.config.mcp.stdio.effective_permissions());
             let stdin = std::io::stdin();
             let stdout = std::io::stdout();
             vein_mcp::serve_stdio(&note, access, stdin.lock(), stdout.lock())

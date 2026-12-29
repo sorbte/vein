@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use vein_core::NoteService;
-use vein_core::config::McpWriteMode;
+use vein_core::config::McpPermissions;
 use vein_mcp::http::{HttpServerConfig, HttpServerHandle, HttpTlsConfig};
 
 use crate::error::{Result, RuntimeError};
@@ -60,8 +60,7 @@ impl HttpRuntimeStatus {
 struct EndpointLaunchSpec {
     bind_addr: String,
     port: u16,
-    write_mode: McpWriteMode,
-    allow_delete: bool,
+    permissions: McpPermissions,
     bearer_token: Option<String>,
 }
 
@@ -70,20 +69,13 @@ impl std::fmt::Debug for EndpointLaunchSpec {
         f.debug_struct("EndpointLaunchSpec")
             .field("bind_addr", &self.bind_addr)
             .field("port", &self.port)
-            .field("write_mode", &self.write_mode)
-            .field("allow_delete", &self.allow_delete)
+            .field("permissions", &self.permissions)
             .field(
                 "bearer_token",
                 &self.bearer_token.as_ref().map(|_| "<redacted>"),
             )
             .finish()
     }
-}
-
-/// Permanent deletion is only effective in `ReadWrite` mode. Callers that
-/// bypass settings normalization still get the effective (fail-closed) value.
-fn effective_allow_delete(write_mode: McpWriteMode, allow_delete: bool) -> bool {
-    write_mode == McpWriteMode::ReadWrite && allow_delete
 }
 
 #[derive(Clone, PartialEq, Eq, Default)]
@@ -127,8 +119,7 @@ impl HttpLaunchSpec {
         let http_spec = http.enabled.then(|| EndpointLaunchSpec {
             bind_addr: http.bind_addr.trim().to_string(),
             port: http.port,
-            write_mode: http.write_mode,
-            allow_delete: effective_allow_delete(http.write_mode, http.allow_delete),
+            permissions: http.effective_permissions(),
             bearer_token: http.bearer_token.clone(),
         });
         let https_spec = https.enabled.then(|| {
@@ -136,8 +127,7 @@ impl HttpLaunchSpec {
                 EndpointLaunchSpec {
                     bind_addr: https.bind_addr.trim().to_string(),
                     port: https.port,
-                    write_mode: https.write_mode,
-                    allow_delete: effective_allow_delete(https.write_mode, https.allow_delete),
+                    permissions: https.effective_permissions(),
                     bearer_token: https.bearer_token.clone(),
                 },
                 TlsLaunchSpec {
@@ -197,8 +187,7 @@ pub(crate) fn http_server_config(settings: &HttpSettings) -> HttpServerConfig {
     HttpServerConfig {
         bind_addr: settings.bind_addr.trim().to_string(),
         port: settings.port,
-        write_mode: settings.write_mode,
-        allow_delete: effective_allow_delete(settings.write_mode, settings.allow_delete),
+        permissions: settings.effective_permissions(),
         bearer_token: settings.bearer_token.clone().unwrap_or_default(),
         tls: None,
     }
@@ -215,8 +204,7 @@ pub(crate) fn https_server_config(settings: &HttpsSettings) -> Result<HttpServer
     Ok(HttpServerConfig {
         bind_addr: settings.bind_addr.trim().to_string(),
         port: settings.port,
-        write_mode: settings.write_mode,
-        allow_delete: effective_allow_delete(settings.write_mode, settings.allow_delete),
+        permissions: settings.effective_permissions(),
         bearer_token: settings.bearer_token.clone().unwrap_or_default(),
         tls,
     })
@@ -394,6 +382,7 @@ mod tests {
     use crate::settings::{
         validate_http_endpoints, validate_http_settings, validate_https_settings,
     };
+    use vein_core::config::McpWriteMode;
 
     fn http_only(port: u16) -> HttpSettings {
         HttpSettings {
@@ -420,44 +409,72 @@ mod tests {
     }
 
     #[test]
-    fn http_config_maps_endpoint_fields_and_three_state_modes() {
+    fn http_config_maps_endpoint_fields_and_independent_permissions() {
         let mut settings = http_only(0);
         let config = http_server_config(&settings);
         assert_eq!(config.bind_addr, "127.0.0.1");
         assert_eq!(config.port, 0);
-        assert_eq!(config.write_mode, McpWriteMode::ReadOnly);
-        assert!(!config.allow_delete);
+        assert_eq!(config.permissions, McpPermissions::NONE);
         assert_eq!(config.bearer_token, "http-token");
         assert!(config.tls.is_none());
-        for mode in [
-            McpWriteMode::ReadOnly,
-            McpWriteMode::CreateOnly,
-            McpWriteMode::ReadWrite,
+
+        // Legacy files without an explicit list migrate fail-closed from the
+        // old tier; a stale delete opt-in outside read-write stays ignored.
+        for (mode, allow_delete, expected) in [
+            (McpWriteMode::ReadOnly, false, McpPermissions::NONE),
+            (McpWriteMode::ReadOnly, true, McpPermissions::NONE),
+            (
+                McpWriteMode::CreateOnly,
+                false,
+                McpPermissions::new(true, false, false),
+            ),
+            (
+                McpWriteMode::CreateOnly,
+                true,
+                McpPermissions::new(true, false, false),
+            ),
+            (
+                McpWriteMode::ReadWrite,
+                false,
+                McpPermissions::new(true, true, false),
+            ),
+            (
+                McpWriteMode::ReadWrite,
+                true,
+                McpPermissions::new(true, true, true),
+            ),
         ] {
+            settings.permissions = None;
             settings.write_mode = mode;
+            settings.allow_delete = allow_delete;
             let config = http_server_config(&settings);
-            assert_eq!(config.write_mode, mode);
-            assert!(!config.allow_delete);
+            assert_eq!(
+                config.permissions, expected,
+                "{mode:?}, allow_delete={allow_delete}"
+            );
             assert!(config.tls.is_none());
         }
-        // allow_delete is passed through only in read-write mode; stale values
-        // outside read-write fail closed even when callers skip normalization.
-        settings.allow_delete = true;
+
+        // Explicit independent permissions are authoritative even when the
+        // legacy mirrors are stale.
+        settings.set_permissions(McpPermissions::new(false, true, false));
         settings.write_mode = McpWriteMode::ReadWrite;
+        settings.allow_delete = true;
         let config = http_server_config(&settings);
-        assert!(config.allow_delete);
-        for mode in [McpWriteMode::ReadOnly, McpWriteMode::CreateOnly] {
-            settings.write_mode = mode;
-            let config = http_server_config(&settings);
-            assert!(!config.allow_delete, "{mode:?}");
-        }
+        assert_eq!(config.permissions, McpPermissions::new(false, true, false));
+        settings.set_permissions(McpPermissions::new(false, false, true));
+        settings.write_mode = McpWriteMode::CreateOnly;
+        settings.allow_delete = true;
+        let config = http_server_config(&settings);
+        assert_eq!(config.permissions, McpPermissions::new(false, false, true));
+
         settings.write_mode = McpWriteMode::ReadWrite;
         settings.bind_addr = " 127.0.0.1 ".into();
         settings.port = 8800;
         let config = http_server_config(&settings);
         assert_eq!(config.bind_addr, "127.0.0.1");
         assert_eq!(config.port, 8800);
-        assert!(config.allow_delete);
+        assert_eq!(config.permissions, McpPermissions::new(false, false, true));
     }
 
     #[test]
@@ -469,8 +486,7 @@ mod tests {
         let config = https_server_config(&settings).unwrap();
         assert_eq!(config.bind_addr, "0.0.0.0");
         assert_eq!(config.port, 8844);
-        assert_eq!(config.write_mode, McpWriteMode::CreateOnly);
-        assert!(!config.allow_delete);
+        assert_eq!(config.permissions, McpPermissions::new(true, false, false));
         assert_eq!(config.bearer_token, "https-token");
         let tls = config.tls.expect("tls configured");
         assert!(String::from_utf8_lossy(&tls.cert_pem).contains("CERT"));
@@ -479,10 +495,25 @@ mod tests {
         settings.write_mode = McpWriteMode::ReadWrite;
         settings.allow_delete = true;
         let config = https_server_config(&settings).unwrap();
-        assert!(config.allow_delete);
+        assert_eq!(config.permissions, McpPermissions::new(true, true, true));
         settings.write_mode = McpWriteMode::CreateOnly;
         let config = https_server_config(&settings).unwrap();
-        assert!(!config.allow_delete, "stale opt-in must fail closed");
+        assert_eq!(
+            config.permissions,
+            McpPermissions::new(true, false, false),
+            "stale opt-in must fail closed outside legacy read-write"
+        );
+
+        // Explicit independent permissions win over stale mirrors.
+        settings.set_permissions(McpPermissions::new(false, true, false));
+        settings.write_mode = McpWriteMode::ReadWrite;
+        settings.allow_delete = true;
+        let config = https_server_config(&settings).unwrap();
+        assert_eq!(config.permissions, McpPermissions::new(false, true, false));
+        settings.set_permissions(McpPermissions::new(false, false, true));
+        settings.write_mode = McpWriteMode::CreateOnly;
+        let config = https_server_config(&settings).unwrap();
+        assert_eq!(config.permissions, McpPermissions::new(false, false, true));
 
         let mut missing = https_only(8844);
         missing.tls_cert_pem = None;
@@ -605,7 +636,8 @@ mod tests {
 
     #[test]
     fn launch_spec_detects_changes_per_endpoint_and_ignores_disabled_fields() {
-        let http = http_only(8790);
+        let mut http = http_only(8790);
+        http.set_permissions(McpPermissions::new(true, false, false));
         let https = HttpsSettings::default();
         let base = HttpLaunchSpec::from_settings(&http, &https);
         let same = HttpSettings {
@@ -614,35 +646,38 @@ mod tests {
         };
         assert_eq!(base, HttpLaunchSpec::from_settings(&same, &https));
 
-        // Disabled endpoint fields do not take part in the launch spec.
-        let disabled_https = HttpsSettings {
+        // Disabled endpoint fields (including independent permissions) do not
+        // take part in the launch spec.
+        let mut disabled_https = HttpsSettings {
             port: 9999,
             bearer_token: Some("disabled-token".into()),
             tls_cert_pem: Some("disabled-cert".into()),
-            allow_delete: true,
             ..https.clone()
         };
+        disabled_https.set_permissions(McpPermissions::new(true, true, true));
         assert_eq!(base, HttpLaunchSpec::from_settings(&http, &disabled_https));
-        let disabled_http = HttpSettings {
+        let mut disabled_http = HttpSettings {
             enabled: false,
             bearer_token: Some("disabled-token".into()),
             ..http.clone()
         };
+        disabled_http.set_permissions(McpPermissions::NONE);
         assert_ne!(base, HttpLaunchSpec::from_settings(&disabled_http, &https));
-        let disabled_http_other = HttpSettings {
+        let mut disabled_http_other = HttpSettings {
             enabled: false,
             bind_addr: "localhost".into(),
             port: 9999,
-            write_mode: McpWriteMode::ReadWrite,
-            allow_delete: true,
+            bearer_token: Some("disabled-token".into()),
             ..http.clone()
         };
+        disabled_http_other.set_permissions(McpPermissions::new(true, true, true));
         assert_eq!(
             HttpLaunchSpec::from_settings(&disabled_http, &https),
             HttpLaunchSpec::from_settings(&disabled_http_other, &https)
         );
 
-        // HTTP changes: token, mode, port, bind and enable switch.
+        // HTTP changes: token, any independent permission, port, bind and
+        // enable switch.
         let http_changed = |configure: &dyn Fn(&mut HttpSettings)| {
             let mut candidate = http.clone();
             configure(&mut candidate);
@@ -652,24 +687,40 @@ mod tests {
             base,
             http_changed(&|s| s.bearer_token = Some("rotated".into()))
         );
-        assert_ne!(
-            base,
-            http_changed(&|s| s.write_mode = McpWriteMode::CreateOnly)
-        );
+        for permissions in [
+            McpPermissions::NONE,
+            McpPermissions::new(false, true, false),
+            McpPermissions::new(false, false, true),
+            McpPermissions::new(true, true, false),
+            McpPermissions::new(true, false, true),
+            McpPermissions::new(false, true, true),
+            McpPermissions::new(true, true, true),
+        ] {
+            let mut candidate = http.clone();
+            candidate.set_permissions(permissions);
+            assert_ne!(
+                base,
+                HttpLaunchSpec::from_settings(&candidate, &https),
+                "HTTP permission set {permissions:?}"
+            );
+        }
+        {
+            let mut candidate = http.clone();
+            candidate.set_permissions(McpPermissions::new(true, false, false));
+            assert_eq!(base, HttpLaunchSpec::from_settings(&candidate, &https));
+        }
         assert_ne!(base, http_changed(&|s| s.port = 8791));
         assert_ne!(base, http_changed(&|s| s.bind_addr = "localhost".into()));
         assert_ne!(base, http_changed(&|s| s.enabled = false));
-        // Toggling allow_delete in read-write mode must restart the endpoint.
+        // Turning create off while modify and delete stay on must restart.
         assert_ne!(
-            http_changed(&|s| s.write_mode = McpWriteMode::ReadWrite),
-            http_changed(&|s| {
-                s.write_mode = McpWriteMode::ReadWrite;
-                s.allow_delete = true;
-            })
+            http_changed(&|s| s.set_permissions(McpPermissions::new(true, true, true))),
+            http_changed(&|s| s.set_permissions(McpPermissions::new(false, true, true)))
         );
 
         // Enabling HTTPS changes the spec; its fields and TLS material matter.
-        let https_on = https_only(8844);
+        let mut https_on = https_only(8844);
+        https_on.set_permissions(McpPermissions::new(true, false, false));
         let with_https = HttpLaunchSpec::from_settings(&http, &https_on);
         assert_ne!(base, with_https);
         assert_eq!(
@@ -691,10 +742,23 @@ mod tests {
             with_https,
             https_changed(&|s| s.bearer_token = Some("https-rotated".into()))
         );
-        assert_ne!(
-            with_https,
-            https_changed(&|s| s.write_mode = McpWriteMode::ReadWrite)
-        );
+        for permissions in [
+            McpPermissions::NONE,
+            McpPermissions::new(false, true, false),
+            McpPermissions::new(false, false, true),
+            McpPermissions::new(true, true, false),
+            McpPermissions::new(true, false, true),
+            McpPermissions::new(false, true, true),
+            McpPermissions::new(true, true, true),
+        ] {
+            let mut candidate = https_on.clone();
+            candidate.set_permissions(permissions);
+            assert_ne!(
+                with_https,
+                HttpLaunchSpec::from_settings(&http, &candidate),
+                "HTTPS permission set {permissions:?}"
+            );
+        }
         assert_ne!(with_https, https_changed(&|s| s.port = 8845));
         assert_ne!(
             with_https,
@@ -707,11 +771,8 @@ mod tests {
         assert_ne!(with_https, https_changed(&|s| s.tls_key_pem = None));
         assert_ne!(with_https, https_changed(&|s| s.enabled = false));
         assert_ne!(
-            https_changed(&|s| s.write_mode = McpWriteMode::ReadWrite),
-            https_changed(&|s| {
-                s.write_mode = McpWriteMode::ReadWrite;
-                s.allow_delete = true;
-            })
+            https_changed(&|s| s.set_permissions(McpPermissions::new(true, true, true))),
+            https_changed(&|s| s.set_permissions(McpPermissions::new(false, true, true)))
         );
 
         // Launch spec Debug never prints tokens or private keys.

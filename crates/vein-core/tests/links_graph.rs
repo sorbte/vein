@@ -1,5 +1,6 @@
 use vein_core::links::{
     DiagnosticKind, LinkKind, build_link_graph, build_source_doc, extract_links, heading_slug,
+    note_id_from_link_target,
 };
 use vein_core::links_store::{
     apply_replacements, backlinks_for, move_replacements_for_source, wikilink_move_replacement,
@@ -7,6 +8,7 @@ use vein_core::links_store::{
 
 const ID_A: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAA";
 const ID_B: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAB";
+const MISSING_ID: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 
 fn target_a_body() -> &'static str {
     "# Heading One\n\nSome paragraph text with anchor. ^blk-1\n"
@@ -442,4 +444,335 @@ fn extract_links_skips_code_and_tracks_exact_target_spans() {
     );
     assert_eq!(links[1].anchor.as_deref(), Some("^blk"));
     assert_eq!(links[1].alias.as_deref(), Some("alias"));
+}
+
+#[test]
+fn identity_bound_wikilinks_follow_the_ulid_not_the_title_or_path() {
+    let source_body = "\
+[[id:01ARZ3NDEKTSV4RRFFQ69G5FAA|旧标题]]
+[[id:01arz3ndektsv4rrffq69g5faa#Heading One|小写身份]]
+![[id:01ARZ3NDEKTSV4RRFFQ69G5FAA]]
+[[id:01ARZ3NDEKTSV4RRFFQ69G5FAV|已删除]]
+[[id:not-a-ulid]]
+";
+    let source = build_source_doc(
+        "notes/source.md",
+        Some(ID_B.into()),
+        "Source",
+        &[],
+        source_body,
+        false,
+    );
+    let target = build_source_doc(
+        "notes/old.md",
+        Some(ID_A.into()),
+        "旧标题",
+        &[],
+        "# Heading One\n\nsection text\n",
+        false,
+    );
+    let weird_title = build_source_doc(
+        "notes/weird.md",
+        Some("01ARZ3NDEKTSV4RRFFQ69G5FAK".into()),
+        "id:not-a-ulid",
+        &[],
+        "malformed suffix stays a legacy title target\n",
+        false,
+    );
+    let graph = build_link_graph(&[source.clone(), target.clone(), weird_title.clone()]);
+    let source_links: Vec<_> = graph
+        .links
+        .iter()
+        .filter(|link| link.source_path == "notes/source.md")
+        .collect();
+    assert_eq!(source_links.len(), 5);
+    assert!(source_links[0].resolved);
+    assert_eq!(source_links[0].target_path.as_deref(), Some("notes/old.md"));
+    assert!(source_links[1].resolved);
+    assert_eq!(
+        source_links[1].target_heading.as_deref(),
+        Some("Heading One")
+    );
+    assert!(source_links[2].resolved);
+    assert_eq!(source_links[2].kind, LinkKind::Embed);
+    assert!(source_links[3].missing_target);
+    assert!(!source_links[3].resolved);
+    assert!(
+        source_links[4].resolved,
+        "malformed id stays a title target"
+    );
+    assert_eq!(
+        source_links[4].target_path.as_deref(),
+        Some("notes/weird.md")
+    );
+    assert_eq!(graph.backlinks("notes/old.md", None).len(), 3);
+
+    // Renaming both the title (including a slash) and the path keeps every
+    // identity-bound link resolved, while a legacy title link breaks.
+    let mut retitled = target.clone();
+    retitled.path = "archive/renamed.md".into();
+    retitled.title = "CRM 通话记录/录音年度分表".into();
+    let mut legacy_source = source.clone();
+    legacy_source.links.push(
+        extract_links("[[旧标题]]")
+            .into_iter()
+            .next()
+            .expect("legacy wiki link"),
+    );
+    let graph = build_link_graph(&[legacy_source, retitled, weird_title]);
+    assert_eq!(graph.backlinks("archive/renamed.md", None).len(), 3);
+    let source_links: Vec<_> = graph
+        .links
+        .iter()
+        .filter(|link| link.source_path == "notes/source.md")
+        .collect();
+    assert!(
+        source_links
+            .iter()
+            .any(|link| link.target_note == "旧标题" && !link.resolved && link.missing_target)
+    );
+
+    assert_eq!(
+        note_id_from_link_target("id:01arz3ndektsv4rrffq69g5faa"),
+        Some(ID_A.to_string())
+    );
+    assert_eq!(
+        note_id_from_link_target("id:01ARZ3NDEKTSV4RRFFQ69G5FAA.md"),
+        Some(ID_A.to_string())
+    );
+    assert_eq!(
+        note_id_from_link_target("id:01ARZ3NDEKTSV4RRFFQ69G5FAA.MD"),
+        Some(ID_A.to_string())
+    );
+    assert_eq!(note_id_from_link_target("id:not-a-ulid"), None);
+    assert_eq!(
+        note_id_from_link_target("id:80000000000000000000000000"),
+        None,
+        "overflowing ULID high bits must not alias onto a valid id"
+    );
+    assert_eq!(
+        note_id_from_link_target("id:01ARZ3NDEKTSV4RRFFQ69G5FA"),
+        None
+    );
+    assert_eq!(note_id_from_link_target(ID_A), None);
+}
+
+#[test]
+fn invalid_ulids_never_alias_onto_the_zero_ulid() {
+    let zero = "00000000000000000000000000";
+    let graph = build_link_graph(&[
+        build_source_doc(
+            "notes/source.md",
+            Some(ID_B.into()),
+            "来源",
+            &[],
+            "[[id:80000000000000000000000000]]\n",
+            false,
+        ),
+        build_source_doc(
+            "notes/zero.md",
+            Some(zero.into()),
+            "零号",
+            &[],
+            "zero\n",
+            false,
+        ),
+    ]);
+    let link = graph
+        .links
+        .iter()
+        .find(|link| link.source_path == "notes/source.md")
+        .unwrap();
+    assert!(link.missing_target && !link.resolved, "{link:#?}");
+    assert!(graph.backlinks("notes/zero.md", None).is_empty());
+}
+
+#[test]
+fn identity_bound_wikilinks_refuse_duplicate_ids_and_never_fall_back_to_a_title() {
+    let source = build_source_doc(
+        "notes/source.md",
+        Some(ID_B.into()),
+        "Source",
+        &[],
+        "[[id:01ARZ3NDEKTSV4RRFFQ69G5FAA|重名目标]]\n[[id:01ARZ3NDEKTSV4RRFFQ69G5FAV|缺失身份]]\n",
+        false,
+    );
+    let first = build_source_doc(
+        "notes/first.md",
+        Some(ID_A.into()),
+        "id:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        &[],
+        "first\n",
+        false,
+    );
+    let second = build_source_doc(
+        "notes/second.md",
+        Some(ID_A.into()),
+        "id:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        &[],
+        "second\n",
+        false,
+    );
+    let graph = build_link_graph(&[source, first, second]);
+    let ambiguous = graph
+        .links
+        .iter()
+        .find(|link| link.target_note == format!("id:{ID_A}"))
+        .expect("identity link");
+    assert!(ambiguous.ambiguous);
+    assert!(!ambiguous.resolved);
+    assert_eq!(
+        ambiguous.candidates,
+        vec!["notes/first.md", "notes/second.md"]
+    );
+    let missing = graph
+        .links
+        .iter()
+        .find(|link| link.target_note == format!("id:{MISSING_ID}"))
+        .expect("missing identity link");
+    assert!(missing.missing_target);
+    assert!(
+        !missing.resolved,
+        "a missing id must not resolve by a note titled like the marker"
+    );
+    assert!(graph.backlinks("notes/first.md", None).is_empty());
+    assert!(graph.backlinks("notes/second.md", None).is_empty());
+    assert!(graph.diagnostics.iter().any(|diagnostic| {
+        diagnostic.kind == DiagnosticKind::AmbiguousLink
+            && diagnostic.raw.as_deref() == Some("[[id:01ARZ3NDEKTSV4RRFFQ69G5FAA|重名目标]]")
+    }));
+}
+
+#[test]
+fn move_keeps_identity_bound_links_verbatim_and_rewrites_legacy_links() {
+    let body = "[[id:01ARZ3NDEKTSV4RRFFQ69G5FAA|Alpha]]\n![[id:01ARZ3NDEKTSV4RRFFQ69G5FAA#^blk-1]]\n[[id:01ARZ3NDEKTSV4RRFFQ69G5FAA.md|带后缀]]\n![[id:01ARZ3NDEKTSV4RRFFQ69G5FAA.MD#^blk-1]]\n[[Alpha]]\n[std](a.md)\n";
+    let graph = build_link_graph(&[
+        build_source_doc(
+            "notes/a.md",
+            Some(ID_A.into()),
+            "Alpha",
+            &[],
+            target_a_body(),
+            false,
+        ),
+        build_source_doc("notes/b.md", Some(ID_B.into()), "Beta", &[], body, false),
+    ]);
+    let replacements =
+        move_replacements_for_source(&graph, "notes/b.md", "notes/a.md", "archive/renamed.md");
+    assert_eq!(replacements.len(), 2, "{replacements:?}");
+    let rewritten = apply_replacements(body, replacements).unwrap();
+    assert!(rewritten.contains("[[id:01ARZ3NDEKTSV4RRFFQ69G5FAA|Alpha]]"));
+    assert!(rewritten.contains("![[id:01ARZ3NDEKTSV4RRFFQ69G5FAA#^blk-1]]"));
+    assert!(rewritten.contains("[[id:01ARZ3NDEKTSV4RRFFQ69G5FAA.md|带后缀]]"));
+    assert!(rewritten.contains("![[id:01ARZ3NDEKTSV4RRFFQ69G5FAA.MD#^blk-1]]"));
+    assert!(rewritten.contains("[[renamed]]"));
+    assert!(rewritten.contains("[std](../archive/renamed.md)"));
+
+    let identity = graph
+        .links
+        .iter()
+        .find(|link| link.target_note == format!("id:{ID_A}"))
+        .unwrap();
+    assert_eq!(
+        wikilink_move_replacement(identity, "archive/renamed.md"),
+        format!("id:{ID_A}")
+    );
+    let suffixed = graph
+        .links
+        .iter()
+        .find(|link| link.target_note == format!("id:{ID_A}.md"))
+        .unwrap();
+    assert!(suffixed.resolved);
+    assert_eq!(
+        wikilink_move_replacement(suffixed, "archive/renamed.md"),
+        format!("id:{ID_A}.md")
+    );
+}
+
+#[test]
+fn legacy_targets_with_slashes_still_match_titles_and_aliases() {
+    let slash_title = "CRM 通话记录/录音年度分表与归档定时任务小结";
+    let source = build_source_doc(
+        "notes/source.md",
+        Some(ID_B.into()),
+        "来源",
+        &[],
+        "[[CRM 通话记录/录音年度分表与归档定时任务小结]]\n[[CRM 通话记录/录音年度分表与归档定时任务小结#一句话结论]]\n[[项目/年度计划]]\n",
+        false,
+    );
+    let target = build_source_doc(
+        "notes/crm-detail.md",
+        Some(ID_A.into()),
+        slash_title,
+        &[],
+        "# 一句话结论\n\nsummary\n",
+        false,
+    );
+    let alias_target = build_source_doc(
+        "notes/review.md",
+        Some("01ARZ3NDEKTSV4RRFFQ69G5FAK".into()),
+        "年度复盘",
+        &["项目/年度计划".into()],
+        "review\n",
+        false,
+    );
+    let graph = build_link_graph(&[source, target, alias_target]);
+    let links: Vec<_> = graph
+        .links
+        .iter()
+        .filter(|link| link.source_path == "notes/source.md")
+        .collect();
+    assert_eq!(links.len(), 3);
+    assert!(links[0].resolved);
+    assert_eq!(links[0].target_path.as_deref(), Some("notes/crm-detail.md"));
+    assert!(links[1].resolved);
+    assert_eq!(links[1].target_heading.as_deref(), Some("一句话结论"));
+    assert!(links[2].resolved);
+    assert_eq!(links[2].target_path.as_deref(), Some("notes/review.md"));
+    assert_eq!(graph.backlinks("notes/crm-detail.md", None).len(), 2);
+    assert_eq!(graph.backlinks("notes/review.md", None).len(), 1);
+}
+
+#[test]
+fn identity_links_choose_the_right_note_among_duplicate_titles() {
+    let source = build_source_doc(
+        "notes/source.md",
+        Some(ID_B.into()),
+        "来源",
+        &[],
+        "[[id:01ARZ3NDEKTSV4RRFFQ69G5FAA|同名目标]]\n[[同名目标]]\n",
+        false,
+    );
+    let first = build_source_doc(
+        "notes/first.md",
+        Some(ID_A.into()),
+        "同名目标",
+        &[],
+        "first\n",
+        false,
+    );
+    let second = build_source_doc(
+        "notes/second.md",
+        Some("01ARZ3NDEKTSV4RRFFQ69G5FAK".into()),
+        "同名目标",
+        &[],
+        "second\n",
+        false,
+    );
+    let graph = build_link_graph(&[source, first, second]);
+    let identity = graph
+        .links
+        .iter()
+        .find(|link| link.target_note == format!("id:{ID_A}"))
+        .unwrap();
+    assert!(identity.resolved);
+    assert_eq!(identity.target_path.as_deref(), Some("notes/first.md"));
+    let legacy = graph
+        .links
+        .iter()
+        .find(|link| link.target_note == "同名目标")
+        .unwrap();
+    assert!(legacy.ambiguous && !legacy.resolved);
+    assert_eq!(graph.backlinks("notes/first.md", None).len(), 1);
+    assert!(graph.backlinks("notes/second.md", None).is_empty());
 }

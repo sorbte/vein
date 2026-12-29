@@ -9,6 +9,7 @@ import {
   type ReactNode,
   type UIEvent,
 } from "react";
+import { syncEditableEmptyState } from "../editor/emptyState";
 
 export type EditableTag =
   | "div"
@@ -82,11 +83,6 @@ export function Editable({
   const ref = useRef<HTMLElement>(null);
   const initial = useRef(initialHtml);
 
-  const syncEmptyState = (node: HTMLElement) => {
-    const visible = (node.textContent ?? "").replaceAll("\u200b", "").replaceAll("\ufeff", "");
-    node.setAttribute("data-empty", visible.length === 0 ? "true" : "false");
-  };
-
   const initialized = useRef(false);
   const attachNode = (node: HTMLElement | null) => {
     if (!node) return;
@@ -94,13 +90,13 @@ export function Editable({
     if (initialized.current) return;
     initialized.current = true;
     node.innerHTML = initial.current || "";
-    syncEmptyState(node);
+    syncEditableEmptyState(node);
   };
 
   const handleInput = () => {
     const node = ref.current;
     if (!node || !onInput) return;
-    syncEmptyState(node);
+    syncEditableEmptyState(node);
     const raw = node.innerHTML;
     const html = sanitize ? sanitize(raw) : raw;
     onInput(html, node.textContent ?? "");

@@ -196,7 +196,7 @@ export function BlockContent({ block, editable, epoch, orderedStart, handlers }:
         .join(" ");
       return (
         <div className={classes} data-id={block.id} data-language={language}>
-          <div className="block-code-head">
+          <div className="block-code-head" data-size="small">
             <button
               className="block-code-icon-btn block-code-collapse"
               type="button"
@@ -316,6 +316,7 @@ export function BlockContent({ block, editable, epoch, orderedStart, handlers }:
         <>
           <div
             className="table-tools"
+            data-size="small"
             role="toolbar"
             aria-label="表格工具"
             onMouseDown={(event) => event.preventDefault()}

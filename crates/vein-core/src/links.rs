@@ -1,6 +1,40 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
+use ulid::Ulid;
+
+/// Scheme prefix for identity-bound wikilinks: `[[id:<ULID>|label]]`.
+pub const NOTE_ID_LINK_PREFIX: &str = "id:";
+
+fn strip_md_suffix(value: &str) -> &str {
+    let len = value.len();
+    if len >= 3 && value.is_char_boundary(len - 3) && value[len - 3..].eq_ignore_ascii_case(".md") {
+        &value[..len - 3]
+    } else {
+        value
+    }
+}
+
+/// Parse only canonical 26-character Crockford ULIDs whose leading digit is
+/// 0–7. The `ulid` crate's decoder truncates overflowed high bits, so a raw
+/// `parse` would alias strings such as `8...` onto a different, valid id.
+fn parse_canonical_ulid(value: &str) -> Option<Ulid> {
+    let upper = value.to_ascii_uppercase();
+    if upper.len() != 26 || !upper.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let id = upper.parse::<Ulid>().ok()?;
+    (id.to_string() == upper).then_some(id)
+}
+
+/// Return the canonical ULID when `target` carries the identity scheme.
+/// Malformed suffixes stay legacy name targets so ordinary titles that happen
+/// to start with `id:` are not taken over. A trailing `.md` (any ASCII case)
+/// is accepted like the legacy target rules.
+pub fn note_id_from_link_target(target: &str) -> Option<String> {
+    let rest = strip_md_suffix(target.trim()).strip_prefix(NOTE_ID_LINK_PREFIX)?;
+    parse_canonical_ulid(rest).map(|id| id.to_string())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -921,6 +955,7 @@ fn resolve_standard_target<'a>(
 /// graph construction quadratic, while this keeps each lookup proportional to
 /// the number of candidates sharing a stem/title/alias.
 struct WikiLookup {
+    by_id: HashMap<String, Vec<usize>>,
     by_stem_lower: HashMap<String, Vec<usize>>,
     by_title_lower: HashMap<String, Vec<usize>>,
     by_alias_lower: HashMap<String, Vec<usize>>,
@@ -929,11 +964,15 @@ struct WikiLookup {
 
 impl WikiLookup {
     fn new(sources: &[&SourceDoc]) -> Self {
+        let mut by_id: HashMap<String, Vec<usize>> = HashMap::new();
         let mut by_stem_lower: HashMap<String, Vec<usize>> = HashMap::new();
         let mut by_title_lower: HashMap<String, Vec<usize>> = HashMap::new();
         let mut by_alias_lower: HashMap<String, Vec<usize>> = HashMap::new();
         let mut path_without_ext_lower = Vec::with_capacity(sources.len());
         for (index, doc) in sources.iter().enumerate() {
+            if let Some(id) = doc.id.as_deref().and_then(parse_canonical_ulid) {
+                by_id.entry(id.to_string()).or_default().push(index);
+            }
             let file_name = doc.path.rsplit('/').next().unwrap_or(&doc.path);
             let stem = file_name.strip_suffix(".md").unwrap_or(file_name);
             by_stem_lower
@@ -954,6 +993,7 @@ impl WikiLookup {
             path_without_ext_lower.push(path_without_ext.to_lowercase());
         }
         Self {
+            by_id,
             by_stem_lower,
             by_title_lower,
             by_alias_lower,
@@ -968,6 +1008,15 @@ fn wiki_matches<'a>(
     target: &str,
 ) -> Vec<&'a SourceDoc> {
     let normalized_target = target.trim().trim_end_matches(".md").replace('\\', "/");
+    if let Some(note_id) = note_id_from_link_target(&normalized_target) {
+        // Identity-bound links match only the stable note id. Duplicate ids
+        // stay ambiguous instead of silently choosing one note.
+        return lookup
+            .by_id
+            .get(&note_id)
+            .map(|indices| indices.iter().map(|&index| sources[index]).collect())
+            .unwrap_or_default();
+    }
     let lower_target = normalized_target.to_lowercase();
     let has_slash = normalized_target.contains('/');
     let mut matched: BTreeSet<usize> = BTreeSet::new();

@@ -3,7 +3,12 @@ import {
   localIsoDate,
   type DocumentMetadata,
   type VerificationRecord,
-} from "../types/documents";
+} from "../types/documents.ts";
+import {
+  normalizeNoteIdKey,
+  noteIdFromLinkTarget,
+  parseWikilinkTarget,
+} from "./backlinks.ts";
 
 export type ReviewCategory = "due" | "unverified" | "expired" | "inactive" | "link";
 
@@ -22,8 +27,20 @@ const noteLinks = (note: Note): string[] => {
 };
 
 export function brokenLinkTargets(note: Note, notes: Record<string, Note>): string[] {
-  const titles = new Set(Object.values(notes).map((entry) => entry.title.trim()));
-  return noteLinks(note).filter((target) => target.trim() && !titles.has(target.trim()));
+  const entries = Object.values(notes);
+  const titles = new Set(entries.map((entry) => entry.title.trim()));
+  const ids = new Set(entries.map((entry) => normalizeNoteIdKey(entry.id)));
+  return noteLinks(note).filter((rawTarget) => {
+    const target = rawTarget.trim();
+    if (!target) return false;
+    const parsed = parseWikilinkTarget(target);
+    const identity = noteIdFromLinkTarget(parsed.name);
+    if (identity) return !ids.has(identity);
+    // Anchors address a place inside the note; the note itself is the name
+    // before `#` (and optional `|alias`). Keep the raw target as a fallback
+    // for legacy data-link values that are plain titles.
+    return !titles.has(parsed.name.trim()) && !titles.has(target);
+  });
 }
 
 export function reviewCategoriesForNote(

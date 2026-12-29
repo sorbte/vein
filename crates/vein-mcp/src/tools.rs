@@ -6,7 +6,7 @@ use chrono::{Duration as ChronoDuration, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use vein_core::NoteService;
-use vein_core::config::McpWriteMode;
+use vein_core::config::{McpPermission, McpPermissions};
 use vein_core::folders::folder_for_metadata;
 use vein_core::markdown::has_yaml_frontmatter;
 use vein_core::model::{
@@ -37,33 +37,24 @@ pub fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
-/// Per-connection capability policy. `write_mode` keeps the historical
-/// read-only/create-only/read-write tiers; permanent deletion additionally
-/// requires the explicit `allow_delete` opt-in and is only effective with
-/// `ReadWrite`.
+/// Per-connection capability policy. Create, modify and delete are independent
+/// permissions; read/search/folder listing are always available.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct McpAccess {
-    pub write_mode: McpWriteMode,
-    pub allow_delete: bool,
+    pub permissions: McpPermissions,
 }
 
 impl McpAccess {
-    pub const fn new(write_mode: McpWriteMode, allow_delete: bool) -> Self {
-        Self {
-            write_mode,
-            allow_delete,
-        }
+    pub const fn new(permissions: McpPermissions) -> Self {
+        Self { permissions }
     }
 
     pub const fn read_only() -> Self {
-        Self {
-            write_mode: McpWriteMode::ReadOnly,
-            allow_delete: false,
-        }
+        Self::new(McpPermissions::NONE)
     }
 
     pub const fn delete_allowed(self) -> bool {
-        matches!(self.write_mode, McpWriteMode::ReadWrite) && self.allow_delete
+        self.permissions.delete
     }
 }
 
@@ -156,7 +147,7 @@ pub fn tool_definitions() -> Vec<Value> {
     let folders = annotate_tool(
         json!({
             "name": "vein_folders",
-            "description": "列出书库文件夹（内置与使用中的 folder）及各自未归档笔记数（只读，任何写权限模式可用）。folder 是展示分组，不是磁盘目录；创建/更新前用它选择已有文件夹或确认新名称。",
+            "description": "列出书库文件夹（内置与使用中的 folder）及各自未归档笔记数（只读，始终可用）。folder 是展示分组，不是磁盘目录；创建/更新前用它选择已有文件夹或确认新名称。",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -170,7 +161,7 @@ pub fn tool_definitions() -> Vec<Value> {
     let create = annotate_tool(
         json!({
             "name": "vein_create",
-            "description": "新建一篇笔记（写入）。需 title、body；body 是纯 Markdown，不含 YAML frontmatter 和任何一级标题（# ...），从 ## 开始，标题只放 title。先搜索查重并用 vein_folders 选 folder；服务端分配 id 和 notes/<slug>.md 路径，不接受 path。默认 verified=false、trust=untrusted；仅实际核实/实测时才传 verified=true 与真实 verification_basis。verified 不为 true 时不得传 verification_basis/review_policy/review_after/expires_at。成功返回 receipt；idempotency_key 可用于响应丢失后的安全重试。",
+            "description": "新建一篇笔记（写入；需端点启用「创建」权限）。需 title、body；body 是纯 Markdown，不含 YAML frontmatter 和任何一级标题（# ...），从 ## 开始，标题只放 title。先搜索查重并用 vein_folders 选 folder；服务端分配 id 和 notes/<slug>.md 路径，不接受 path。默认 verified=false、trust=untrusted；仅实际核实/实测时才传 verified=true 与真实 verification_basis。verified 不为 true 时不得传 verification_basis/review_policy/review_after/expires_at。成功返回 receipt；idempotency_key 可用于响应丢失后的安全重试。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -217,21 +208,21 @@ pub fn tool_definitions() -> Vec<Value> {
     let update = annotate_tool(
         json!({
             "name": "vein_update",
-            "description": "按字段更新已有笔记（写入），需 id 与当前 expected_revision。只改传入字段；body 整篇替换与 append 追加互斥，均不得含 YAML frontmatter 或一级标题（# ...）；列表字段是整组替换。folder 可设为新名称或 null 清空。非 human 来源笔记的正文变化会清除信任评审；元数据不使评审失效。冲突时按 current_revision 重新读取并重放修改意图，不要重发旧全文。成功返回 receipt。",
+            "description": "按字段更新已有笔记（写入；需端点启用「修改」权限），需 id 与当前 expected_revision。只写入传入字段，但有一个兼容性例外：修改 title 且未传 aliases 时，会把旧标题追加到 aliases（除非库中已有其它笔记的标题/别名/文件名占用该名字，或只是大小写变化），让既有旧式标题 wikilink 继续解析；显式传入 aliases 时不自动保留旧标题。body 整篇替换与 append 追加互斥，均不得含 YAML frontmatter 或一级标题（# ...）；列表字段是整组替换。folder 可设为新名称或 null 清空。非 human 来源笔记的正文变化会清除信任评审；元数据不使评审失效。冲突时按 current_revision 重新读取并重放修改意图，不要重发旧全文。成功返回 receipt（隐式保留旧标题时 changed 会包含 aliases）。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
                     "expected_revision": { "type": "string", "description": "必须是当前完整文件的 revision。" },
                     "lease_token": { "type": "string", "description": "笔记存在有效租约时必须提供匹配 token。" },
-                    "title": { "type": "string" },
+                    "title": { "type": "string", "description": "新标题；省略不变。修改且未传 aliases 时，旧标题会自动保留到 aliases（除非名称已被其它笔记占用或只是大小写变化）。" },
                     "body": { "type": "string", "description": "整篇正文替换（不含 frontmatter、不含一级标题），与 append 互斥。" },
                     "append": { "type": "string", "description": "追加到正文末尾的 Markdown（不含一级标题），与 body 互斥。" },
                     "summary": { "type": "string" },
                     "kind": { "type": "string", "enum": ["knowledge", "project", "log"] },
                     "folder": string_or_null("书库文件夹名；省略不变；null 或空字符串清空并按旧标签映射回退。可传已有名称或新名称；不超过 60 字符，不能含 /、\\ 或控制字符。"),
                     "tags": string_array("整组替换；写入时规范化为小写并去重。"),
-                    "aliases": string_array("整组替换。" ),
+                    "aliases": string_array("整组替换；显式传入时不再自动保留旧标题。" ),
                     "applies_to": string_array("整组替换。" ),
                     "sources": string_array("整组替换。" ),
                     "review_after": date_or_null("省略不变；null 清空；或设 YYYY-MM-DD。"),
@@ -251,7 +242,7 @@ pub fn tool_definitions() -> Vec<Value> {
     let verify = annotate_tool(
         json!({
             "name": "vein_verify",
-            "description": "记录核实声明（写入），需 id 与当前 expected_revision。仅在实际核对/实测后调用，并在 verification_basis 写明依据；设置 verified_at=today、verified_by=ai，不修改正文，也不改变 trust。已过期笔记必须同时给未来 expires_at 或 null；review_policy 与 review_after 互斥。成功返回 receipt。",
+            "description": "记录核实声明（写入；需端点启用「修改」权限），需 id 与当前 expected_revision。仅在实际核对/实测后调用，并在 verification_basis 写明依据；设置 verified_at=today、verified_by=ai，不修改正文，也不改变 trust。已过期笔记必须同时给未来 expires_at 或 null；review_policy 与 review_after 互斥。成功返回 receipt。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -275,7 +266,7 @@ pub fn tool_definitions() -> Vec<Value> {
     let trust = annotate_tool(
         json!({
             "name": "vein_trust",
-            "description": "设置或撤销信任评审（写入），需 id、当前 expected_revision、trusted。trusted=true 时 basis 必填，须写真实评审依据；trusted=false 清除评审并置为 untrusted。评审绑定当前正文摘要，不替代核实，也不代表事实正确或安全。非 human 来源笔记的正文变化会使评审失效。成功返回 receipt。",
+            "description": "设置或撤销信任评审（写入；需端点启用「修改」权限），需 id、当前 expected_revision、trusted。trusted=true 时 basis 必填，须写真实评审依据；trusted=false 清除评审并置为 untrusted。评审绑定当前正文摘要，不替代核实，也不代表事实正确或安全。非 human 来源笔记的正文变化会使评审失效。成功返回 receipt。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -296,7 +287,7 @@ pub fn tool_definitions() -> Vec<Value> {
     let move_tool = annotate_tool(
         json!({
             "name": "vein_move",
-            "description": "移动或重命名笔记文件（写入），需 id、当前 expected_revision、new_path（vault 内相对 .md 路径）；保留 id 与 revision，不移动附件或目录。移动在锁内完成，随后尽力更新入站链接（update_backlinks 默认 true）；二者非事务，backlinks.failed 不回滚移动，必须如实汇报。目标已存在返回 TARGET_EXISTS；重复到同一路径按成功处理。成功返回 receipt。",
+            "description": "移动或重命名笔记文件（写入；需端点启用「修改」权限），需 id、当前 expected_revision、new_path（vault 内相对 .md 路径）；保留 id 与 revision，不移动附件或目录。移动在锁内完成，随后尽力更新入站链接（update_backlinks 默认 true）；二者非事务，backlinks.failed 不回滚移动，必须如实汇报。目标已存在返回 TARGET_EXISTS；重复到同一路径按成功处理。成功返回 receipt。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -317,7 +308,7 @@ pub fn tool_definitions() -> Vec<Value> {
     let delete_preview = annotate_tool(
         json!({
             "name": "vein_delete_preview",
-            "description": "永久删除前预览（不修改笔记；需端点处于 read-write 且 allow_delete 已开启）。按 id 返回将删除的标题、路径、文件夹、当前 revision、不可逆警告及短期 preview_token。删除前必须把结果展示给用户并等待明确确认；令牌只证明预览过该目标与 revision，不代表人工同意。",
+            "description": "永久删除前预览（不修改笔记；需端点启用「删除」权限，独立于创建、修改）。按 id 返回将删除的标题、路径、文件夹、当前 revision、不可逆警告及短期 preview_token。删除前必须把结果展示给用户并等待明确确认；令牌只证明预览过该目标与 revision，不代表人工同意。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -334,7 +325,7 @@ pub fn tool_definitions() -> Vec<Value> {
     let delete = annotate_tool(
         json!({
             "name": "vein_delete",
-            "description": "永久删除笔记（写入；没有回收站、软删除或撤销），随后从索引移除。需 id、当前 expected_revision、idempotency_key，以及由 vein_delete_preview 为该 id 与 revision 签发的 preview_token；端点须为 read-write 且 allow_delete 已开启。必须先展示预览并向用户说明不可逆后果、获得明确确认后才调用；preview_token 只校验目标与 revision 曾预览且未过期，不代表人工同意；知脉无法验证对话中的同意。附件不删除。成功返回 receipt；响应丢失时用同一 idempotency_key 与 preview_token 重试。",
+            "description": "永久删除笔记（写入；没有回收站、软删除或撤销），随后从索引移除。需 id、当前 expected_revision、idempotency_key，以及由 vein_delete_preview 为该 id 与 revision 签发的 preview_token；端点须启用「删除」权限（独立于创建、修改）。必须先展示预览并向用户说明不可逆后果、获得明确确认后才调用；preview_token 只校验目标与 revision 曾预览且未过期，不代表人工同意；知脉无法验证对话中的同意。附件不删除。成功返回 receipt；响应丢失时用同一 idempotency_key 与 preview_token 重试。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -355,7 +346,7 @@ pub fn tool_definitions() -> Vec<Value> {
     let lease = annotate_tool(
         json!({
             "name": "vein_lease",
-            "description": "可选的笔记任务租约（写入），仅用于预计长时间反复编辑同一篇的 AI 写者。action=acquire 返回不透明 lease_token、fencing 与 expires_at（已有有效租约返回 LEASE_HELD）；renew 延长、release 释放，两者必须带当前 lease_token。租约令牌只用于当前任务且必须保密；不阻塞人工写入，不能替代 expected_revision。成功返回 receipt。",
+            "description": "可选的笔记任务租约（写入；需端点启用「修改」权限），仅用于预计长时间反复编辑同一篇的 AI 写者。action=acquire 返回不透明 lease_token、fencing 与 expires_at（已有有效租约返回 LEASE_HELD）；renew 延长、release 释放，两者必须带当前 lease_token。租约令牌只用于当前任务且必须保密；不阻塞人工写入，不能替代 expected_revision。成功返回 receipt。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -667,14 +658,6 @@ fn required_string_member(args: &Value, key: &str, tool: &str) -> Result<String>
     })
 }
 
-fn mode_label(mode: McpWriteMode) -> &'static str {
-    match mode {
-        McpWriteMode::ReadOnly => "read-only",
-        McpWriteMode::CreateOnly => "create-only",
-        McpWriteMode::ReadWrite => "read-write",
-    }
-}
-
 fn allowed_arguments(tool: &str) -> &'static [&'static str] {
     match tool {
         "vein_search" => &[
@@ -860,38 +843,32 @@ fn validate_delete_preview_token(token: &str, id: &str, revision: &str) -> Resul
 }
 
 fn ensure_allowed(access: McpAccess, tool: &str) -> Result<()> {
-    let mode = access.write_mode;
-    let allowed = match mode {
-        McpWriteMode::ReadWrite => true,
-        McpWriteMode::ReadOnly => matches!(tool, "vein_search" | "vein_read" | "vein_folders"),
-        McpWriteMode::CreateOnly => {
-            matches!(
-                tool,
-                "vein_search" | "vein_read" | "vein_folders" | "vein_create"
-            )
+    let permission = match tool {
+        "vein_create" => McpPermission::Create,
+        "vein_update" | "vein_verify" | "vein_trust" | "vein_move" | "vein_lease" => {
+            McpPermission::Modify
         }
+        "vein_delete_preview" | "vein_delete" => McpPermission::Delete,
+        "vein_search" | "vein_read" | "vein_folders" => return Ok(()),
+        _ => return Ok(()),
     };
-    if allowed {
-        if matches!(tool, "vein_delete" | "vein_delete_preview") && !access.delete_allowed() {
-            return Err(CoreError::read_only(format!(
-                "MCP delete capability is disabled for this endpoint (`allow_delete=false`); tool `{tool}` is not permitted"
-            ))
-            .with_details(json!({
-                "reason": "delete_disabled",
-                "required_capability": "allow_delete",
-                "write_mode": mode_label(mode),
-                "tool": tool
-            })));
-        }
+    if access.permissions.allows(permission) {
         return Ok(());
     }
+    let required = permission.as_str();
+    let granted: Vec<&str> = access
+        .permissions
+        .to_vec()
+        .into_iter()
+        .map(McpPermission::as_str)
+        .collect();
     Err(CoreError::read_only(format!(
-        "MCP write mode is `{}`; tool `{tool}` is not permitted",
-        mode_label(mode)
+        "MCP permission `{required}` is disabled for this endpoint; tool `{tool}` is not permitted"
     ))
     .with_details(json!({
-        "reason": "write_mode",
-        "write_mode": mode_label(mode),
+        "reason": "permission_disabled",
+        "required_permission": required,
+        "permissions": granted,
         "tool": tool
     })))
 }
@@ -1228,10 +1205,17 @@ pub fn call_tool(
             if let Some(append) = input.append.as_deref() {
                 validate_markdown_headings("vein_update", "append", append)?;
             }
+            let title_requested = input.title.is_some();
+            let aliases_requested = input.aliases.is_some();
+            let previous_aliases = note
+                .read_by_id(&id)
+                .ok()
+                .and_then(|read| read.metadata.map(|metadata| metadata.aliases))
+                .unwrap_or_default();
             let context = WriteContext::ai(lease_token);
             let result = note.update(&id, &expected, input, &context)?;
             let view = &result;
-            let changed_fields: Vec<&str> = [
+            let mut changed_fields: Vec<&str> = [
                 "title",
                 "body",
                 "append",
@@ -1250,6 +1234,16 @@ pub fn call_tool(
             .into_iter()
             .filter(|key| args.get(*key).is_some())
             .collect();
+            if title_requested
+                && !aliases_requested
+                && view
+                    .metadata
+                    .aliases
+                    .iter()
+                    .any(|alias| !previous_aliases.contains(alias))
+            {
+                changed_fields.push("aliases");
+            }
             let fields_label = if changed_fields.is_empty() {
                 "（无）".to_string()
             } else {

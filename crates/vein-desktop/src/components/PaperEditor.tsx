@@ -19,7 +19,13 @@ import { Icon } from "./Icon";
 import { Editable } from "./Editable";
 import { UtilityPane } from "./UtilityPane";
 import type { NoteStyle, NoteStyleField, NoteStylePatch } from "../lib/noteStyle";
-import { findHeadingForAnchor, type LinkRevealRequest } from "../lib/backlinks";
+import {
+  findHeadingForAnchor,
+  isStableNoteId,
+  noteIdLinkTarget,
+  resolveWikilinkTarget,
+  type LinkRevealRequest,
+} from "../lib/backlinks";
 import {
   TOOLBAR_OVERFLOW_GROUPS,
   chooseToolbarOverflow,
@@ -49,7 +55,14 @@ import {
   type InlineFormat,
   type WikiLinkCandidate,
 } from "./editor/Menus";
+import { LinkEditForm, type LinkEditFormDraft } from "./editor/LinkEditForm";
 import type { ConfirmRequest } from "./Dialogs";
+import {
+  displayLinkTarget,
+  resolveEditedLinkTarget,
+  searchLinkCandidates,
+  type LinkTargetCandidate,
+} from "../lib/linkEditing";
 import {
   countNoteCharacters,
   noteHeadings,
@@ -95,6 +108,7 @@ import {
   escapeHtml,
   htmlToPlainText,
   inlineMarkdownToHtml,
+  inlineHtmlToMarkdown,
   markdownToBlocks,
   normalizeEmptyHtml,
   tableSearchHtml,
@@ -113,6 +127,7 @@ import {
   type ListItemModel,
 } from "../editor/listModel";
 import { extendSelectionAcrossAdjacentBlock, moveCaretAcrossEditables } from "../editor/caret";
+import { syncEditableEmptyState } from "../editor/emptyState";
 import {
   ZERO_WIDTH,
   anchorFromCaret,
@@ -244,6 +259,24 @@ interface FocusTarget {
   cell?: TableCellPosition;
 }
 
+interface LinkHoverState {
+  anchor: HTMLAnchorElement;
+  left: number;
+  top: number;
+}
+
+interface ExistingLinkEditState {
+  anchor: HTMLAnchorElement;
+  editable: HTMLElement;
+  blockId: string;
+  itemId?: string;
+  initialLabel: string;
+  initialTargetRaw: string;
+  initialTargetValue: string;
+  initialTargetTitle: string;
+  position: PopupPosition;
+}
+
 interface DragPointerState {
   pointerId: number;
   startEditable: HTMLElement;
@@ -279,7 +312,7 @@ interface PaperEditorProps {
   onNoteStyleReset?: (field: NoteStyleField) => void;
   onContextTabChange: (tab: "outline" | "links") => void;
   onActiveHeadingChange: (headingId: string) => void;
-  onOpenWikilink: (rawTarget: string, openInNewTab: boolean) => void;
+  onOpenWikilink: (rawTarget: string, openInNewTab: boolean, displayText?: string) => void;
   onOpenBacklink: (item: Backlink, openInNewTab: boolean) => void;
   /** Scroll a just-opened note to the inline link or heading that led here. */
   revealLink?: LinkRevealRequest | null;
@@ -431,6 +464,59 @@ function slashTarget(commandId: SlashCommand["id"]): BlockTransform {
 
 function unitFor(blockId: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`.block-unit[data-block-id="${CSS.escape(blockId)}"]`);
+}
+
+interface InlineEditTarget {
+  editable: HTMLElement;
+  blockId: string;
+  itemId?: string;
+}
+
+function inlineEditTargetForNode(node: Node | null): InlineEditTarget | null {
+  const editable = closestEditable(node);
+  if (!editable || !editable.closest("#blocks")) return null;
+  const unit = closestBlockUnit(editable);
+  const blockId = unit?.dataset.blockId || editable.dataset.id || "";
+  if (!blockId) return null;
+  return {
+    editable,
+    blockId,
+    itemId: editable.classList.contains("task-text")
+      ? editable.dataset.id
+      : editable.classList.contains("block-list-item")
+        ? editable.dataset.listId
+        : undefined,
+  };
+}
+
+function focusAfterEditorNode(node: Node | null, editable: HTMLElement | null): void {
+  if (!node || !editable || !editable.isConnected) return;
+  editable.focus({ preventScroll: true });
+  try {
+    const range = document.createRange();
+    if (node.isConnected && editable.contains(node)) {
+      range.setStartAfter(node);
+      range.collapse(true);
+    } else {
+      range.selectNodeContents(editable);
+      range.collapse(false);
+    }
+    selectRange(range);
+  } catch {
+    placeCaret(editable, "end");
+  }
+}
+
+/**
+ * Stored inline HTML keeps the legacy href/contenteditable attributes for
+ * reading mode, but while editing an anchor must behave like ordinary inline
+ * text so a plain click places the caret and typing edits the link label.
+ */
+function normalizeWikilinkEditingDom(root: HTMLElement): void {
+  for (const link of Array.from(root.querySelectorAll<HTMLAnchorElement>("a.wikilink"))) {
+    link.removeAttribute("contenteditable");
+    link.removeAttribute("href");
+  }
 }
 
 function editorForBlockId(blockId: string, itemId?: string): HTMLElement | null {
@@ -853,6 +939,9 @@ export function PaperEditor({
   const [linkError, setLinkError] = useState("");
   const [linkSelected, setLinkSelected] = useState(-1);
   const [linkSuggestionOpen, setLinkSuggestionOpen] = useState(false);
+  const [linkTargetId, setLinkTargetId] = useState<string | null>(null);
+  const [linkHover, setLinkHover] = useState<LinkHoverState | null>(null);
+  const [editLink, setEditLink] = useState<ExistingLinkEditState | null>(null);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [overflowPosition, setOverflowPosition] = useState({ left: 0, top: 0, maxHeight: 0 });
   const [overflowCount, setOverflowCount] = useState(0);
@@ -880,6 +969,12 @@ export function PaperEditor({
   const blocksRef = useRef<HTMLDivElement>(null);
   const linkInputRef = useRef<HTMLInputElement>(null);
   const linkRangeRef = useRef<{ range: Range; editable: HTMLElement; blockId: string; itemId?: string } | null>(null);
+  const linkHoverRef = useRef<LinkHoverState | null>(null);
+  const linkHoverBarRef = useRef<HTMLDivElement>(null);
+  const linkHoverHideTimerRef = useRef<number | null>(null);
+  const linkHoverOverLinkRef = useRef(false);
+  const linkHoverOverBarRef = useRef(false);
+  const editLinkRef = useRef<ExistingLinkEditState | null>(null);
   const headingMenuRef = useRef<HTMLDivElement>(null);
   const blockHeadingSubmenuRef = useRef<HTMLDivElement>(null);
   const blockHeadingParentRef = useRef<HTMLButtonElement>(null);
@@ -1655,6 +1750,8 @@ export function PaperEditor({
     closeToolbarPopovers();
     closeSlashMenu();
     closeWikiMenu();
+    closeEditLinkForm(false);
+    hideLinkHoverBar();
     setCodeOptions(null);
     setTableSizePicker(null);
     setContext(null);
@@ -1796,37 +1893,9 @@ export function PaperEditor({
       }));
   }
 
-  interface LinkCandidate {
-    id: string;
-    title: string;
-    tag: string;
-    meta: string;
-  }
-
   /** Search notes by title, tag or id; empty queries never open a list. */
-  function linkCandidates(query: string): LinkCandidate[] {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return [];
-    return Object.values(allNotesRef.current)
-      .filter((candidate) => candidate.id !== noteRef.current.id)
-      .map((candidate) => {
-        const title = candidate.title.trim() || "未命名笔记";
-        const tag = candidate.tag || "未分组";
-        const titleIndex = title.toLowerCase().indexOf(needle);
-        const tagIndex = tag.toLowerCase().indexOf(needle);
-        const idIndex = candidate.id.toLowerCase().indexOf(needle);
-        let score = 4;
-        if (titleIndex === 0) score = 0;
-        else if (titleIndex > 0) score = 1;
-        else if (tagIndex >= 0) score = 2;
-        else if (idIndex >= 0) score = 3;
-        const meta = candidate.updated ? `${tag} · ${candidate.updated}` : tag;
-        return { id: candidate.id, title, tag, meta, score };
-      })
-      .filter((item) => item.score < 4)
-      .sort((a, b) => a.score - b.score || a.title.localeCompare(b.title, "zh-CN"))
-      .slice(0, 6)
-      .map(({ id, title, tag, meta }) => ({ id, title, tag, meta }));
+  function linkCandidates(query: string): LinkTargetCandidate[] {
+    return searchLinkCandidates(Object.values(allNotesRef.current), noteRef.current.id, query);
   }
 
   function updateWikiFromEditable(editable: HTMLElement | null, blockId: string, itemId?: string): void {
@@ -1967,13 +2036,14 @@ export function PaperEditor({
     anchor.className = "wikilink";
     anchor.setAttribute("href", "#");
     anchor.setAttribute("contenteditable", "false");
-    anchor.dataset.link = chosen.title;
+    anchor.dataset.link = isStableNoteId(chosen.id) ? noteIdLinkTarget(chosen.id) : chosen.title;
     anchor.textContent = chosen.title;
     range.insertNode(anchor);
     const after = document.createRange();
     after.setStartAfter(anchor);
     after.collapse(true);
     selectRange(after);
+    syncEditableEmptyState(editable);
     closeWikiMenu();
     const html = cleanInlineHtml(editable.innerHTML);
     const unit = closestBlockUnit(anchor);
@@ -2333,6 +2403,16 @@ export function PaperEditor({
     const editor =
       startEditor && startEditor === endEditor && startEditor.closest("#blocks") ? startEditor : null;
     const inlineEditor = editor && editor.matches(INLINE_EDITABLE_SELECTOR) ? editor : null;
+    const rangeStartElement =
+      range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+    const rangeEndElement =
+      range.endContainer instanceof Element ? range.endContainer : range.endContainer.parentElement;
+    const startLink = rangeStartElement?.closest<HTMLAnchorElement>("a.wikilink") ?? null;
+    const endLink = rangeEndElement?.closest<HTMLAnchorElement>("a.wikilink") ?? null;
+    if (startLink && startLink === endLink) {
+      setSelectionMenu((previous) => (previous ? null : previous));
+      return;
+    }
     let pressed: InlineFormatState = NO_FORMAT;
     if (inlineEditor) {
       const startCode = closestInlineCode(range.startContainer);
@@ -2514,6 +2594,7 @@ export function PaperEditor({
     setLinkError("");
     setLinkSelected(-1);
     setLinkSuggestionOpen(false);
+    setLinkTargetId(null);
     setHeadingMenuOpen(false);
     setBlockMenuOpen(false);
     window.setTimeout(() => linkInputRef.current?.focus({ preventScroll: true }), 0);
@@ -2526,6 +2607,7 @@ export function PaperEditor({
     setLinkError("");
     setLinkSelected(-1);
     setLinkSuggestionOpen(false);
+    setLinkTargetId(null);
     linkRangeRef.current = null;
     if (restoreEditorFocus && saved && saved.editable.isConnected) {
       saved.editable.focus({ preventScroll: true });
@@ -2547,7 +2629,7 @@ export function PaperEditor({
     openLinkPopover();
   }
 
-  function insertLink(overrideTarget?: string): void {
+  function insertLink(overrideTarget?: string, targetNoteId?: string): void {
     const target = (overrideTarget ?? linkValue).trim();
     if (!target) {
       setLinkError("请输入要链接到的笔记标题");
@@ -2571,7 +2653,16 @@ export function PaperEditor({
       return;
     }
     const selectedText = range.collapsed ? target : range.toString().trim() || target;
-    const anchorHtml = `<a class="wikilink" href="#" contenteditable="false" data-link="${escapeHtml(target)}">${escapeHtml(selectedText)}</a>`;
+    const chosenNoteId =
+      targetNoteId && allNotesRef.current[targetNoteId] ? targetNoteId : null;
+    const resolved = chosenNoteId
+      ? { noteId: chosenNoteId, anchor: "" }
+      : resolveWikilinkTarget(Object.values(allNotesRef.current), target);
+    const linkTarget =
+      resolved && isStableNoteId(resolved.noteId)
+        ? noteIdLinkTarget(resolved.noteId, resolved.anchor)
+        : target;
+    const anchorHtml = `<a class="wikilink" href="#" contenteditable="false" data-link="${escapeHtml(linkTarget)}">${escapeHtml(selectedText)}</a>`;
     range.deleteContents();
     const template = document.createElement("template");
     template.innerHTML = anchorHtml;
@@ -2584,6 +2675,7 @@ export function PaperEditor({
     after.collapse(true);
     saved.editable.focus({ preventScroll: true });
     selectRange(after);
+    syncEditableEmptyState(saved.editable);
     const html = cleanInlineHtml(saved.editable.innerHTML);
     if (saved.itemId) {
       if (saved.editable.classList.contains("block-list-item")) updateListItemHtml(saved.blockId, saved.itemId, html);
@@ -2596,8 +2688,233 @@ export function PaperEditor({
     setLinkError("");
     setLinkSelected(-1);
     setLinkSuggestionOpen(false);
+    setLinkTargetId(null);
     linkRangeRef.current = null;
     updateInlineStateFromSelection();
+  }
+
+  /* ───────────────────────── Existing wikilink editing ───────────────────────── */
+
+  function clearLinkHoverTimer(): void {
+    if (linkHoverHideTimerRef.current !== null) {
+      window.clearTimeout(linkHoverHideTimerRef.current);
+      linkHoverHideTimerRef.current = null;
+    }
+  }
+
+  function hideLinkHoverBar(): void {
+    clearLinkHoverTimer();
+    linkHoverOverLinkRef.current = false;
+    linkHoverOverBarRef.current = false;
+    if (linkHoverRef.current) {
+      linkHoverRef.current = null;
+      setLinkHover(null);
+    }
+  }
+
+  function scheduleLinkHoverHide(): void {
+    clearLinkHoverTimer();
+    linkHoverHideTimerRef.current = window.setTimeout(() => {
+      linkHoverHideTimerRef.current = null;
+      if (linkHoverOverLinkRef.current || linkHoverOverBarRef.current) return;
+      hideLinkHoverBar();
+    }, 160);
+  }
+
+  function placeLinkHoverBar(anchor: HTMLAnchorElement): { left: number; top: number } {
+    return placePopup(rectAnchor(anchor.getBoundingClientRect()), 146, 42, {
+      gap: 6,
+      align: "start",
+    });
+  }
+
+  function showLinkHoverBar(anchor: HTMLAnchorElement): void {
+    if (mode !== "edit" || !anchor.isConnected || editLinkRef.current) return;
+    clearLinkHoverTimer();
+    const position = placeLinkHoverBar(anchor);
+    linkHoverOverLinkRef.current = true;
+    const current = linkHoverRef.current;
+    if (
+      current &&
+      current.anchor === anchor &&
+      current.left === position.left &&
+      current.top === position.top
+    ) {
+      return;
+    }
+    const next: LinkHoverState = { anchor, left: position.left, top: position.top };
+    linkHoverRef.current = next;
+    setLinkHover(next);
+  }
+
+  function openEditLinkForm(anchor: HTMLAnchorElement): void {
+    if (mode !== "edit" || !anchor.isConnected) return;
+    const target = inlineEditTargetForNode(anchor);
+    if (!target) {
+      onToast("链接所在内容不可编辑");
+      return;
+    }
+    const notes = Object.values(allNotesRef.current);
+    const initialTargetRaw = (anchor.dataset.link || anchor.textContent || "").trim();
+    const initialLabel = anchor.textContent ?? "";
+    const display = displayLinkTarget(notes, initialTargetRaw);
+    const position = placePopup(rectAnchor(anchor.getBoundingClientRect()), 340, 230, {
+      gap: 10,
+      align: "start",
+    });
+    closeAllMenus();
+    const next: ExistingLinkEditState = {
+      anchor,
+      editable: target.editable,
+      blockId: target.blockId,
+      itemId: target.itemId,
+      initialLabel,
+      initialTargetRaw,
+      initialTargetValue: display.value,
+      initialTargetTitle: display.title,
+      position,
+    };
+    editLinkRef.current = next;
+    setEditLink(next);
+  }
+
+  function closeEditLinkForm(restoreFocus = false): void {
+    const current = editLinkRef.current;
+    editLinkRef.current = null;
+    setEditLink(null);
+    if (restoreFocus && current?.anchor.isConnected && current.editable.isConnected) {
+      focusAfterEditorNode(current.anchor, current.editable);
+    }
+  }
+
+  function commitEditedInlineTarget(target: InlineEditTarget): void {
+    const html = cleanInlineHtml(target.editable.innerHTML);
+    syncEditableEmptyState(target.editable);
+    if (target.itemId) {
+      if (target.editable.classList.contains("block-list-item")) {
+        updateListItemHtml(target.blockId, target.itemId, html);
+      } else {
+        onUpdateTaskHtml(target.blockId, target.itemId, html);
+      }
+    } else {
+      onUpdateInlineHtml(target.blockId, html);
+    }
+    setActiveBlockId(target.blockId);
+    recordEdit();
+  }
+
+  function saveEditLinkForm(draft: LinkEditFormDraft): void {
+    const current = editLinkRef.current;
+    if (!current) return;
+    const { anchor, editable, blockId, itemId, initialTargetRaw } = current;
+    if (!anchor.isConnected || !editable.isConnected) {
+      closeEditLinkForm(false);
+      onToast("链接所在内容已变化，请重新点击链接再试");
+      return;
+    }
+    const label = draft.label.trim();
+    if (!label) return;
+    if (draft.targetDirty && !draft.targetValue.trim()) return;
+    const notes = Object.values(allNotesRef.current);
+    const linkTarget = resolveEditedLinkTarget(notes, initialTargetRaw, {
+      targetDirty: draft.targetDirty,
+      targetValue: draft.targetValue,
+      chosenNoteId: draft.chosenNoteId,
+    });
+    if (draft.targetDirty && !linkTarget) return;
+    const currentLabel = (anchor.textContent ?? "").trim();
+    const currentTarget = (anchor.dataset.link || anchor.textContent || "").trim();
+    if (label === currentLabel && linkTarget === currentTarget) {
+      closeEditLinkForm(false);
+      focusAfterEditorNode(anchor, editable);
+      return;
+    }
+    anchor.className = "wikilink";
+    anchor.textContent = label;
+    anchor.dataset.link = linkTarget;
+    anchor.removeAttribute("contenteditable");
+    anchor.removeAttribute("href");
+    const target: InlineEditTarget = { editable, blockId, itemId };
+    commitEditedInlineTarget(target);
+    closeEditLinkForm(false);
+    focusAfterEditorNode(anchor, editable);
+    updateInlineStateFromSelection();
+    const resolved = resolveWikilinkTarget(notes, linkTarget);
+    const targetNote = resolved ? allNotesRef.current[resolved.noteId] : null;
+    const targetTitle = targetNote ? targetNote.title.trim() || "未命名笔记" : linkTarget || label;
+    onToast(`已更新链接《${label}》→《${targetTitle}》`);
+  }
+
+  function removeExistingWikilink(anchor: HTMLAnchorElement): void {
+    if (!anchor.isConnected) return;
+    const target = inlineEditTargetForNode(anchor);
+    if (!target) return;
+    if (editLinkRef.current?.anchor === anchor) closeEditLinkForm(false);
+    const textNode = document.createTextNode(anchor.textContent ?? "");
+    anchor.replaceWith(textNode);
+    hideLinkHoverBar();
+    commitEditedInlineTarget(target);
+    focusAfterEditorNode(textNode, target.editable);
+    updateInlineStateFromSelection();
+    onToast("已移除链接，保留文字");
+  }
+
+  function copyExistingWikilinkMarkdown(anchor: HTMLAnchorElement): void {
+    const markdown = inlineHtmlToMarkdown(anchor.outerHTML);
+    if (!markdown) return;
+    void writeClipboard(markdown).then((ok) =>
+      onToast(ok ? `已复制链接 ${markdown}` : "复制链接失败，请稍后再试"),
+    );
+  }
+
+  function openExistingWikilink(anchor: HTMLAnchorElement, openInNewTab: boolean): void {
+    const rawTarget = (anchor.dataset.link || anchor.textContent || "").trim();
+    if (!rawTarget) return;
+    hideLinkHoverBar();
+    if (editLinkRef.current?.anchor === anchor) closeEditLinkForm(false);
+    onOpenWikilink(rawTarget, openInNewTab, anchor.textContent?.trim() || undefined);
+  }
+
+  function handleBlocksPointerOver(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (mode !== "edit" || editLinkRef.current) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const link = target?.closest<HTMLAnchorElement>("a.wikilink");
+    if (!link || !blocksRef.current?.contains(link)) return;
+    const related = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+    if (related && link.contains(related)) return;
+    linkHoverOverLinkRef.current = true;
+    showLinkHoverBar(link);
+  }
+
+  function handleBlocksPointerOut(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (mode !== "edit") return;
+    const target = event.target instanceof Element ? event.target : null;
+    const link = target?.closest<HTMLAnchorElement>("a.wikilink");
+    if (!link) return;
+    const related = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+    if (related && link.contains(related)) return;
+    const active = linkHoverRef.current;
+    if (!active || active.anchor !== link) return;
+    linkHoverOverLinkRef.current = false;
+    if (related && linkHoverBarRef.current?.contains(related)) return;
+    scheduleLinkHoverHide();
+  }
+
+  function handleLinkHoverBarEnter(): void {
+    if (!linkHoverRef.current) return;
+    linkHoverOverBarRef.current = true;
+    clearLinkHoverTimer();
+  }
+
+  function handleLinkHoverBarLeave(event: ReactPointerEvent<HTMLDivElement>): void {
+    linkHoverOverBarRef.current = false;
+    if (!linkHoverRef.current) return;
+    const related = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+    if (related && linkHoverRef.current.anchor.contains(related)) {
+      clearLinkHoverTimer();
+      return;
+    }
+    scheduleLinkHoverHide();
   }
 
   /* ───────────────────────── Keyboard: inline + code + table ───────────────────────── */
@@ -4363,6 +4680,11 @@ export function PaperEditor({
         clearDragSelectionState();
         return;
       }
+      if (editLink) {
+        event.preventDefault();
+        closeEditLinkForm(true);
+        return;
+      }
       if 	(selectionMenu) setSelectionMenu(null);
       if (linkOpen) closeLinkPopover(false);
       if (codeOptions) {
@@ -4408,6 +4730,7 @@ export function PaperEditor({
         setOverflowOpen(false);
       }
       if (moreOpen && !target.closest("#moreBtn") && !target.closest("#moreMenu")) setMoreOpen(false);
+      if (editLinkRef.current && !target.closest("[data-link-edit-scope]")) closeEditLinkForm(false);
       if (linkOpen && !target.closest(".editor-link-anchor")) closeLinkPopover(false);
       if (
         codeOptions &&
@@ -4578,6 +4901,8 @@ export function PaperEditor({
     const hideForScroll = () => {
       setSelectionMenu(null);
       setTableSizePicker(null);
+      closeEditLinkForm(false);
+      hideLinkHoverBar();
     };
     const scroller = scrollerRef.current;
     scroller?.addEventListener("scroll", hideForScroll, { passive: true });
@@ -4587,6 +4912,8 @@ export function PaperEditor({
       setCodeOptions(null);
       setTableSizePicker(null);
       setOverflowOpen(false);
+      closeEditLinkForm(false);
+      hideLinkHoverBar();
     };
     window.addEventListener("resize", onResize);
     return () => {
@@ -4615,9 +4942,55 @@ export function PaperEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, epoch, activeBlockId]);
 
+  useEffect(() => {
+    if (mode === "edit") return;
+    closeEditLinkForm(false);
+    hideLinkHoverBar();
+  }, [mode]);
+
+  useLayoutEffect(() => {
+    const root = blocksRef.current;
+    if (!root || mode !== "edit") return;
+    // Stored link HTML keeps href/contenteditable for reading mode. Before any
+    // edit-mode click, strip them so inline text, caret and IME work natively.
+    normalizeWikilinkEditingDom(root);
+    const currentHover = linkHoverRef.current;
+    if (currentHover && !currentHover.anchor.isConnected) {
+      hideLinkHoverBar();
+    } else if (currentHover) {
+      // Inline typing can wrap the link onto another line; keep its toolbar on
+      // the link instead of at the old caret line.
+      const position = placeLinkHoverBar(currentHover.anchor);
+      if (position.left !== currentHover.left || position.top !== currentHover.top) {
+        const next = { ...currentHover, left: position.left, top: position.top };
+        linkHoverRef.current = next;
+        setLinkHover(next);
+      }
+    }
+    if (editLinkRef.current && !editLinkRef.current.anchor.isConnected) closeEditLinkForm(false);
+  }, [mode, epoch, note.id, note.blocks]);
+
+  useLayoutEffect(() => {
+    const current = editLinkRef.current;
+    if (mode !== "edit" || !current || !current.anchor.isConnected) return;
+    const position = placePopup(rectAnchor(current.anchor.getBoundingClientRect()), 340, 230, {
+      gap: 10,
+      align: "start",
+    });
+    if (position.left !== current.position.left || position.top !== current.position.top) {
+      const next = { ...current, position };
+      editLinkRef.current = next;
+      setEditLink(next);
+    }
+  });
+
   useEffect(() => () => {
     if (historyRef.current.groupTimer !== null) window.clearTimeout(historyRef.current.groupTimer);
     if (blockHeadingCloseTimer.current !== null) window.clearTimeout(blockHeadingCloseTimer.current);
+    if (linkHoverHideTimerRef.current !== null) {
+      window.clearTimeout(linkHoverHideTimerRef.current);
+      linkHoverHideTimerRef.current = null;
+    }
   }, []);
 
   /* ───────────────────────── Derived menu data + render ───────────────────────── */
@@ -5320,6 +5693,7 @@ export function PaperEditor({
                     onChange={(event) => {
                       const next = event.target.value;
                       setLinkValue(next);
+                      setLinkTargetId(null);
                       setLinkSelected(next.trim() ? 0 : -1);
                       setLinkSuggestionOpen(Boolean(next.trim()));
                       if (linkError) setLinkError("");
@@ -5331,9 +5705,9 @@ export function PaperEditor({
                         event.stopPropagation();
                         const chosen =
                           linkSuggestionOpen && linkSelectedSafe >= 0
-                            ? linkSuggestions[linkSelectedSafe]?.title
+                            ? linkSuggestions[linkSelectedSafe]
                             : undefined;
-                        insertLink(chosen);
+                        insertLink(chosen?.title, chosen?.id ?? linkTargetId ?? undefined);
                       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                         if (!linkSuggestionOpen || !linkSuggestions.length) return;
                         event.preventDefault();
@@ -5359,6 +5733,7 @@ export function PaperEditor({
                     hidden={!linkValue}
                     onClick={() => {
                       setLinkValue("");
+                      setLinkTargetId(null);
                       setLinkSelected(-1);
                       setLinkSuggestionOpen(false);
                       setLinkError("");
@@ -5391,6 +5766,7 @@ export function PaperEditor({
                             onMouseDown={(event) => event.preventDefault()}
                             onClick={() => {
                               setLinkValue(candidate.title);
+                              setLinkTargetId(candidate.id);
                               setLinkError("");
                               setLinkSelected(-1);
                               setLinkSuggestionOpen(false);
@@ -5435,8 +5811,21 @@ export function PaperEditor({
                   <span className="editor-link-keys" aria-hidden="true">
                     <kbd>↑</kbd><kbd>↓</kbd><span>选择</span><kbd>Enter</kbd><span>插入</span>
                   </span>
-                  <button className="page-action small" id="insertLinkCancel" type="button" onClick={() => closeLinkPopover(true)}>取消</button>
-                  <button className="page-action small is-primary" id="insertLinkConfirm" type="button" onClick={() => insertLink()}>插入链接</button>
+                  <button className="page-action" id="insertLinkCancel" type="button" onClick={() => closeLinkPopover(true)}>取消</button>
+                  <button
+                    className="page-action is-primary"
+                    id="insertLinkConfirm"
+                    type="button"
+                    onClick={() => {
+                      const chosen =
+                        linkSuggestionOpen && linkSelectedSafe >= 0
+                          ? linkSuggestions[linkSelectedSafe]
+                          : undefined;
+                      insertLink(chosen?.title, chosen?.id ?? linkTargetId ?? undefined);
+                    }}
+                  >
+                    插入链接
+                  </button>
                 </div>
               </div>
             </div>
@@ -5657,22 +6046,22 @@ export function PaperEditor({
               aria-label="正文"
               onContextMenu={handleBlocksContextMenu}
               onPointerDown={beginBlocksPointerDown}
+              onPointerOver={handleBlocksPointerOver}
+              onPointerOut={handleBlocksPointerOut}
               onClick={(event) => {
                 const target = event.target as Element | null;
                 const link = target?.closest<HTMLAnchorElement>("a.wikilink");
                 if (!link) return;
-                event.preventDefault();
-                const dataLink = link.dataset.link || link.textContent || "";
-                if (mode === "read" || event.ctrlKey || event.metaKey) {
-                  onOpenWikilink(dataLink, event.ctrlKey || event.metaKey);
-                } else {
-                  const after = document.createRange();
-                  after.setStartAfter(link);
-                  after.collapse(true);
-                  selectRange(after);
-                  link.closest<HTMLElement>('[contenteditable="true"]')?.focus({ preventScroll: true });
-                  selectRange(after);
+                const openInNewTab = event.ctrlKey || event.metaKey;
+                if (mode === "read" || openInNewTab) {
+                  event.preventDefault();
+                  openExistingWikilink(link, openInNewTab);
+                  return;
                 }
+                // Edit mode plain click stays inline: the anchor has no href at
+                // this point, so the browser places the caret inside its text.
+                // The hover toolbar exposes open/edit/copy/remove.
+                showLinkHoverBar(link);
               }}
             >
               {note.blocks.map((block) => {
@@ -6012,6 +6401,77 @@ export function PaperEditor({
           onFormat={(format: InlineFormat) => runInline(format)}
           onLink={() => openLinkPopover()}
           onClear={() => runInline("clear")}
+        />
+      ) : null}
+
+      {linkHover && mode === "edit" && !editLink
+        ? createPortal(
+            <div
+              className="popover link-hover-bar"
+              id="linkHoverBar"
+              role="toolbar"
+              aria-label="链接操作"
+              ref={linkHoverBarRef}
+              style={{ left: linkHover.left, top: linkHover.top }}
+              onPointerDown={(event) => event.preventDefault()}
+              onPointerEnter={handleLinkHoverBarEnter}
+              onPointerLeave={handleLinkHoverBarLeave}
+            >
+              <button
+                className="link-hover-btn"
+                id="linkHoverOpen"
+                type="button"
+                aria-label="打开笔记"
+                title="打开笔记"
+                onClick={(event) => openExistingWikilink(linkHover.anchor, event.ctrlKey || event.metaKey)}
+              >
+                <Icon name="ic-tabler-external-link-outline" />
+              </button>
+              <button
+                className="link-hover-btn"
+                id="linkHoverEdit"
+                type="button"
+                aria-label="编辑链接"
+                title="编辑链接"
+                onClick={() => openEditLinkForm(linkHover.anchor)}
+              >
+                <Icon name="ic-tabler-pencil-outline" />
+              </button>
+              <button
+                className="link-hover-btn"
+                id="linkHoverCopy"
+                type="button"
+                aria-label="复制链接"
+                title="复制链接"
+                onClick={() => copyExistingWikilinkMarkdown(linkHover.anchor)}
+              >
+                <Icon name="ic-tabler-copy-outline" />
+              </button>
+              <button
+                className="link-hover-btn"
+                id="linkHoverRemove"
+                type="button"
+                aria-label="移除链接"
+                title="移除链接"
+                onClick={() => removeExistingWikilink(linkHover.anchor)}
+              >
+                <Icon name="ic-tabler-link-off-outline" />
+              </button>
+            </div>,
+            document.body,
+          )
+        : null}
+
+      {editLink ? (
+        <LinkEditForm
+          position={editLink.position}
+          notes={Object.values(allNotes)}
+          currentNoteId={note.id}
+          initialLabel={editLink.initialLabel}
+          initialTargetValue={editLink.initialTargetValue}
+          initialTargetTitle={editLink.initialTargetTitle}
+          onSave={saveEditLinkForm}
+          onClose={closeEditLinkForm}
         />
       ) : null}
 

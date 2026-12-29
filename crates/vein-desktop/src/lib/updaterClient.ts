@@ -29,14 +29,14 @@ export const nativeUpdaterApi: UpdaterApi = {
 /* Browser-only preview backend. The packaged desktop app always uses the
    native Rust updater above; this keeps the static frontend demo interactive
    without ever contacting the network or touching files. */
-const DEMO_VERSION = "0.1.0-preview.10";
-const DEMO_NEXT_VERSION = "0.1.0-preview.11";
+const DEMO_VERSION = "0.1.0-preview.11";
+const DEMO_NEXT_VERSION = "0.1.0-preview.12";
 const DEMO_TOTAL_BYTES = 60_817_408;
 const DEMO_RELEASE_NOTES = [
-  "首次启动改为选择笔记库位置的小窗口，之后可在设置中更换；书库新增新建文件夹、拖拽换组与撤销。",
-  "反向链接改为从正文实时派生，点击可定位引用位置，Ctrl/⌘ 点击在新标签页打开；切换标签页保留编辑状态与滚动位置。",
-  "MCP 新增笔记规范提示与 11 个工具、永久删除预览保护、独立 HTTP/HTTPS 访问与客户端配置。",
-  "优化并发读写性能，减少锁等待与 BUSY；Windows 并发读取时不再偶发写入失败。",
+  "笔记链接改用稳定身份绑定，重命名或移动后仍可解析；旧式标题/别名/路径链接继续兼容。",
+  "编辑态可内联修改链接文字或切换目标，并复制或移除链接；所有操作接入撤销重做与自动保存。",
+  "桌面控件统一为 small / medium / large 三档，默认 medium；紧凑模块显式使用 small。",
+  "MCP 写权限「创建」「修改」「删除」改为互相独立，取消任一项不再清空其他项；旧配置安全迁移。",
 ];
 
 function demoInitialState(): UpdateStateDto {
@@ -87,9 +87,9 @@ const demoUpdaterApi: UpdaterApi = {
     demoState.release = {
       version: DEMO_NEXT_VERSION,
       tag: `v${DEMO_NEXT_VERSION}`,
-      publishedAt: "2026-12-28",
+      publishedAt: "2026-12-29",
       notes: [...DEMO_RELEASE_NOTES],
-      assetName: "vein-0.1.0-preview.11-windows-x64-setup.exe",
+      assetName: "vein-0.1.0-preview.12-windows-x64-setup.exe",
       assetSize: DEMO_TOTAL_BYTES,
     };
     return demoSnapshot();

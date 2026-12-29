@@ -52,6 +52,109 @@ impl McpWriteMode {
     }
 }
 
+/// One independently grantable MCP permission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum McpPermission {
+    Create,
+    Modify,
+    Delete,
+}
+
+impl McpPermission {
+    pub const ALL: [Self; 3] = [Self::Create, Self::Modify, Self::Delete];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Create => "create",
+            Self::Modify => "modify",
+            Self::Delete => "delete",
+        }
+    }
+}
+
+/// Independently managed MCP capabilities. No permission implies another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct McpPermissions {
+    pub create: bool,
+    pub modify: bool,
+    pub delete: bool,
+}
+
+impl McpPermissions {
+    pub const NONE: Self = Self {
+        create: false,
+        modify: false,
+        delete: false,
+    };
+
+    pub const fn new(create: bool, modify: bool, delete: bool) -> Self {
+        Self {
+            create,
+            modify,
+            delete,
+        }
+    }
+
+    pub fn from_list(list: &[McpPermission]) -> Self {
+        let mut permissions = Self::NONE;
+        for permission in list {
+            permissions.set(*permission, true);
+        }
+        permissions
+    }
+
+    /// Canonical order: create, modify, delete, with duplicates removed.
+    pub fn to_vec(self) -> Vec<McpPermission> {
+        let mut result = Vec::with_capacity(3);
+        for permission in McpPermission::ALL {
+            if self.allows(permission) {
+                result.push(permission);
+            }
+        }
+        result
+    }
+
+    pub const fn allows(self, permission: McpPermission) -> bool {
+        match permission {
+            McpPermission::Create => self.create,
+            McpPermission::Modify => self.modify,
+            McpPermission::Delete => self.delete,
+        }
+    }
+
+    pub fn set(&mut self, permission: McpPermission, allowed: bool) {
+        match permission {
+            McpPermission::Create => self.create = allowed,
+            McpPermission::Modify => self.modify = allowed,
+            McpPermission::Delete => self.delete = allowed,
+        }
+    }
+
+    /// Expand a legacy tier for existing configuration files. Legacy deletion
+    /// only existed together with read-write, so delete-only and other partial
+    /// combinations are representable only by the new explicit permission list.
+    pub const fn from_legacy(mode: McpWriteMode, allow_delete: bool) -> Self {
+        match mode {
+            McpWriteMode::ReadOnly => Self::NONE,
+            McpWriteMode::CreateOnly => Self::new(true, false, false),
+            McpWriteMode::ReadWrite => Self::new(true, true, allow_delete),
+        }
+    }
+
+    /// Conservative compatibility values for the legacy `mode` / `allow_delete`
+    /// fields. Older readers never receive a permission the independent set
+    /// does not grant; full legacy-compatible sets keep their historical tier.
+    pub const fn legacy_mirror(self) -> (McpWriteMode, bool) {
+        match (self.create, self.modify, self.delete) {
+            (true, true, true) => (McpWriteMode::ReadWrite, true),
+            (true, true, false) => (McpWriteMode::ReadWrite, false),
+            (true, false, false) => (McpWriteMode::CreateOnly, false),
+            _ => (McpWriteMode::ReadOnly, false),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct ReviewPolicyDays {
@@ -75,10 +178,15 @@ impl Default for ReviewPolicyDays {
 pub struct StdioConfig {
     /// Disabled by default; must be explicitly enabled by a human.
     pub enabled: bool,
+    /// Legacy tier used only when `permissions` is absent (migration) and as a
+    /// conservative compatibility mirror when writing.
     pub mode: McpWriteMode,
-    /// Whether permanent deletions are allowed. Only effective with
-    /// `ReadWrite`; every other mode rejects `vein_delete` regardless.
+    /// Legacy delete opt-in, mirrored only for fully compatible permission
+    /// sets. New writes keep the authoritative copy in `permissions`.
     pub allow_delete: bool,
+    /// Authoritative independent create / modify / delete capabilities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<Vec<McpPermission>>,
 }
 
 impl Default for StdioConfig {
@@ -87,24 +195,42 @@ impl Default for StdioConfig {
             enabled: false,
             mode: McpWriteMode::ReadWrite,
             allow_delete: false,
+            permissions: Some(vec![McpPermission::Create, McpPermission::Modify]),
         }
     }
 }
 
 impl StdioConfig {
-    /// Drop a stale delete permission when the write mode does not allow it.
-    /// Loaded configurations are normalized in memory so a hand-edited file
-    /// cannot make the whole vault unreadable; the next save persists the
-    /// normalized value.
-    pub fn normalize_permissions(&mut self) {
-        if self.mode != McpWriteMode::ReadWrite {
-            self.allow_delete = false;
+    /// Resolve the authoritative independent permissions. Files written before
+    /// the explicit list existed migrate from the legacy tier; a stale legacy
+    /// delete opt-in outside read-write still fails closed.
+    pub fn effective_permissions(&self) -> McpPermissions {
+        match &self.permissions {
+            Some(list) => McpPermissions::from_list(list),
+            None => McpPermissions::from_legacy(self.mode, self.allow_delete),
         }
     }
 
-    /// Deletion requires both the read-write mode and the explicit opt-in.
+    /// Store the independent set in canonical order and update the legacy
+    /// compatibility mirrors.
+    pub fn set_permissions(&mut self, permissions: McpPermissions) {
+        self.permissions = Some(permissions.to_vec());
+        let (mode, allow_delete) = permissions.legacy_mirror();
+        self.mode = mode;
+        self.allow_delete = allow_delete;
+    }
+
+    /// Normalize hand-edited or legacy files in memory. Loading does not
+    /// rewrite the file; the next save persists the canonical permission list
+    /// and normalized mirrors.
+    pub fn normalize_permissions(&mut self) {
+        let permissions = self.effective_permissions();
+        self.set_permissions(permissions);
+    }
+
+    /// Deletion is independent of creation and modification.
     pub fn delete_allowed(&self) -> bool {
-        self.mode == McpWriteMode::ReadWrite && self.allow_delete
+        self.effective_permissions().delete
     }
 }
 
@@ -172,11 +298,6 @@ impl VaultConfig {
                 "lease_default_ttl_seconds must be greater than zero",
             ));
         }
-        if self.mcp.stdio.allow_delete && self.mcp.stdio.mode != McpWriteMode::ReadWrite {
-            return Err(CoreError::invalid_input(
-                "mcp.stdio.allow_delete requires mcp.stdio.mode = \"read-write\"",
-            ));
-        }
         Ok(())
     }
 }
@@ -206,8 +327,10 @@ pub fn load_config(vault_root: &Path) -> Result<VaultConfig> {
 }
 
 pub fn save_config(vault_root: &Path, config: &VaultConfig) -> Result<()> {
-    config.validate()?;
-    let text = toml::to_string_pretty(config)
+    let mut normalized = config.clone();
+    normalized.mcp.stdio.normalize_permissions();
+    normalized.validate()?;
+    let text = toml::to_string_pretty(&normalized)
         .map_err(|err| CoreError::internal(format!("failed to encode vault config: {err}")))?;
     let path = config_path(vault_root);
     if let Some(parent) = path.parent() {
@@ -267,6 +390,10 @@ allow_delete = true
         let loaded = load_config(&vault).expect("stale but fail-closed config must still load");
         assert_eq!(loaded.mcp.stdio.mode, McpWriteMode::ReadOnly);
         assert!(!loaded.mcp.stdio.allow_delete);
+        assert_eq!(
+            loaded.mcp.stdio.effective_permissions(),
+            McpPermissions::NONE
+        );
         assert!(!loaded.mcp.stdio.delete_allowed());
         // Loading does not rewrite the user's file; the next explicit save
         // writes the normalized value.
@@ -279,6 +406,7 @@ allow_delete = true
         let saved = fs::read_to_string(config_path(&vault)).unwrap();
         assert!(saved.contains("allow_delete = false"), "{saved}");
         assert!(saved.contains("mode = \"read-only\""), "{saved}");
+        assert!(saved.contains("permissions = []"), "{saved}");
     }
 
     #[test]
@@ -292,6 +420,7 @@ allow_delete = true
                     enabled: true,
                     mode: McpWriteMode::ReadWrite,
                     allow_delete: true,
+                    permissions: None,
                 },
             },
             ..VaultConfig::default()
@@ -300,5 +429,126 @@ allow_delete = true
         let loaded = load_config(&vault).unwrap();
         assert!(loaded.mcp.stdio.allow_delete);
         assert!(loaded.mcp.stdio.delete_allowed());
+        assert_eq!(
+            loaded.mcp.stdio.effective_permissions(),
+            McpPermissions::new(true, true, true)
+        );
+    }
+
+    #[test]
+    fn independent_permissions_roundtrip_for_every_combination() {
+        for bits in 0..8u8 {
+            let permissions = McpPermissions::new(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+            let temp = tempfile::tempdir().unwrap();
+            let vault = temp.path().join("vault");
+            fs::create_dir_all(vault.join(".vein")).unwrap();
+            let mut config = VaultConfig::default();
+            config.mcp.stdio.enabled = true;
+            config.mcp.stdio.set_permissions(permissions);
+            save_config(&vault, &config).unwrap();
+
+            let saved = fs::read_to_string(config_path(&vault)).unwrap();
+            let names: Vec<&str> = permissions
+                .to_vec()
+                .into_iter()
+                .map(McpPermission::as_str)
+                .collect();
+            let saved_toml: toml::Value =
+                toml::from_str(&saved).expect("saved config must be valid TOML");
+            let saved_names: Vec<&str> = saved_toml["mcp"]["stdio"]["permissions"]
+                .as_array()
+                .expect("permission list must be written")
+                .iter()
+                .map(|value| value.as_str().expect("permission must be a string"))
+                .collect();
+            assert_eq!(saved_names, names, "{saved}");
+
+            let loaded = load_config(&vault).unwrap();
+            assert_eq!(loaded.mcp.stdio.effective_permissions(), permissions);
+            assert_eq!(loaded.mcp.stdio.permissions, Some(permissions.to_vec()));
+            let (mode, allow_delete) = permissions.legacy_mirror();
+            assert_eq!(loaded.mcp.stdio.mode, mode);
+            assert_eq!(loaded.mcp.stdio.allow_delete, allow_delete);
+        }
+    }
+
+    #[test]
+    fn legacy_stdio_modes_migrate_to_explicit_permissions_without_widening() {
+        for (mode, mode_text, allow_delete, expected) in [
+            (
+                McpWriteMode::ReadOnly,
+                "read-only",
+                false,
+                McpPermissions::NONE,
+            ),
+            (
+                McpWriteMode::ReadOnly,
+                "read-only",
+                true,
+                McpPermissions::NONE,
+            ),
+            (
+                McpWriteMode::CreateOnly,
+                "create-only",
+                false,
+                McpPermissions::new(true, false, false),
+            ),
+            (
+                McpWriteMode::CreateOnly,
+                "create-only",
+                true,
+                McpPermissions::new(true, false, false),
+            ),
+            (
+                McpWriteMode::ReadWrite,
+                "read-write",
+                false,
+                McpPermissions::new(true, true, false),
+            ),
+            (
+                McpWriteMode::ReadWrite,
+                "read-write",
+                true,
+                McpPermissions::new(true, true, true),
+            ),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let vault = temp.path().join("vault");
+            fs::create_dir_all(vault.join(".vein")).unwrap();
+            fs::write(
+                config_path(&vault),
+                format!(
+                    "schema = 1\ntimezone = \"UTC\"\n[mcp.stdio]\nenabled = true\nmode = \"{mode_text}\"\nallow_delete = {allow_delete}\n"
+                ),
+            )
+            .unwrap();
+            let loaded = load_config(&vault).unwrap();
+            assert_eq!(loaded.mcp.stdio.mode, mode, "{mode_text}/{allow_delete}");
+            assert_eq!(loaded.mcp.stdio.effective_permissions(), expected);
+            assert_eq!(loaded.mcp.stdio.permissions, Some(expected.to_vec()));
+
+            save_config(&vault, &loaded).unwrap();
+            let saved = fs::read_to_string(config_path(&vault)).unwrap();
+            let (mirror_mode, mirror_delete) = expected.legacy_mirror();
+            let saved_toml: toml::Value = toml::from_str(&saved).unwrap();
+            let stdio = &saved_toml["mcp"]["stdio"];
+            assert_eq!(
+                stdio["mode"].as_str(),
+                Some(match mirror_mode {
+                    McpWriteMode::ReadOnly => "read-only",
+                    McpWriteMode::CreateOnly => "create-only",
+                    McpWriteMode::ReadWrite => "read-write",
+                })
+            );
+            assert_eq!(stdio["allow_delete"].as_bool(), Some(mirror_delete));
+            assert_eq!(
+                load_config(&vault)
+                    .unwrap()
+                    .mcp
+                    .stdio
+                    .effective_permissions(),
+                expected
+            );
+        }
     }
 }

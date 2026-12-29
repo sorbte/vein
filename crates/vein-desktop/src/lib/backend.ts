@@ -30,6 +30,7 @@ export interface BackendVerification {
 }
 
 export type McpWriteMode = "read-only" | "create-only" | "read-write";
+export type McpPermission = "create" | "modify" | "delete";
 
 export interface WireNote {
   id: string;
@@ -118,10 +119,13 @@ export interface RuntimeDesktopSettings {
     enabled: boolean;
     bind_addr: string;
     port: number;
+    /** Authoritative independent capabilities; may be any subset. */
+    permissions: McpPermission[];
+    /** Legacy compatibility mirror (`true` only when the independent set is complete read-write). */
     write_mode: McpWriteMode;
-    /** Legacy compatibility mirror (`true` only for `read-write`). */
+    /** Legacy compatibility mirror; authoritative values live in `permissions`. */
     write_enabled: boolean;
-    /** Permanent deletion requires `read-write` plus this explicit opt-in. */
+    /** Legacy compatibility mirror; deletion is controlled by `permissions` containing "delete". */
     allow_delete: boolean;
     bearer_token?: string | null;
   };
@@ -129,10 +133,13 @@ export interface RuntimeDesktopSettings {
     enabled: boolean;
     bind_addr: string;
     port: number;
+    /** Authoritative independent capabilities; may be any subset. */
+    permissions: McpPermission[];
+    /** Legacy compatibility mirror (`true` only when the independent set is complete read-write). */
     write_mode: McpWriteMode;
-    /** Legacy compatibility mirror (`true` only for `read-write`). */
+    /** Legacy compatibility mirror; authoritative values live in `permissions`. */
     write_enabled: boolean;
-    /** Permanent deletion requires `read-write` plus this explicit opt-in. */
+    /** Legacy compatibility mirror; deletion is controlled by `permissions` containing "delete". */
     allow_delete: boolean;
     bearer_token?: string | null;
     tls_cert_pem?: string | null;
@@ -188,6 +195,9 @@ export interface RuntimeSnapshot {
   cacheDir: string;
   settings: RuntimeDesktopSettings;
   stdioEnabled: boolean;
+  /** Authoritative independent capabilities; may be any subset. */
+  stdioPermissions: McpPermission[];
+  /** Legacy compatibility mirrors; UI logic must read stdioPermissions. */
   stdioMode: "read-only" | "create-only" | "read-write";
   stdioAllowDelete: boolean;
   httpStatus: RuntimeHttpStatus;
@@ -373,14 +383,10 @@ export async function backendRebuildIndex(): Promise<RuntimeSnapshot> {
 
 export async function backendSetStdio(
   enabled: boolean,
-  mode: "read-only" | "create-only" | "read-write",
-  allowDelete?: boolean,
+  permissions: McpPermission[],
 ): Promise<RuntimeSnapshot> {
   requireBackend();
-  return invoke<RuntimeSnapshot>(
-    "runtime_set_stdio",
-    allowDelete === undefined ? { enabled, mode } : { enabled, mode, allowDelete },
-  );
+  return invoke<RuntimeSnapshot>("runtime_set_stdio", { enabled, permissions });
 }
 
 export async function backendOpenRuntimeConfig(): Promise<string> {

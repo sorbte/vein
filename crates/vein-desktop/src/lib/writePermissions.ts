@@ -1,7 +1,7 @@
-import type { McpWriteMode } from "./backend";
+import type { McpPermission } from "./backend";
 
 /** Capabilities selectable in the write-permission multi-select. */
-export type WritePermission = "create" | "modify" | "delete";
+export type WritePermission = McpPermission;
 
 export interface WritePermissionOption {
   value: WritePermission;
@@ -17,18 +17,14 @@ export const WRITE_PERMISSION_OPTIONS: WritePermissionOption[] = [
   { value: "delete", label: "删除", hint: "永久删除" },
 ];
 
-/**
- * Keep the multi-select canonical: modifying or deleting implies creation,
- * and deleting implies modifying. Read/search/folders are always available.
- */
+/** Keep the independent selection in canonical option order, without adding or
+ *  removing any other permission. Read/search/folders are always available. */
 export function normalizePermissions(values: readonly string[]): WritePermission[] {
   const selected = new Set(values);
-  if (selected.has("modify") || selected.has("delete")) selected.add("create");
-  if (selected.has("delete")) selected.add("modify");
   return WRITE_PERMISSION_ORDER.filter((permission) => selected.has(permission));
 }
 
-/** Toggle one checkbox in the dependency-closed multi-select. */
+/** Toggle only the chosen checkbox; create, modify and delete are independent. */
 export function toggleWritePermission(
   current: readonly WritePermission[],
   permission: WritePermission,
@@ -36,35 +32,10 @@ export function toggleWritePermission(
   const selected = new Set(normalizePermissions(current));
   if (selected.has(permission)) {
     selected.delete(permission);
-    if (permission === "create") selected.clear();
-    else if (permission === "modify") selected.delete("delete");
   } else {
     selected.add(permission);
-    if (permission === "modify" || permission === "delete") selected.add("create");
-    if (permission === "delete") selected.add("modify");
   }
   return normalizePermissions([...selected]);
-}
-
-/** Map the persisted write mode + delete capability to selected options. */
-export function permissionsFromAccess(
-  writeMode: McpWriteMode,
-  allowDelete: boolean,
-): WritePermission[] {
-  if (writeMode === "read-only") return [];
-  if (writeMode === "create-only") return ["create"];
-  return allowDelete ? ["create", "modify", "delete"] : ["create", "modify"];
-}
-
-/** Map selected options back to the persisted access fields. */
-export function accessFromPermissions(permissions: readonly WritePermission[]): {
-  writeMode: McpWriteMode;
-  allowDelete: boolean;
-} {
-  const normalized = normalizePermissions(permissions);
-  if (normalized.length === 0) return { writeMode: "read-only", allowDelete: false };
-  if (!normalized.includes("modify")) return { writeMode: "create-only", allowDelete: false };
-  return { writeMode: "read-write", allowDelete: normalized.includes("delete") };
 }
 
 /** Human-readable selected set; no selection means read-only. */
@@ -76,18 +47,21 @@ export function permissionSummary(permissions: readonly WritePermission[]): stri
     .join("、");
 }
 
-export function permissionSummaryFromAccess(
-  writeMode: McpWriteMode,
-  allowDelete: boolean,
-): string {
-  return permissionSummary(permissionsFromAccess(writeMode, allowDelete));
-}
-
-/** Compact label for badges, status lines and runtime descriptions. */
-export function accessLabel(writeMode: McpWriteMode, allowDelete: boolean): string {
-  if (writeMode === "read-only") return "只读";
-  if (writeMode === "create-only") return "仅创建";
-  return allowDelete ? "读写·可删除" : "读写";
+/** Compact label for badges, status lines and runtime descriptions. Every
+ *  partial combination is named from the selected independent capabilities. */
+export function accessLabel(permissions: readonly WritePermission[]): string {
+  const normalized = normalizePermissions(permissions);
+  if (normalized.length === 0) return "只读";
+  if (normalized.length === 1) {
+    if (normalized[0] === "create") return "仅创建";
+    if (normalized[0] === "modify") return "仅修改";
+    return "仅删除";
+  }
+  if (normalized.length === 2 && normalized.includes("create") && normalized.includes("modify")) {
+    return "读写";
+  }
+  if (normalized.length === 3) return "读写·可删除";
+  return permissionSummary(normalized);
 }
 
 /** Multi-select trigger summary using the option order supplied by the menu. */

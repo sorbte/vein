@@ -15,17 +15,14 @@ import { downloadTextFile } from "../editor/markdown";
 import {
   endpointClientConfigHint,
   endpointClientConfigText,
-  normalizeHttpWriteMode,
   type ClientConfigProtocol,
 } from "../lib/httpClientConfig";
 import {
   WRITE_PERMISSION_OPTIONS,
-  accessFromPermissions,
   accessLabel,
   formatPermissionSelection,
+  normalizePermissions,
   permissionSummary,
-  permissionSummaryFromAccess,
-  permissionsFromAccess,
   toggleWritePermission,
   type WritePermission,
 } from "../lib/writePermissions";
@@ -67,8 +64,7 @@ interface SettingsModalProps {
   onGetLatestRuntime?: () => Promise<RuntimeSnapshot | null>;
   onSaveStdio?: (
     enabled: boolean,
-    mode: "read-only" | "create-only" | "read-write",
-    allowDelete: boolean,
+    permissions: WritePermission[],
   ) => Promise<RuntimeSnapshot>;
   onRunPatrolNow?: () => Promise<RuntimeSnapshot>;
   onRebuildIndex?: () => Promise<RuntimeSnapshot>;
@@ -171,10 +167,7 @@ function draftFromHttpEndpoint(http: RuntimeDesktopSettings["http"]): EndpointDr
     enabled: Boolean(http.enabled),
     bindAddr: http.bind_addr || "127.0.0.1",
     port: String(http.port || 8790),
-    permissions: permissionsFromAccess(
-      normalizeHttpWriteMode(http.write_mode, http.write_enabled),
-      Boolean(http.allow_delete),
-    ),
+    permissions: normalizePermissions(http.permissions),
     token: http.bearer_token ?? "",
   };
 }
@@ -184,10 +177,7 @@ function draftFromHttpsEndpoint(https: RuntimeDesktopSettings["https"]): HttpsDr
     enabled: Boolean(https.enabled),
     bindAddr: https.bind_addr || "127.0.0.1",
     port: String(https.port || 8843),
-    permissions: permissionsFromAccess(
-      normalizeHttpWriteMode(https.write_mode, https.write_enabled),
-      Boolean(https.allow_delete),
-    ),
+    permissions: normalizePermissions(https.permissions),
     token: https.bearer_token ?? "",
     tlsCert: https.tls_cert_pem ?? "",
     tlsKey: https.tls_key_pem ?? "",
@@ -405,9 +395,7 @@ export function SettingsModal({
     httpsDraftRef.current = nextHttps;
     setHttpsDraft(nextHttps);
     setStdio(snapshot.stdioEnabled);
-    setStdioPermissions(
-      permissionsFromAccess(snapshot.stdioMode, Boolean(snapshot.stdioAllowDelete)),
-    );
+    setStdioPermissions(normalizePermissions(snapshot.stdioPermissions));
   };
 
   const syncBackgroundFromSnapshot = (snapshot: RuntimeSnapshot) => {
@@ -530,7 +518,7 @@ export function SettingsModal({
 
   const describeMcp = (snapshot: RuntimeSnapshot): string => {
     const parts = [
-      `stdio ${snapshot.stdioEnabled ? `已开启（${permissionSummaryFromAccess(snapshot.stdioMode, Boolean(snapshot.stdioAllowDelete))}）` : "已关闭"}`,
+      `stdio ${snapshot.stdioEnabled ? `已开启（${permissionSummary(snapshot.stdioPermissions)}）` : "已关闭"}`,
     ];
     const status = snapshot.httpStatus;
     if (status.http_running) parts.push(`HTTP 运行中 ${status.http_bound_addr ?? ""}`);
@@ -554,7 +542,6 @@ export function SettingsModal({
     nextEnabled: boolean,
     nextPermissions: WritePermission[],
   ) => {
-    const nextAccess = accessFromPermissions(nextPermissions);
     setMcpError("");
     setMcpNotice("");
     const seq = ++mcpSeqRef.current;
@@ -573,7 +560,7 @@ export function SettingsModal({
       }, 120);
       return;
     }
-    void onSaveStdio(nextEnabled, nextAccess.writeMode, nextAccess.allowDelete)
+    void onSaveStdio(nextEnabled, nextPermissions)
       .then((snapshot) => {
         runtimeRef.current = snapshot;
         finish(false);
@@ -605,20 +592,36 @@ export function SettingsModal({
     applyStdio(stdio, next);
   };
 
-  const endpointPayload = (draft: EndpointDraftState): RuntimeDesktopSettings["http"] => {
-    const access = accessFromPermissions(draft.permissions);
+  const endpointPayload = (
+    draft: EndpointDraftState,
+  ): Pick<
+    RuntimeDesktopSettings["http"],
+    "enabled" | "bind_addr" | "port" | "permissions" | "bearer_token"
+  > => {
     return {
       enabled: draft.enabled,
       bind_addr: draft.bindAddr.trim(),
       port: Number(draft.port),
-      write_mode: access.writeMode,
-      write_enabled: access.writeMode === "read-write",
-      allow_delete: access.allowDelete,
+      permissions: normalizePermissions(draft.permissions),
       bearer_token: draft.token.trim() || null,
     };
   };
 
-  const httpsPayload = (draft: HttpsDraftState): RuntimeDesktopSettings["https"] => ({
+  const httpsPayload = (
+    draft: HttpsDraftState,
+  ): Pick<
+    RuntimeDesktopSettings["https"],
+    | "enabled"
+    | "bind_addr"
+    | "port"
+    | "permissions"
+    | "bearer_token"
+    | "tls_cert_pem"
+    | "tls_key_pem"
+    | "tls_auto_generated"
+    | "tls_cert_path"
+    | "tls_key_path"
+  > => ({
     ...endpointPayload(draft),
     tls_cert_pem: draft.tlsCert.trim() || null,
     tls_key_pem: draft.tlsKey.trim() || null,
@@ -1219,32 +1222,15 @@ export function SettingsModal({
   const httpsRunning = runtime
     ? Boolean(runtime.httpStatus.https_running && effectiveHttps?.enabled)
     : Boolean(httpsDraft.enabled);
-  const activeHttpAccess =
-    runtime && effectiveHttp
-      ? {
-          writeMode: normalizeHttpWriteMode(effectiveHttp.write_mode, effectiveHttp.write_enabled),
-          allowDelete: Boolean(effectiveHttp.allow_delete),
-        }
-      : accessFromPermissions(httpDraft.permissions);
-  const activeHttpsAccess =
-    runtime && effectiveHttps
-      ? {
-          writeMode: normalizeHttpWriteMode(effectiveHttps.write_mode, effectiveHttps.write_enabled),
-          allowDelete: Boolean(effectiveHttps.allow_delete),
-        }
-      : accessFromPermissions(httpsDraft.permissions);
-  const activeHttpPermissions = permissionsFromAccess(
-    activeHttpAccess.writeMode,
-    activeHttpAccess.allowDelete,
+  const activeHttpPermissions = normalizePermissions(
+    runtime && effectiveHttp ? effectiveHttp.permissions : httpDraft.permissions,
   );
-  const activeHttpsPermissions = permissionsFromAccess(
-    activeHttpsAccess.writeMode,
-    activeHttpsAccess.allowDelete,
+  const activeHttpsPermissions = normalizePermissions(
+    runtime && effectiveHttps ? effectiveHttps.permissions : httpsDraft.permissions,
   );
-  const stdioAccess = accessFromPermissions(stdioPermissions);
-  const activeHttpLabel = accessLabel(activeHttpAccess.writeMode, activeHttpAccess.allowDelete);
-  const activeHttpsLabel = accessLabel(activeHttpsAccess.writeMode, activeHttpsAccess.allowDelete);
-  const stdioLabel = accessLabel(stdioAccess.writeMode, stdioAccess.allowDelete);
+  const activeHttpLabel = accessLabel(activeHttpPermissions);
+  const activeHttpsLabel = accessLabel(activeHttpsPermissions);
+  const stdioLabel = accessLabel(stdioPermissions);
   const httpServiceDesc = !httpDraft.enabled
     ? "默认关闭；开启后在该协议地址上提供 MCP 服务。"
     : httpRunning
@@ -1486,7 +1472,7 @@ export function SettingsModal({
         <header className="settings-modal-head">
           <h1 className="settings-modal-title" id="settingsModalTitle">设置</h1>
           <div className="settings-modal-head-actions">
-            <button className="page-action small" type="button" title={runtime ? "打开真实的本机运行时配置 desktop-settings.toml" : "打开本机 UI 设置预览文件（不写入 vault，不是运行时生效配置）"} onClick={() => void openConfigFile()}>打开配置文件</button>
+            <button className="page-action" type="button" title={runtime ? "打开真实的本机运行时配置 desktop-settings.toml" : "打开本机 UI 设置预览文件（不写入 vault，不是运行时生效配置）"} onClick={() => void openConfigFile()}>打开配置文件</button>
             <button className="modal-close-btn" type="button" aria-label="关闭设置" title="关闭 (Esc)" onClick={onClose}>
               <Icon name="ic-tabler-x-outline" />
             </button>
@@ -1529,8 +1515,8 @@ export function SettingsModal({
                     <>
                       <div className="setting-row" id="stdioModeRow">
                         <div className="setting-copy">
-                          <h3 id="stdioModeLabel">stdio 写权限模式</h3>
-                          <p>可多选，全不选为只读；读取与检索始终允许。修改/删除会自动包含前置权限，取消前置项会一并取消。</p>
+                          <h3 id="stdioModeLabel">stdio 写权限</h3>
+                          <p>三项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选或取消任一项都只影响该项。</p>
                         </div>
                         <SettingsSelect
                           id="stdioModeSelect"
@@ -1553,7 +1539,7 @@ export function SettingsModal({
                           <p>粘贴到 AI 客户端配置中。</p>
                         </div>
                         <button
-                          className="page-action small"
+                          className="page-action"
                           type="button"
                           aria-haspopup="dialog"
                           onClick={(event) => openSubModal("stdio", event.currentTarget)}
@@ -1577,8 +1563,8 @@ export function SettingsModal({
                     <div className="http-config" id="mcpHttpConfig" role="group" aria-label="HTTP 协议设置">
                       <div className="http-config-row" id="httpWriteModeRow">
                         <div className="setting-copy">
-                          <h3 id="httpWriteModeLabel">HTTP 写权限模式</h3>
-                          <p>可多选，全不选为只读；读取与检索始终允许。修改/删除会自动包含前置权限，取消前置项会一并取消。</p>
+                          <h3 id="httpWriteModeLabel">HTTP 写权限</h3>
+                          <p>三项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选或取消任一项都只影响该项。</p>
                         </div>
                         <SettingsSelect
                           id="httpWriteModeSelect"
@@ -1630,13 +1616,13 @@ export function SettingsModal({
                             placeholder="开启服务时自动生成令牌，也可粘贴自定义令牌"
                           />
                           <div className="token-icon-actions" role="group" aria-label="HTTP 令牌操作">
-                            <button className="page-action small token-icon-btn" type="button" data-setting-action="generate-token" data-token-kind="http" title="生成令牌" aria-label="生成 HTTP 令牌" onClick={() => generateToken("http", false)}>
+                            <button className="page-action token-icon-btn" type="button" data-setting-action="generate-token" data-token-kind="http" title="生成令牌" aria-label="生成 HTTP 令牌" onClick={() => generateToken("http", false)}>
                               <Icon name="ic-tabler-lock-outline" />
                             </button>
-                            <button className="page-action small token-icon-btn" type="button" data-setting-action="rotate-token" data-token-kind="http" title="轮换令牌" aria-label="轮换 HTTP 令牌" onClick={() => generateToken("http", true)}>
+                            <button className="page-action token-icon-btn" type="button" data-setting-action="rotate-token" data-token-kind="http" title="轮换令牌" aria-label="轮换 HTTP 令牌" onClick={() => generateToken("http", true)}>
                               <Icon name="ic-tabler-repeat-outline" />
                             </button>
-                            <button className="page-action small token-icon-btn" type="button" data-setting-action="copy-token" data-token-kind="http" title="复制令牌" aria-label="复制 HTTP 令牌" onClick={() => void copyToken("http")}>
+                            <button className="page-action token-icon-btn" type="button" data-setting-action="copy-token" data-token-kind="http" title="复制令牌" aria-label="复制 HTTP 令牌" onClick={() => void copyToken("http")}>
                               <Icon name="ic-tabler-copy-outline" />
                             </button>
                           </div>
@@ -1647,7 +1633,7 @@ export function SettingsModal({
                           <h3>HTTP 监听地址与端口</h3>
                           <p>仅本机监听，非本机访问请使用 HTTPS。</p>
                         </div>
-                        <button className="page-action small" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("httpListen", event.currentTarget)}>配置</button>
+                        <button className="page-action" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("httpListen", event.currentTarget)}>配置</button>
                       </div>
                       <div className="http-config-row" id="httpClientConfigRow">
                         <div className="setting-copy">
@@ -1655,7 +1641,7 @@ export function SettingsModal({
                           <p>粘贴到 AI 客户端配置中。</p>
                         </div>
                         <button
-                          className="page-action small"
+                          className="page-action"
                           type="button"
                           aria-haspopup="dialog"
                           onClick={(event) => openSubModal("httpConfig", event.currentTarget)}
@@ -1679,8 +1665,8 @@ export function SettingsModal({
                     <div className="http-config" id="mcpHttpsConfig" role="group" aria-label="HTTPS 协议设置">
                       <div className="http-config-row" id="httpsWriteModeRow">
                         <div className="setting-copy">
-                          <h3 id="httpsWriteModeLabel">HTTPS 写权限模式</h3>
-                          <p>可多选，全不选为只读；读取与检索始终允许。修改/删除会自动包含前置权限，取消前置项会一并取消。</p>
+                          <h3 id="httpsWriteModeLabel">HTTPS 写权限</h3>
+                          <p>三项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选或取消任一项都只影响该项。</p>
                         </div>
                         <SettingsSelect
                           id="httpsWriteModeSelect"
@@ -1732,13 +1718,13 @@ export function SettingsModal({
                             placeholder="开启服务时自动生成令牌，也可粘贴自定义令牌"
                           />
                           <div className="token-icon-actions" role="group" aria-label="HTTPS 令牌操作">
-                            <button className="page-action small token-icon-btn" type="button" data-setting-action="generate-token" data-token-kind="https" title="生成令牌" aria-label="生成 HTTPS 令牌" onClick={() => generateToken("https", false)}>
+                            <button className="page-action token-icon-btn" type="button" data-setting-action="generate-token" data-token-kind="https" title="生成令牌" aria-label="生成 HTTPS 令牌" onClick={() => generateToken("https", false)}>
                               <Icon name="ic-tabler-lock-outline" />
                             </button>
-                            <button className="page-action small token-icon-btn" type="button" data-setting-action="rotate-token" data-token-kind="https" title="轮换令牌" aria-label="轮换 HTTPS 令牌" onClick={() => generateToken("https", true)}>
+                            <button className="page-action token-icon-btn" type="button" data-setting-action="rotate-token" data-token-kind="https" title="轮换令牌" aria-label="轮换 HTTPS 令牌" onClick={() => generateToken("https", true)}>
                               <Icon name="ic-tabler-repeat-outline" />
                             </button>
-                            <button className="page-action small token-icon-btn" type="button" data-setting-action="copy-token" data-token-kind="https" title="复制令牌" aria-label="复制 HTTPS 令牌" onClick={() => void copyToken("https")}>
+                            <button className="page-action token-icon-btn" type="button" data-setting-action="copy-token" data-token-kind="https" title="复制令牌" aria-label="复制 HTTPS 令牌" onClick={() => void copyToken("https")}>
                               <Icon name="ic-tabler-copy-outline" />
                             </button>
                           </div>
@@ -1749,14 +1735,14 @@ export function SettingsModal({
                           <h3>HTTPS 监听地址与端口</h3>
                           <p>独立于 HTTP 的监听地址与端口。</p>
                         </div>
-                        <button className="page-action small" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("httpsListen", event.currentTarget)}>配置</button>
+                        <button className="page-action" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("httpsListen", event.currentTarget)}>配置</button>
                       </div>
                       <div className="http-config-row" id="httpsTlsRow">
                         <div className="setting-copy">
                           <h3>TLS 证书</h3>
                           <p id="mcpTlsSummary">{tlsSummary}</p>
                         </div>
-                        <button className="page-action small" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("tls", event.currentTarget)}>配置</button>
+                        <button className="page-action" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("tls", event.currentTarget)}>配置</button>
                       </div>
                       <div className="http-config-row" id="httpsClientConfigRow">
                         <div className="setting-copy">
@@ -1764,7 +1750,7 @@ export function SettingsModal({
                           <p>粘贴到 AI 客户端配置中。</p>
                         </div>
                         <button
-                          className="page-action small"
+                          className="page-action"
                           type="button"
                           aria-haspopup="dialog"
                           onClick={(event) => openSubModal("httpsConfig", event.currentTarget)}
@@ -1822,7 +1808,7 @@ export function SettingsModal({
                           <span id="inspectScopeSummary"> · {scopeSummary(scopes)}</span>
                         </p>
                       </div>
-                      <button className="page-action small" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("patrol", event.currentTarget)}>配置</button>
+                      <button className="page-action" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("patrol", event.currentTarget)}>配置</button>
                     </div>
                   ) : null}
                   <div className="setting-row">
@@ -1831,7 +1817,7 @@ export function SettingsModal({
                       <p id="inspectRunCopy">{inspectBusy ? "正在巡检…" : "只读，不受定时开关影响。"}</p>
                     </div>
                     <button
-                      className={`page-action small${inspectBusy ? " is-busy" : ""}`}
+                      className={`page-action${inspectBusy ? " is-busy" : ""}`}
                       id="runInspectBtn"
                       type="button"
                       disabled={inspectBusy}
@@ -1918,7 +1904,7 @@ export function SettingsModal({
                       </p>
                     </div>
                     <button
-                      className="page-action small"
+                      className="page-action"
                       id="changeVaultLocationBtn"
                       type="button"
                       disabled={!runtime || !onChangeVaultLocation}
@@ -1939,7 +1925,7 @@ export function SettingsModal({
                   <div className="setting-row">
                     <div className="setting-copy"><h3>重建索引</h3><p>仅重建检索缓存，不改笔记。</p></div>
                     <button
-                      className={`page-action small${indexBusy ? " is-busy" : ""}`}
+                      className={`page-action${indexBusy ? " is-busy" : ""}`}
                       id="rebuildIndexBtn"
                       type="button"
                       disabled={indexBusy}
@@ -1973,7 +1959,7 @@ export function SettingsModal({
                       <h3 id="logCountTitle">错误与警告（{runtime?.logs.length ?? 0}）</h3>
                       <p id="logCountDesc">{runtime?.logs.length ? runtime.logs.slice(-3).join("；") : "暂无记录。"}</p>
                     </div>
-                    <button className="page-action small" id="clearLogBtn" type="button" disabled title="当前没有记录">
+                    <button className="page-action" id="clearLogBtn" type="button" disabled title="当前没有记录">
                       <Icon name="ic-tabler-trash-outline" />
                       <span>清空日志</span>
                     </button>
@@ -2265,7 +2251,7 @@ export function SettingsModal({
                 <pre className="config-code"><code id="stdioConfigCode">{stdioConfigText}</code></pre>
               </div>
               <footer className="sub-modal-actions">
-                <button className="page-action small" id="stdioConfigCopyBtn" type="button" onClick={() => void copyStdioConfig()}><Icon name="ic-tabler-copy-outline" /><span>复制</span></button>
+                <button className="page-action" id="stdioConfigCopyBtn" type="button" onClick={() => void copyStdioConfig()}><Icon name="ic-tabler-copy-outline" /><span>复制</span></button>
               </footer>
             </section>
           ) : null}
@@ -2284,7 +2270,7 @@ export function SettingsModal({
                 <p className="sub-modal-hint" id="httpConfigHint">{httpConfigHint}</p>
               </div>
               <footer className="sub-modal-actions">
-                <button className="page-action small is-primary" id="httpConfigCopyBtn" type="button" onClick={() => void copyEndpointConfig("http")}><Icon name="ic-tabler-copy-outline" /><span>复制</span></button>
+                <button className="page-action is-primary" id="httpConfigCopyBtn" type="button" onClick={() => void copyEndpointConfig("http")}><Icon name="ic-tabler-copy-outline" /><span>复制</span></button>
               </footer>
             </section>
           ) : null}
@@ -2303,7 +2289,7 @@ export function SettingsModal({
                 <p className="sub-modal-hint" id="httpsConfigHint">{httpsConfigHint}</p>
               </div>
               <footer className="sub-modal-actions">
-                <button className="page-action small is-primary" id="httpsConfigCopyBtn" type="button" onClick={() => void copyEndpointConfig("https")}><Icon name="ic-tabler-copy-outline" /><span>复制</span></button>
+                <button className="page-action is-primary" id="httpsConfigCopyBtn" type="button" onClick={() => void copyEndpointConfig("https")}><Icon name="ic-tabler-copy-outline" /><span>复制</span></button>
               </footer>
             </section>
           ) : null}
@@ -2348,8 +2334,8 @@ export function SettingsModal({
                 </div>
               </div>
               <footer className="sub-modal-actions">
-                <button className="page-action small" type="button" onClick={() => closeSubModal()}>取消</button>
-                <button className="page-action small is-primary" id={subModal === "httpListen" ? "subHttpListenSave" : "subHttpsListenSave"} type="button" disabled={subSaving} onClick={() => void saveHttpListen()}>保存</button>
+                <button className="page-action" type="button" onClick={() => closeSubModal()}>取消</button>
+                <button className="page-action is-primary" id={subModal === "httpListen" ? "subHttpListenSave" : "subHttpsListenSave"} type="button" disabled={subSaving} onClick={() => void saveHttpListen()}>保存</button>
               </footer>
             </section>
           ) : null}
@@ -2375,8 +2361,8 @@ export function SettingsModal({
                 </label>
               </div>
               <footer className="sub-modal-actions">
-                <button className="page-action small" type="button" onClick={() => closeSubModal()}>取消</button>
-                <button className="page-action small is-primary" id="subTlsSave" type="button" disabled={subSaving} onClick={() => void saveTls()}>保存</button>
+                <button className="page-action" type="button" onClick={() => closeSubModal()}>取消</button>
+                <button className="page-action is-primary" id="subTlsSave" type="button" disabled={subSaving} onClick={() => void saveTls()}>保存</button>
               </footer>
             </section>
           ) : null}
@@ -2426,8 +2412,8 @@ export function SettingsModal({
                 </div>
               </div>
               <footer className="sub-modal-actions">
-                <button className="page-action small" type="button" onClick={() => closeSubModal()}>取消</button>
-                <button className="page-action small is-primary" id="subPatrolSave" type="button" disabled={subSaving} onClick={() => void savePatrolConfig()}>保存</button>
+                <button className="page-action" type="button" onClick={() => closeSubModal()}>取消</button>
+                <button className="page-action is-primary" id="subPatrolSave" type="button" disabled={subSaving} onClick={() => void savePatrolConfig()}>保存</button>
               </footer>
             </section>
           ) : null}
@@ -2505,7 +2491,7 @@ export function SettingsModal({
                     <span className="vault-location-card-meta">{vaultTargetMeta}</span>
                   </div>
                   <button
-                    className="page-action small"
+                    className="page-action"
                     type="button"
                     disabled={vaultLocationBusy || vaultLocationChecking}
                     onClick={() => void chooseVaultLocationTarget()}
@@ -2572,7 +2558,7 @@ export function SettingsModal({
             </div>
             <footer className="sub-modal-actions">
               <button
-                className="page-action small"
+                className="page-action"
                 type="button"
                 disabled={vaultLocationBusy}
                 onClick={() => closeVaultLocation()}
@@ -2580,7 +2566,7 @@ export function SettingsModal({
                 取消
               </button>
               <button
-                className="page-action small is-primary"
+                className="page-action is-primary"
                 id="confirmVaultLocationBtn"
                 type="button"
                 disabled={!vaultTargetReady || vaultLocationBusy || vaultLocationChecking}

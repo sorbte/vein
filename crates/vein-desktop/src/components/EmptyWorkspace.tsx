@@ -23,7 +23,7 @@ export function EmptyWorkspace({ onCreate, hasActiveNotes = true }: EmptyWorkspa
           <h1 className="empty-page-title" id="emptyPageTitle">从一张空白的纸开始</h1>
           <p className="empty-page-copy">{copy}</p>
           <div className="empty-page-actions" role="group" aria-label="空白页快捷入口">
-            <button className="page-action is-primary is-large" type="button" onClick={onCreate}>
+<button className="page-action is-primary" data-size="large" type="button" onClick={onCreate}>
               <Icon name="ic-tabler-file-plus-outline" />
               <span>新建笔记</span>
             </button>

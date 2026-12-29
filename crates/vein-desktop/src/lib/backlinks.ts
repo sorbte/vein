@@ -39,6 +39,23 @@ export interface ParsedWikilinkTarget {
   anchor: string;
 }
 
+/** Scheme shared with core for links bound to a note's stable id. */
+export const NOTE_ID_LINK_PREFIX = "id:";
+
+const ULID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/i;
+
+/** True for backend note ids (canonical ULIDs); demo ids stay legacy targets. */
+export function isStableNoteId(value: string): boolean {
+  return ULID.test(value.trim());
+}
+
+/** Lookup key for note ids: canonical uppercase for backend ULIDs, trimmed
+ *  verbatim for demo ids. Shared by backlinks, graph and review resolution. */
+export function normalizeNoteIdKey(value: string): string {
+  const trimmed = value.trim();
+  return ULID.test(trimmed) ? trimmed.toUpperCase() : trimmed;
+}
+
 export interface ResolvedWikilinkTarget {
   noteId: string;
   anchor: string;
@@ -157,11 +174,37 @@ export function parseWikilinkTarget(raw: string): ParsedWikilinkTarget {
 }
 
 /**
- * Resolve a wikilink target with the same precedence as core's link graph:
- * path-qualified targets match by path suffix; plain targets match file stem,
- * title or alias. Multiple matches are ambiguous and stay unresolved. The
- * frontend id is only consulted when the Markdown rules find no target, so a
- * stale path can never override a real title/alias/stem match.
+ * Return the note-id portion of an identity-bound wikilink target
+ * (`id:<note id>`), or null for legacy title/path targets. Malformed suffixes
+ * stay legacy targets, matching core's `note_id_from_link_target`.
+ */
+export function noteIdFromLinkTarget(value: string): string | null {
+  // Core strips a trailing `.md` (case-insensitively here) before checking
+  // the identity scheme.
+  const trimmed = value.trim().replace(/\.md$/i, "");
+  if (!trimmed.startsWith(NOTE_ID_LINK_PREFIX)) return null;
+  const id = trimmed.slice(NOTE_ID_LINK_PREFIX.length);
+  if (!ULID.test(id)) return null;
+  return id.toUpperCase();
+}
+
+/** Stable target for a new link to `noteId`; an optional heading/block
+ *  anchor is appended after `#`. */
+export function noteIdLinkTarget(noteId: string, anchor = ""): string {
+  const id = normalizeNoteIdKey(noteId);
+  const trimmedAnchor = anchor.trim().replace(/^#+/, "");
+  return `${NOTE_ID_LINK_PREFIX}${id}${trimmedAnchor ? `#${trimmedAnchor}` : ""}`;
+}
+
+/**
+ * Resolve a wikilink target like core's link graph:
+ * - `id:<note id>` matches only the stable note id (exactly one note, or the
+ *   link stays unresolved; titles/paths are never consulted);
+ * - legacy targets match title/alias regardless of `/` (titles may contain
+ *   slashes), and also match the file stem, or a path suffix when the target
+ *   contains `/`. Multiple matches are ambiguous and stay unresolved.
+ * The frontend id fallback is only consulted when the Markdown rules find no
+ * target, so a stale path can never override a real title/alias/stem match.
  */
 export function resolveWikilinkTarget(
   notes: readonly WikilinkNoteIdentity[],
@@ -169,6 +212,13 @@ export function resolveWikilinkTarget(
 ): ResolvedWikilinkTarget | null {
   const parsed = parseWikilinkTarget(rawTarget);
   if (!parsed.name) return null;
+  const identity = noteIdFromLinkTarget(parsed.name);
+  if (identity) {
+    const matches = notes.filter((note) => normalizeNoteIdKey(note.id) === identity);
+    return matches.length === 1
+      ? { noteId: matches[0].id, anchor: parsed.anchor }
+      : null;
+  }
   const wanted = normalizedLinkName(parsed.name);
   if (!wanted) return null;
   const hasSlash = wanted.includes("/");
@@ -179,14 +229,17 @@ export function resolveWikilinkTarget(
     const pathNoExt = path.replace(/\.md$/i, "");
     const stem = path ? (pathNoExt.split("/").pop() ?? "") : "";
     if (hasSlash) {
-      if (!stem || stem !== wantedStem) continue;
-      if (pathNoExt === wanted || pathNoExt.endsWith(`/${wanted}`)) {
+      if (
+        stem &&
+        stem === wantedStem &&
+        (pathNoExt === wanted || pathNoExt.endsWith(`/${wanted}`))
+      ) {
         matched.add(note.id);
       }
-      continue;
+    } else if (stem && stem === wanted) {
+      matched.add(note.id);
     }
     if (
-      (stem && stem === wanted) ||
       normalizeLookup(note.title || "未命名笔记") === wanted ||
       (note.aliases ?? []).some((alias) => normalizeLookup(alias) === wanted)
     ) {

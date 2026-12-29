@@ -22,7 +22,7 @@ use axum_server::tls_rustls::RustlsConfig;
 use serde_json::{Value, json};
 use tokio::runtime::Builder;
 use vein_core::NoteService;
-use vein_core::config::McpWriteMode;
+use vein_core::config::McpPermissions;
 
 use crate::server::handle_message;
 use crate::tools::McpAccess;
@@ -57,11 +57,9 @@ pub struct HttpServerConfig {
     /// ephemeral port.
     pub bind_addr: String,
     pub port: u16,
-    /// Default read-only when callers pass [`McpWriteMode::ReadOnly`].
-    pub write_mode: McpWriteMode,
-    /// Permanent deletion requires the read-write mode and this explicit
-    /// opt-in; otherwise `vein_delete`/`vein_delete_preview` are denied.
-    pub allow_delete: bool,
+    /// Independently managed create / modify / delete capabilities. Defaults
+    /// to read-only when callers pass [`McpPermissions::NONE`].
+    pub permissions: McpPermissions,
     /// Must be non-empty. Requests need `Authorization: Bearer <token>`.
     pub bearer_token: String,
     /// When set, serve HTTPS using these PEM files.
@@ -73,8 +71,7 @@ impl std::fmt::Debug for HttpServerConfig {
         f.debug_struct("HttpServerConfig")
             .field("bind_addr", &self.bind_addr)
             .field("port", &self.port)
-            .field("write_mode", &self.write_mode)
-            .field("allow_delete", &self.allow_delete)
+            .field("permissions", &self.permissions)
             .field("bearer_token", &"<redacted>")
             .field("tls", &self.tls)
             .finish()
@@ -159,7 +156,7 @@ impl HttpServerHandle {
 
         let state = AppState {
             note,
-            access: McpAccess::new(config.write_mode, config.allow_delete),
+            access: McpAccess::new(config.permissions),
             bearer_token: Arc::from(config.bearer_token.as_bytes()),
         };
         let app = router(state);

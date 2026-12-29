@@ -549,7 +549,7 @@ export function Library({
         >
           <nav className="primary-nav" aria-label="主导航">
             <button
-              className="page-action small is-primary sidebar-new-note-btn"
+              className="page-action is-primary sidebar-new-note-btn"
               id="newNoteBtn"
               type="button"
               title="新建笔记"
@@ -672,6 +672,7 @@ export function Library({
                       <>
                         <button
                           className="folder-action-btn"
+                          data-size="small"
                           type="button"
                           aria-label={`文件夹操作：${folder.label}`}
                           title="文件夹操作"
@@ -688,6 +689,7 @@ export function Library({
                         </button>
                         <button
                           className="folder-new-btn"
+                          data-size="small"
                           type="button"
                           aria-label={`在“${folder.label}”中新建笔记`}
                           title="新建笔记"

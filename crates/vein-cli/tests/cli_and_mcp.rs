@@ -81,31 +81,53 @@ impl CliEnv {
         })
     }
 
-    fn enable_stdio(&self, mode: &str) {
-        let config = self.run_json(&["config", "set-stdio", "--enabled", "true", "--mode", mode]);
-        assert_eq!(config["mcp"]["stdio"]["enabled"], true);
-        assert_eq!(config["mcp"]["stdio"]["mode"], mode);
-    }
-
-    fn enable_stdio_with_delete(&self, mode: &str, allow_delete: bool) {
-        let allow_delete = if allow_delete { "true" } else { "false" };
+    fn enable_stdio_with_permissions(&self, create: bool, modify: bool, delete: bool) -> Value {
+        let flag = |value: bool| if value { "true" } else { "false" };
         let config = self.run_json(&[
             "config",
             "set-stdio",
             "--enabled",
             "true",
-            "--mode",
-            mode,
+            "--allow-create",
+            flag(create),
+            "--allow-modify",
+            flag(modify),
             "--allow-delete",
-            allow_delete,
+            flag(delete),
         ]);
+        let mut permissions = Vec::new();
+        if create {
+            permissions.push("create");
+        }
+        if modify {
+            permissions.push("modify");
+        }
+        if delete {
+            permissions.push("delete");
+        }
         assert_eq!(config["mcp"]["stdio"]["enabled"], true);
-        assert_eq!(config["mcp"]["stdio"]["mode"], mode);
-        assert_eq!(
-            config["mcp"]["stdio"]["allow_delete"],
-            allow_delete == "true"
-        );
+        assert_stdio_mirror(&config, &permissions);
+        config
     }
+}
+
+fn expected_stdio_mirror(permissions: &[&str]) -> (&'static str, bool) {
+    match permissions {
+        ["create", "modify", "delete"] => ("read-write", true),
+        ["create", "modify"] => ("read-write", false),
+        ["create"] => ("create-only", false),
+        _ => ("read-only", false),
+    }
+}
+
+fn assert_stdio_mirror(config: &Value, permissions: &[&str]) {
+    let (mode, allow_delete) = expected_stdio_mirror(permissions);
+    assert_eq!(config["mcp"]["stdio"]["permissions"], json!(permissions));
+    assert_eq!(config["mcp"]["stdio"]["mode"], mode, "legacy mode mirror");
+    assert_eq!(
+        config["mcp"]["stdio"]["allow_delete"], allow_delete,
+        "legacy delete mirror"
+    );
 }
 
 struct McpProcess {
@@ -190,6 +212,19 @@ impl McpProcess {
         response["result"].clone()
     }
 
+    fn initialize(&mut self, client: &str) {
+        let init = self.request(
+            "initialize",
+            json!({
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": { "name": client, "version": "0.1" }
+            }),
+        );
+        assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+        self.notify("notifications/initialized", json!({}));
+    }
+
     fn finish(mut self) -> (std::process::ExitStatus, String, String) {
         drop(self.stdin.take());
         let mut extra_stdout = String::new();
@@ -219,6 +254,44 @@ fn expect_error<'a>(result: &'a Value, code: &str) -> &'a Value {
     error
 }
 
+fn expect_permission_error<'a>(
+    result: &'a Value,
+    tool: &str,
+    required_permission: &str,
+    granted: &[&str],
+) -> &'a Value {
+    let error = expect_error(result, "READ_ONLY");
+    let details = &error["details"];
+    assert_eq!(details["reason"], "permission_disabled", "{result:#}");
+    assert_eq!(
+        details["required_permission"], required_permission,
+        "{result:#}"
+    );
+    assert_eq!(details["permissions"], json!(granted), "{result:#}");
+    assert_eq!(details["tool"], tool, "{result:#}");
+    assert!(details.get("write_mode").is_none(), "{result:#}");
+    assert!(details.get("delete_disabled").is_none(), "{result:#}");
+    assert!(details.get("required_capability").is_none(), "{result:#}");
+    assert_eq!(error["retryable"], false, "{result:#}");
+    let hint = error["hint"].as_str().unwrap();
+    assert!(hint.contains("写权限"), "{result:#}");
+    let expected_label = match required_permission {
+        "create" => "创建",
+        "modify" => "修改",
+        "delete" => "删除",
+        other => panic!("unexpected permission {other}"),
+    };
+    assert!(hint.contains(expected_label), "{result:#}");
+    let expected_flag = match required_permission {
+        "create" => "--allow-create true",
+        "modify" => "--allow-modify true",
+        "delete" => "--allow-delete true",
+        other => panic!("unexpected permission {other}"),
+    };
+    assert!(hint.contains(expected_flag), "{result:#}");
+    error
+}
+
 #[test]
 fn cli_workflow_covers_config_note_operations_graph_doctor_and_exit_codes() {
     let env = CliEnv::new();
@@ -228,6 +301,7 @@ fn cli_workflow_covers_config_note_operations_graph_doctor_and_exit_codes() {
     assert_eq!(config["mcp"]["stdio"]["enabled"], false);
     assert_eq!(config["mcp"]["stdio"]["mode"], "read-write");
     assert_eq!(config["mcp"]["stdio"]["allow_delete"], false);
+    assert_stdio_mirror(&config, &["create", "modify"]);
 
     // stdio MCP is refused unless explicitly enabled; stdout stays empty.
     let disabled = env
@@ -428,7 +502,9 @@ fn cli_workflow_covers_config_note_operations_graph_doctor_and_exit_codes() {
     assert_eq!(adopt_again.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&adopt_again.stderr).contains("INVALID_INPUT"));
 
-    // Explicit config toggle round-trip.
+    // Explicit config toggle round-trip. Omitting permission flags preserves
+    // the authoritative set; --mode is a legacy preset applied before any
+    // explicit allow-* flags.
     let enabled = env.run_json(&[
         "config",
         "set-stdio",
@@ -439,19 +515,22 @@ fn cli_workflow_covers_config_note_operations_graph_doctor_and_exit_codes() {
     ]);
     assert_eq!(enabled["mcp"]["stdio"]["enabled"], true);
     assert_eq!(enabled["mcp"]["stdio"]["mode"], "read-only");
+    assert_stdio_mirror(&enabled, &[]);
     let disabled_again = env.run_json(&["config", "set-stdio", "--enabled", "false"]);
     assert_eq!(disabled_again["mcp"]["stdio"]["enabled"], false);
     assert_eq!(
         disabled_again["mcp"]["stdio"]["mode"], "read-only",
         "disabling stdio without --mode must preserve the tighter configured mode"
     );
+    assert_stdio_mirror(&disabled_again, &[]);
     let reenabled = env.run_json(&["config", "set-stdio", "--enabled", "true"]);
     assert_eq!(reenabled["mcp"]["stdio"]["enabled"], true);
     assert_eq!(reenabled["mcp"]["stdio"]["mode"], "read-only");
     assert_eq!(reenabled["mcp"]["stdio"]["allow_delete"], false);
+    assert_stdio_mirror(&reenabled, &[]);
 
-    // Delete permission is explicit, requires read-write mode, and is cleared
-    // when the mode is downgraded.
+    // --mode is a coarse preset: read-write grants create + modify and keeps
+    // the current independent delete permission; create-only clears the others.
     let with_delete = env.run_json(&[
         "config",
         "set-stdio",
@@ -462,8 +541,64 @@ fn cli_workflow_covers_config_note_operations_graph_doctor_and_exit_codes() {
         "--allow-delete",
         "true",
     ]);
-    assert_eq!(with_delete["mcp"]["stdio"]["allow_delete"], true);
-    let downgraded = env.run_json(&[
+    assert_stdio_mirror(&with_delete, &["create", "modify", "delete"]);
+    let read_write_keeps_delete = env.run_json(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--mode",
+        "read-write",
+    ]);
+    assert_stdio_mirror(&read_write_keeps_delete, &["create", "modify", "delete"]);
+    let create_only = env.run_json(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--mode",
+        "create-only",
+    ]);
+    assert_stdio_mirror(&create_only, &["create"]);
+    let read_write_again = env.run_json(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--mode",
+        "read-write",
+    ]);
+    assert_stdio_mirror(&read_write_again, &["create", "modify"]);
+
+    // Explicit allow-* flags override the preset item by item.
+    let preset_overridden = env.run_json(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--mode",
+        "read-only",
+        "--allow-modify",
+        "true",
+        "--allow-delete",
+        "true",
+    ]);
+    assert_stdio_mirror(&preset_overridden, &["modify", "delete"]);
+    let create_only_plus_delete = env.run_json(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--mode",
+        "create-only",
+        "--allow-delete",
+        "true",
+    ]);
+    assert_stdio_mirror(&create_only_plus_delete, &["create", "delete"]);
+
+    // Independent flags need no read-write mode: delete-only is valid and its
+    // legacy mirrors stay conservative (mode=read-only, allow_delete=false).
+    let cleared = env.run_json(&[
         "config",
         "set-stdio",
         "--enabled",
@@ -471,8 +606,8 @@ fn cli_workflow_covers_config_note_operations_graph_doctor_and_exit_codes() {
         "--mode",
         "read-only",
     ]);
-    assert_eq!(downgraded["mcp"]["stdio"]["allow_delete"], false);
-    let rejected = env.run(&[
+    assert_stdio_mirror(&cleared, &[]);
+    let delete_only = env.run_json(&[
         "config",
         "set-stdio",
         "--enabled",
@@ -480,12 +615,50 @@ fn cli_workflow_covers_config_note_operations_graph_doctor_and_exit_codes() {
         "--allow-delete",
         "true",
     ]);
-    assert_eq!(rejected.status.code(), Some(2));
+    assert_stdio_mirror(&delete_only, &["delete"]);
+    let persisted = env.run_json(&["config", "get"]);
+    assert_stdio_mirror(&persisted, &["delete"]);
+    let saved_text = std::fs::read_to_string(env.vault.join(".vein/config.toml")).unwrap();
     assert!(
-        String::from_utf8_lossy(&rejected.stderr).contains("allow_delete"),
-        "{}",
-        String::from_utf8_lossy(&rejected.stderr)
+        saved_text.contains("permissions = [\"delete\"]"),
+        "{saved_text}"
     );
+    assert!(saved_text.contains("mode = \"read-only\""), "{saved_text}");
+    assert!(saved_text.contains("allow_delete = false"), "{saved_text}");
+
+    // Explicit flags compose independently. Revoking create leaves modify and
+    // delete intact; turning off modify/delete leaves create-only.
+    let modify_delete = env.run_json(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--allow-modify",
+        "true",
+    ]);
+    assert_stdio_mirror(&modify_delete, &["modify", "delete"]);
+    let without_create = env.run_json(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--allow-create",
+        "false",
+    ]);
+    assert_stdio_mirror(&without_create, &["modify", "delete"]);
+    let create_only_flags = env.run_json(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--allow-create",
+        "true",
+        "--allow-modify",
+        "false",
+        "--allow-delete",
+        "false",
+    ]);
+    assert_stdio_mirror(&create_only_flags, &["create"]);
 
     // Read selection and stable error exit codes.
     let both = env.run(&["read", "--id", &id, "--path", "notes/cli-note.md"]);
@@ -516,7 +689,7 @@ fn cli_workflow_covers_config_note_operations_graph_doctor_and_exit_codes() {
 #[test]
 fn stdio_mcp_full_session_works_without_desktop_app_and_stdout_is_pure_jsonrpc() {
     let env = CliEnv::new();
-    env.enable_stdio_with_delete("read-write", true);
+    env.enable_stdio_with_permissions(true, true, true);
     let mut mcp = McpProcess::spawn(&env);
 
     let init = mcp.request(
@@ -915,7 +1088,7 @@ fn stdio_mcp_full_session_works_without_desktop_app_and_stdout_is_pure_jsonrpc()
 #[test]
 fn stdio_mcp_external_edit_invalidates_trust_and_retrust_restores_default_search() {
     let env = CliEnv::new();
-    env.enable_stdio("read-write");
+    env.enable_stdio_with_permissions(true, true, false);
     let mut mcp = McpProcess::spawn(&env);
     let init = mcp.request(
         "initialize",
@@ -1059,7 +1232,7 @@ fn stdio_mcp_read_only_mode_and_malformed_input_are_handled_cleanly() {
     assert!(!disabled.status.success());
     assert!(disabled.stdout.is_empty());
 
-    env.enable_stdio("read-only");
+    env.enable_stdio_with_permissions(false, false, false);
     let mut mcp = McpProcess::spawn(&env);
     let init = mcp.request(
         "initialize",
@@ -1145,51 +1318,291 @@ fn two_cli_processes_conflict_on_the_same_expected_revision() {
 }
 
 #[test]
-fn stdio_read_write_without_allow_delete_rejects_delete_preview() {
+fn stdio_create_and_modify_without_delete_permission_deny_delete_tools() {
     let env = CliEnv::new();
-    // Default allow_delete is false even when stdio is read-write.
-    env.enable_stdio("read-write");
+    // Create + modify without delete: the endpoint can still write notes, but
+    // delete tools name their own missing permission and the granted set.
+    env.enable_stdio_with_permissions(true, true, false);
     let mut mcp = McpProcess::spawn(&env);
-    mcp.request(
-        "initialize",
-        json!({
-            "protocolVersion": "2025-11-25",
-            "capabilities": {},
-            "clientInfo": { "name": "cli-delete-default", "version": "0.1" }
-        }),
-    );
-    mcp.notify("notifications/initialized", json!({}));
+    mcp.initialize("cli-delete-default");
+
+    // Permission is checked before the core: even an unknown id is READ_ONLY.
     let denied = mcp.call(
         "vein_delete_preview",
         json!({"id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"}),
     );
-    let error = expect_error(&denied, "READ_ONLY");
-    assert_eq!(error["details"]["reason"], "delete_disabled");
-    assert_eq!(error["details"]["required_capability"], "allow_delete");
-    assert_eq!(error["retryable"], false);
-    assert!(
-        error["hint"]
-            .as_str()
-            .unwrap()
-            .contains("allow-delete true"),
-        "{error}"
+    expect_permission_error(
+        &denied,
+        "vein_delete_preview",
+        "delete",
+        &["create", "modify"],
+    );
+
+    // Creating and modifying still work in the same session.
+    let created = mcp.call(
+        "vein_create",
+        json!({"title": "No delete yet", "body": "body"}),
+    );
+    let created = expect_ok(&created).clone();
+    let id = created["id"].as_str().unwrap().to_string();
+    let rev = created["revision"].as_str().unwrap().to_string();
+    let updated = mcp.call(
+        "vein_update",
+        json!({
+            "id": id,
+            "expected_revision": rev,
+            "append": "updated without delete"
+        }),
+    );
+    let updated = expect_ok(&updated).clone();
+    let rev = updated["revision"].as_str().unwrap().to_string();
+
+    let denied_preview = mcp.call("vein_delete_preview", json!({"id": id}));
+    expect_permission_error(
+        &denied_preview,
+        "vein_delete_preview",
+        "delete",
+        &["create", "modify"],
     );
     let denied_delete = mcp.call(
         "vein_delete",
         json!({
-            "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-            "expected_revision": "blake3:irrelevant",
+            "id": id,
+            "expected_revision": rev,
             "idempotency_key": "never-runs",
             "preview_token": "dp1.9999999999.deadbeef"
         }),
     );
-    let error = expect_error(&denied_delete, "READ_ONLY");
-    assert_eq!(error["details"]["reason"], "delete_disabled");
+    expect_permission_error(
+        &denied_delete,
+        "vein_delete",
+        "delete",
+        &["create", "modify"],
+    );
+    let still_there = mcp.call("vein_read", json!({"id": id}));
+    assert_eq!(
+        expect_ok(&still_there)["revision"],
+        rev,
+        "denied delete must not reach the core"
+    );
 
     let (status, extra_stdout, stderr) = mcp.finish();
     assert!(
         status.success(),
         "vein mcp exit={status:?}; stderr={stderr}"
+    );
+    assert!(
+        extra_stdout.trim().is_empty(),
+        "extra stdout: {extra_stdout:?}"
+    );
+    assert!(stderr.trim().is_empty(), "unexpected stderr: {stderr}");
+}
+
+#[test]
+fn stdio_permission_combinations_are_independent() {
+    let env = CliEnv::new();
+    let created = env.run_json(&["create", "Existing For Permissions", "--body", "base body"]);
+    let id = created["id"].as_str().unwrap().to_string();
+    let mut rev = created["revision"].as_str().unwrap().to_string();
+
+    // Modify-only: update and verify succeed; create and delete are denied and
+    // report only the granted modify permission.
+    env.enable_stdio_with_permissions(false, true, false);
+    let mut mcp = McpProcess::spawn(&env);
+    mcp.initialize("cli-modify-only");
+    let denied_create = mcp.call("vein_create", json!({"title": "Denied", "body": "denied"}));
+    expect_permission_error(&denied_create, "vein_create", "create", &["modify"]);
+    let updated = mcp.call(
+        "vein_update",
+        json!({
+            "id": id,
+            "expected_revision": rev,
+            "append": "modify-only append"
+        }),
+    );
+    let updated = expect_ok(&updated).clone();
+    rev = updated["revision"].as_str().unwrap().to_string();
+    let verified = mcp.call(
+        "vein_verify",
+        json!({
+            "id": id,
+            "expected_revision": rev,
+            "verification_basis": "modify-only verify"
+        }),
+    );
+    let verified = expect_ok(&verified).clone();
+    rev = verified["revision"].as_str().unwrap().to_string();
+    let denied_preview = mcp.call("vein_delete_preview", json!({"id": id}));
+    expect_permission_error(
+        &denied_preview,
+        "vein_delete_preview",
+        "delete",
+        &["modify"],
+    );
+    let denied_delete = mcp.call(
+        "vein_delete",
+        json!({
+            "id": id,
+            "expected_revision": rev,
+            "idempotency_key": "modify-only",
+            "preview_token": "dp1.9999999999.deadbeef"
+        }),
+    );
+    expect_permission_error(&denied_delete, "vein_delete", "delete", &["modify"]);
+    let still_there = mcp.call("vein_read", json!({"id": id}));
+    assert_eq!(
+        expect_ok(&still_there)["revision"],
+        rev,
+        "denied create/delete must not reach the core"
+    );
+    let (status, extra_stdout, stderr) = mcp.finish();
+    assert!(
+        status.success(),
+        "modify-only session exit={status:?}; stderr={stderr}"
+    );
+    assert!(
+        extra_stdout.trim().is_empty(),
+        "extra stdout: {extra_stdout:?}"
+    );
+    assert!(stderr.trim().is_empty(), "unexpected stderr: {stderr}");
+
+    // Delete-only: preview and delete succeed, while create and every
+    // modify-gated tool are denied and report only the granted delete permission.
+    env.enable_stdio_with_permissions(false, false, true);
+    let mut mcp = McpProcess::spawn(&env);
+    mcp.initialize("cli-delete-only");
+    let denied_create = mcp.call("vein_create", json!({"title": "Denied", "body": "denied"}));
+    expect_permission_error(&denied_create, "vein_create", "create", &["delete"]);
+    let denied_update = mcp.call(
+        "vein_update",
+        json!({"id": id, "expected_revision": rev, "append": "denied"}),
+    );
+    expect_permission_error(&denied_update, "vein_update", "modify", &["delete"]);
+    let denied_verify = mcp.call(
+        "vein_verify",
+        json!({
+            "id": id,
+            "expected_revision": rev,
+            "verification_basis": "denied"
+        }),
+    );
+    expect_permission_error(&denied_verify, "vein_verify", "modify", &["delete"]);
+    let denied_trust = mcp.call(
+        "vein_trust",
+        json!({
+            "id": id,
+            "expected_revision": rev,
+            "trusted": true,
+            "basis": "denied"
+        }),
+    );
+    expect_permission_error(&denied_trust, "vein_trust", "modify", &["delete"]);
+    let denied_move = mcp.call(
+        "vein_move",
+        json!({
+            "id": id,
+            "expected_revision": rev,
+            "new_path": "notes/denied-move.md"
+        }),
+    );
+    expect_permission_error(&denied_move, "vein_move", "modify", &["delete"]);
+    let denied_lease = mcp.call("vein_lease", json!({"action": "acquire", "id": id}));
+    expect_permission_error(&denied_lease, "vein_lease", "modify", &["delete"]);
+    let preview = mcp.call("vein_delete_preview", json!({"id": id}));
+    let preview = expect_ok(&preview).clone();
+    assert_eq!(preview["target"]["revision"], rev);
+    let token = preview["preview_token"].as_str().unwrap().to_string();
+    let deleted = mcp.call(
+        "vein_delete",
+        json!({
+            "id": id,
+            "expected_revision": rev,
+            "idempotency_key": "delete-only-e2e",
+            "preview_token": token
+        }),
+    );
+    assert_eq!(expect_ok(&deleted)["deleted"], true);
+    let gone = mcp.call("vein_read", json!({"id": id}));
+    expect_error(&gone, "NOT_FOUND");
+    let (status, extra_stdout, stderr) = mcp.finish();
+    assert!(
+        status.success(),
+        "delete-only session exit={status:?}; stderr={stderr}"
+    );
+    assert!(
+        extra_stdout.trim().is_empty(),
+        "extra stdout: {extra_stdout:?}"
+    );
+    assert!(stderr.trim().is_empty(), "unexpected stderr: {stderr}");
+
+    // Revoking create keeps modify and delete usable on the next endpoint.
+    env.enable_stdio_with_permissions(true, true, true);
+    let mut mcp = McpProcess::spawn(&env);
+    mcp.initialize("cli-before-revoke-create");
+    let existing = mcp.call(
+        "vein_create",
+        json!({"title": "Created Before Revoke", "body": "existing"}),
+    );
+    let existing = expect_ok(&existing).clone();
+    let existing_id = existing["id"].as_str().unwrap().to_string();
+    let existing_rev = existing["revision"].as_str().unwrap().to_string();
+    let (status, extra_stdout, stderr) = mcp.finish();
+    assert!(
+        status.success(),
+        "full-permission session exit={status:?}; stderr={stderr}"
+    );
+    assert!(
+        extra_stdout.trim().is_empty(),
+        "extra stdout: {extra_stdout:?}"
+    );
+    assert!(stderr.trim().is_empty(), "unexpected stderr: {stderr}");
+
+    let revoked = env.run_json(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--allow-create",
+        "false",
+    ]);
+    assert_stdio_mirror(&revoked, &["modify", "delete"]);
+    let mut mcp = McpProcess::spawn(&env);
+    mcp.initialize("cli-after-revoke-create");
+    let denied_create = mcp.call("vein_create", json!({"title": "Denied", "body": "denied"}));
+    expect_permission_error(
+        &denied_create,
+        "vein_create",
+        "create",
+        &["modify", "delete"],
+    );
+    let updated = mcp.call(
+        "vein_update",
+        json!({
+            "id": existing_id,
+            "expected_revision": existing_rev,
+            "append": "modify survives create revoke"
+        }),
+    );
+    let updated = expect_ok(&updated).clone();
+    let updated_rev = updated["revision"].as_str().unwrap().to_string();
+    let preview = mcp.call("vein_delete_preview", json!({"id": existing_id}));
+    let preview = expect_ok(&preview).clone();
+    assert_eq!(preview["target"]["revision"], updated_rev);
+    let token = preview["preview_token"].as_str().unwrap().to_string();
+    let deleted = mcp.call(
+        "vein_delete",
+        json!({
+            "id": existing_id,
+            "expected_revision": updated_rev,
+            "idempotency_key": "revoked-create",
+            "preview_token": token
+        }),
+    );
+    assert_eq!(expect_ok(&deleted)["deleted"], true);
+    let (status, extra_stdout, stderr) = mcp.finish();
+    assert!(
+        status.success(),
+        "revoked-create session exit={status:?}; stderr={stderr}"
     );
     assert!(
         extra_stdout.trim().is_empty(),

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use common::*;
-use vein_core::config::McpWriteMode;
+use vein_core::config::{McpPermission, McpPermissions, McpWriteMode};
 use vein_runtime::settings::PatrolSchedule;
 use vein_runtime::{
     DesktopRuntime, DesktopSettings, HttpRuntimeStatus, RuntimeEvent, RuntimePaths,
@@ -30,6 +30,10 @@ fn settings_update_persists_token_only_in_config_dir_and_reloads() {
     next.ui.graph_tag_filter = "rust".into();
     next.background.patrol.schedule = PatrolSchedule::Interval { minutes: 15 };
     next.background.tray_resident = true;
+    // update_settings canonicalizes endpoint permissions (None -> explicit
+    // lists); mirror that in the expected snapshot.
+    next.http.normalize_permissions();
+    next.https.normalize_permissions();
 
     let applied = runtime.update_settings(next.clone()).unwrap();
     assert_eq!(applied, next);
@@ -247,6 +251,8 @@ fn graph_max_nodes_persists_and_reloads_at_min_and_max() {
     assert_eq!(runtime.settings().ui.graph_max_nodes, 200);
 
     let mut next = runtime.settings().clone();
+    next.http.normalize_permissions();
+    next.https.normalize_permissions();
     next.ui.graph_max_nodes = 1;
     let applied = runtime.update_settings(next.clone()).unwrap();
     assert_eq!(applied, next);
@@ -279,6 +285,8 @@ fn graph_max_nodes_out_of_range_is_rejected_without_changing_persisted_settings(
     let env = TestEnv::new();
     let mut runtime = env.runtime();
     let mut initial = runtime.settings().clone();
+    initial.http.normalize_permissions();
+    initial.https.normalize_permissions();
     initial.ui.graph_max_nodes = 321;
     runtime.update_settings(initial.clone()).unwrap();
     let before = fs::read_to_string(env.config_file()).unwrap();
@@ -566,7 +574,10 @@ fn new_with_default_settings_starts_and_stops_without_registering_autostart() {
     // The real `new` constructor is safe here: default autostart=false means no
     // login item is registered (only the backend object is constructed).
     let mut runtime = DesktopRuntime::new(env.note.clone(), paths).unwrap();
-    assert_eq!(runtime.settings(), &DesktopSettings::default());
+    let mut expected = DesktopSettings::default();
+    expected.http.normalize_permissions();
+    expected.https.normalize_permissions();
+    assert_eq!(runtime.settings(), &expected);
     assert_eq!(runtime.http_status(), HttpRuntimeStatus::stopped());
     assert!(!runtime.is_background_required());
     assert!(runtime.poll_events().is_empty());
@@ -732,70 +743,121 @@ fn autostart_spec_quotes_spaced_absolute_paths_and_never_contains_bearer_token()
 }
 
 #[test]
-fn allow_delete_defaults_false_and_persists_only_with_read_write() {
+fn independent_permissions_persist_through_runtime_updates_without_linking() {
     let env = TestEnv::new();
     fs::create_dir_all(&env.paths.config_dir).unwrap();
-    // Split settings written before allow_delete existed must load as false.
+    // Split settings written before `permissions` existed migrate from the
+    // legacy read-write tier without enabling delete.
     fs::write(
-        env.config_file(),
-        "[http]\nenabled = false\nwrite_mode = \"read-write\"\n[https]\nenabled = false\nwrite_mode = \"read-write\"\n",
-    )
-    .unwrap();
+            env.config_file(),
+            "[http]\nenabled = false\nwrite_mode = \"read-write\"\n[https]\nenabled = false\nwrite_mode = \"read-write\"\n",
+        )
+        .unwrap();
     let mut runtime = env.runtime();
+    assert_eq!(
+        runtime.settings().http.effective_permissions(),
+        McpPermissions::new(true, true, false)
+    );
+    assert_eq!(
+        runtime.settings().https.effective_permissions(),
+        McpPermissions::new(true, true, false)
+    );
     assert!(!runtime.settings().http.allow_delete);
     assert!(!runtime.settings().https.allow_delete);
     assert_eq!(runtime.settings().http.write_mode, McpWriteMode::ReadWrite);
-    assert_eq!(runtime.settings().https.write_mode, McpWriteMode::ReadWrite);
 
-    // Explicit opt-in on both read-write endpoints roundtrips through disk.
+    // Explicit partial sets persist independently: modify+delete on HTTP,
+    // create-only on HTTPS.
     let mut next = runtime.settings().clone();
-    next.http.allow_delete = true;
-    next.https.allow_delete = true;
+    next.http
+        .set_permissions(McpPermissions::new(false, true, true));
+    next.https
+        .set_permissions(McpPermissions::new(true, false, false));
     let applied = runtime.update_settings(next.clone()).unwrap();
     assert_eq!(applied, next);
-    assert!(applied.http.allow_delete && applied.https.allow_delete);
-    let on_disk: toml::Table =
-        toml::from_str(&fs::read_to_string(env.config_file()).unwrap()).unwrap();
-    assert_eq!(on_disk["http"]["allow_delete"].as_bool(), Some(true));
-    assert_eq!(on_disk["https"]["allow_delete"].as_bool(), Some(true));
+    assert_eq!(
+        applied.http.effective_permissions(),
+        McpPermissions::new(false, true, true)
+    );
+    assert_eq!(
+        applied.https.effective_permissions(),
+        McpPermissions::new(true, false, false)
+    );
+    assert_eq!(applied.http.write_mode, McpWriteMode::ReadOnly);
+    assert!(!applied.http.allow_delete);
+    assert_eq!(applied.https.write_mode, McpWriteMode::CreateOnly);
+    assert!(!applied.https.allow_delete);
+    let on_disk = env.settings_on_disk();
+    assert_eq!(
+        on_disk.http.permissions,
+        Some(vec![McpPermission::Modify, McpPermission::Delete])
+    );
+    assert_eq!(on_disk.http.write_mode, McpWriteMode::ReadOnly);
+    assert!(!on_disk.http.allow_delete);
+    assert_eq!(on_disk.https.permissions, Some(vec![McpPermission::Create]));
+    assert_eq!(on_disk.https.write_mode, McpWriteMode::CreateOnly);
+    assert!(!on_disk.https.allow_delete);
     runtime.shutdown();
 
     let mut runtime = env.runtime();
     assert_eq!(runtime.settings(), &next);
-    assert!(runtime.settings().http.allow_delete);
-    assert!(runtime.settings().https.allow_delete);
+    assert_eq!(
+        runtime.settings().http.effective_permissions(),
+        McpPermissions::new(false, true, true)
+    );
+    assert_eq!(
+        runtime.settings().https.effective_permissions(),
+        McpPermissions::new(true, false, false)
+    );
 
-    // Downgrading HTTP clears its permission (even when the candidate leaves
-    // a stale allow_delete=true) without touching HTTPS.
-    let mut downgraded = runtime.settings().clone();
-    downgraded.http.write_mode = McpWriteMode::CreateOnly;
-    downgraded.http.write_enabled = true;
-    downgraded.http.allow_delete = true;
-    let applied = runtime.update_settings(downgraded).unwrap();
-    assert_eq!(applied.http.write_mode, McpWriteMode::CreateOnly);
-    assert!(!applied.http.write_enabled);
+    // Start from full HTTP permissions, then uncheck create only. Modify
+    // and delete must remain enabled and persisted, and HTTPS untouched.
+    let mut full = runtime.settings().clone();
+    full.http
+        .set_permissions(McpPermissions::new(true, true, true));
+    let applied = runtime.update_settings(full).unwrap();
+    assert_eq!(
+        applied.http.effective_permissions(),
+        McpPermissions::new(true, true, true)
+    );
+    let mut without_create = runtime.settings().clone();
+    without_create
+        .http
+        .set_permissions(McpPermissions::new(false, true, true));
+    let applied = runtime.update_settings(without_create).unwrap();
+    assert_eq!(
+        applied.http.effective_permissions(),
+        McpPermissions::new(false, true, true)
+    );
+    assert_eq!(
+        applied.http.permissions,
+        Some(vec![McpPermission::Modify, McpPermission::Delete])
+    );
+    assert_eq!(applied.http.write_mode, McpWriteMode::ReadOnly);
     assert!(!applied.http.allow_delete);
-    assert!(applied.https.allow_delete);
-    assert_eq!(runtime.settings(), &applied);
-    let on_disk: toml::Table =
-        toml::from_str(&fs::read_to_string(env.config_file()).unwrap()).unwrap();
-    assert_eq!(on_disk["http"]["allow_delete"].as_bool(), Some(false));
-    assert_eq!(on_disk["https"]["allow_delete"].as_bool(), Some(true));
-
-    // Downgrading HTTPS to read-only clears the remaining permission too.
-    let mut down = runtime.settings().clone();
-    down.https.write_mode = McpWriteMode::ReadOnly;
-    down.https.allow_delete = true;
-    let applied = runtime.update_settings(down).unwrap();
-    assert!(!applied.https.allow_delete);
-    assert!(!applied.https.write_enabled);
-    assert!(!applied.http.allow_delete);
+    assert_eq!(
+        applied.https.effective_permissions(),
+        McpPermissions::new(true, false, false)
+    );
+    let on_disk = env.settings_on_disk();
+    assert_eq!(
+        on_disk.http.permissions,
+        Some(vec![McpPermission::Modify, McpPermission::Delete])
+    );
+    assert_eq!(on_disk.http.write_mode, McpWriteMode::ReadOnly);
+    assert!(!on_disk.http.allow_delete);
+    assert_eq!(on_disk.https.permissions, Some(vec![McpPermission::Create]));
     runtime.shutdown();
 
     let runtime = env.runtime();
-    assert_eq!(runtime.settings(), &applied);
-    assert!(!runtime.settings().http.allow_delete);
-    assert!(!runtime.settings().https.allow_delete);
+    assert_eq!(
+        runtime.settings().http.effective_permissions(),
+        McpPermissions::new(false, true, true)
+    );
+    assert_eq!(
+        runtime.settings().https.effective_permissions(),
+        McpPermissions::new(true, false, false)
+    );
 }
 
 #[test]
@@ -805,11 +867,27 @@ fn legacy_shared_settings_never_enable_allow_delete() {
     fs::write(
         env.config_file(),
         "[http]\nenabled = false\nhttp_enabled = false\nhttps_enabled = false\nwrite_mode = \"read-write\"\nwrite_enabled = true\nallow_delete = true\n",
-    )
-    .unwrap();
+        )
+        .unwrap();
     let mut runtime = env.runtime();
     assert_eq!(runtime.settings().http.write_mode, McpWriteMode::ReadWrite);
     assert_eq!(runtime.settings().https.write_mode, McpWriteMode::ReadWrite);
+    assert_eq!(
+        runtime.settings().http.effective_permissions(),
+        McpPermissions::new(true, true, false)
+    );
+    assert_eq!(
+        runtime.settings().https.effective_permissions(),
+        McpPermissions::new(true, true, false)
+    );
+    assert_eq!(
+        runtime.settings().http.permissions,
+        Some(vec![McpPermission::Create, McpPermission::Modify])
+    );
+    assert_eq!(
+        runtime.settings().https.permissions,
+        Some(vec![McpPermission::Create, McpPermission::Modify])
+    );
     assert!(
         !runtime.settings().http.allow_delete && !runtime.settings().https.allow_delete,
         "legacy shared config must migrate allow_delete as false"
@@ -818,14 +896,37 @@ fn legacy_shared_settings_never_enable_allow_delete() {
     let mut next = runtime.settings().clone();
     next.ui.theme = "dark".into();
     runtime.update_settings(next.clone()).unwrap();
-    let on_disk: toml::Table =
-        toml::from_str(&fs::read_to_string(env.config_file()).unwrap()).unwrap();
-    assert_eq!(on_disk["http"]["allow_delete"].as_bool(), Some(false));
-    assert_eq!(on_disk["https"]["allow_delete"].as_bool(), Some(false));
+    let on_disk = env.settings_on_disk();
+    assert_eq!(
+        on_disk.http.permissions,
+        Some(vec![McpPermission::Create, McpPermission::Modify])
+    );
+    assert_eq!(
+        on_disk.https.permissions,
+        Some(vec![McpPermission::Create, McpPermission::Modify])
+    );
+    assert!(!on_disk.http.allow_delete);
+    assert!(!on_disk.https.allow_delete);
+    assert_eq!(
+        on_disk.http.effective_permissions(),
+        McpPermissions::new(true, true, false)
+    );
+    assert_eq!(
+        on_disk.https.effective_permissions(),
+        McpPermissions::new(true, true, false)
+    );
     runtime.shutdown();
 
     let runtime = env.runtime();
     assert_eq!(runtime.settings(), &next);
+    assert_eq!(
+        runtime.settings().http.effective_permissions(),
+        McpPermissions::new(true, true, false)
+    );
+    assert_eq!(
+        runtime.settings().https.effective_permissions(),
+        McpPermissions::new(true, true, false)
+    );
     assert!(!runtime.settings().http.allow_delete);
     assert!(!runtime.settings().https.allow_delete);
 }

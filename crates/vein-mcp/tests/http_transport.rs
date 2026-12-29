@@ -9,20 +9,20 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use vein_core::NoteService;
 use vein_core::clock::{Clock, SystemClock};
-use vein_core::config::McpWriteMode;
+use vein_core::config::McpPermissions;
 use vein_mcp::McpAccess;
 use vein_mcp::http::{HttpServerConfig, HttpServerHandle, HttpTlsConfig};
 use vein_mcp::server::handle_message as raw_handle_message;
 use vein_mcp::tools::TOOL_NAMES;
 
 const TOKEN: &str = "test-bearer-token-7c1f9a";
+const READ_ONLY: McpPermissions = McpPermissions::NONE;
+const READ_WRITE: McpPermissions = McpPermissions::new(true, true, false);
+const DELETE_ONLY: McpPermissions = McpPermissions::new(false, false, true);
+const FULL: McpPermissions = McpPermissions::new(true, true, true);
 
-fn handle_message(note: &NoteService, mode: McpWriteMode, line: &str) -> Option<Value> {
-    raw_handle_message(
-        note,
-        McpAccess::new(mode, mode == McpWriteMode::ReadWrite),
-        line,
-    )
+fn handle_message(note: &NoteService, permissions: McpPermissions, line: &str) -> Option<Value> {
+    raw_handle_message(note, McpAccess::new(permissions), line)
 }
 
 fn assert_public_trait_bounds<T: Send + Sync + Clone + std::fmt::Debug + 'static>() {}
@@ -33,7 +33,7 @@ fn assert_error_trait_bounds<T: std::error::Error + Send + Sync + 'static>() {}
 fn public_types_have_the_documented_trait_bounds_and_redact_tokens() {
     assert_public_trait_bounds::<HttpServerHandle>();
     assert_error_trait_bounds::<vein_mcp::http::HttpError>();
-    let debug = format!("{:?}", test_config(McpWriteMode::ReadOnly));
+    let debug = format!("{:?}", test_config(READ_ONLY));
     assert!(debug.contains("HttpServerConfig"));
     assert!(debug.contains("<redacted>"));
     assert!(
@@ -70,21 +70,14 @@ impl TestVault {
     }
 }
 
-fn test_config(write_mode: McpWriteMode) -> HttpServerConfig {
+fn test_config(permissions: McpPermissions) -> HttpServerConfig {
     HttpServerConfig {
         bind_addr: "127.0.0.1".to_string(),
         port: 0,
-        write_mode,
-        allow_delete: false,
+        permissions,
         bearer_token: TOKEN.to_string(),
         tls: None,
     }
-}
-
-fn test_config_with_delete(write_mode: McpWriteMode, allow_delete: bool) -> HttpServerConfig {
-    let mut config = test_config(write_mode);
-    config.allow_delete = allow_delete;
-    config
 }
 
 fn plain_agent() -> ureq::Agent {
@@ -290,6 +283,48 @@ fn assert_sanitized_body(body: &str) {
     }
 }
 
+fn assert_permission_denied(
+    result: &Value,
+    tool: &str,
+    required_permission: &str,
+    granted: &[&str],
+) {
+    assert_eq!(result["isError"], true, "{tool}: {result}");
+    let error = &result["structuredContent"]["error"];
+    assert_eq!(error["code"], "READ_ONLY", "{tool}: {error}");
+    assert_eq!(error["retryable"], false, "{tool}: {error}");
+    let details = &error["details"];
+    assert_eq!(details["reason"], "permission_disabled", "{tool}: {error}");
+    assert_eq!(
+        details["required_permission"], required_permission,
+        "{tool}: {error}"
+    );
+    assert_eq!(details["permissions"], json!(granted), "{tool}: {error}");
+    assert_eq!(details["tool"], tool, "{tool}: {error}");
+    assert!(details.get("write_mode").is_none(), "{tool}: {error}");
+    assert!(details.get("delete_disabled").is_none(), "{tool}: {error}");
+    assert!(
+        details.get("required_capability").is_none(),
+        "{tool}: {error}"
+    );
+    let hint = error["hint"].as_str().unwrap();
+    assert!(hint.contains("写权限"), "{tool}: {hint}");
+    let expected_label = match required_permission {
+        "create" => "创建",
+        "modify" => "修改",
+        "delete" => "删除",
+        other => panic!("unexpected permission {other}"),
+    };
+    assert!(hint.contains(expected_label), "{tool}: {hint}");
+    let expected_flag = match required_permission {
+        "create" => "--allow-create true",
+        "modify" => "--allow-modify true",
+        "delete" => "--allow-delete true",
+        other => panic!("unexpected permission {other}"),
+    };
+    assert!(hint.contains(expected_flag), "{tool}: {hint}");
+}
+
 fn free_port() -> u16 {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.local_addr().unwrap().port()
@@ -309,8 +344,7 @@ fn assert_port_released(addr: SocketAddr) {
 #[test]
 fn auth_is_required_before_routing_and_tokens_are_not_echoed() {
     let vault = TestVault::setup();
-    let handle =
-        HttpServerHandle::start(vault.note.clone(), test_config(McpWriteMode::ReadOnly)).unwrap();
+    let handle = HttpServerHandle::start(vault.note.clone(), test_config(READ_ONLY)).unwrap();
     let base = format!("http://{}", handle.local_addr());
     let agent = plain_agent();
     let ping = rpc_body(1, "ping", json!({}));
@@ -397,8 +431,7 @@ fn auth_is_required_before_routing_and_tokens_are_not_echoed() {
 #[test]
 fn read_only_mode_serves_reads_and_rejects_writes_with_read_only() {
     let vault = TestVault::setup();
-    let handle =
-        HttpServerHandle::start(vault.note.clone(), test_config(McpWriteMode::ReadOnly)).unwrap();
+    let handle = HttpServerHandle::start(vault.note.clone(), test_config(READ_ONLY)).unwrap();
     let client = TestClient::new(handle.local_addr(), TOKEN);
 
     let pong = client.rpc(1, "ping", json!({}));
@@ -419,22 +452,18 @@ fn read_only_mode_serves_reads_and_rejects_writes_with_read_only() {
     assert_eq!(search["isError"], false);
     assert_eq!(search["structuredContent"]["results"], json!([]));
 
-    for tool in [
-        "vein_create",
-        "vein_update",
-        "vein_verify",
-        "vein_trust",
-        "vein_move",
-        "vein_delete_preview",
-        "vein_delete",
-        "vein_lease",
+    for (tool, required) in [
+        ("vein_create", "create"),
+        ("vein_update", "modify"),
+        ("vein_verify", "modify"),
+        ("vein_trust", "modify"),
+        ("vein_move", "modify"),
+        ("vein_delete_preview", "delete"),
+        ("vein_delete", "delete"),
+        ("vein_lease", "modify"),
     ] {
         let result = client.tool(4, tool, json!({}));
-        assert_eq!(result["isError"], true, "{tool}");
-        assert_eq!(
-            result["structuredContent"]["error"]["code"], "READ_ONLY",
-            "{tool}"
-        );
+        assert_permission_denied(&result, tool, required, &[]);
     }
 
     // Nothing was written to the vault in read-only mode.
@@ -445,8 +474,7 @@ fn read_only_mode_serves_reads_and_rejects_writes_with_read_only() {
 #[test]
 fn read_write_mode_creates_updates_and_reports_revision_conflicts() {
     let vault = TestVault::setup();
-    let handle =
-        HttpServerHandle::start(vault.note.clone(), test_config(McpWriteMode::ReadWrite)).unwrap();
+    let handle = HttpServerHandle::start(vault.note.clone(), test_config(READ_WRITE)).unwrap();
     let client = TestClient::new(handle.local_addr(), TOKEN);
 
     let init = client.rpc(
@@ -587,8 +615,7 @@ fn read_write_mode_creates_updates_and_reports_revision_conflicts() {
 #[test]
 fn protocol_messages_notifications_and_errors_match_stdio_semantics() {
     let vault = TestVault::setup();
-    let handle =
-        HttpServerHandle::start(vault.note.clone(), test_config(McpWriteMode::ReadOnly)).unwrap();
+    let handle = HttpServerHandle::start(vault.note.clone(), test_config(READ_ONLY)).unwrap();
     let client = TestClient::new(handle.local_addr(), TOKEN);
 
     for (index, version) in ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
@@ -701,8 +728,7 @@ fn protocol_messages_notifications_and_errors_match_stdio_semantics() {
 #[test]
 fn routing_content_type_and_body_limit_errors_are_sanitized() {
     let vault = TestVault::setup();
-    let handle =
-        HttpServerHandle::start(vault.note.clone(), test_config(McpWriteMode::ReadOnly)).unwrap();
+    let handle = HttpServerHandle::start(vault.note.clone(), test_config(READ_ONLY)).unwrap();
     let client = TestClient::new(handle.local_addr(), TOKEN);
     let ping = rpc_body(1, "ping", json!({}));
 
@@ -793,19 +819,19 @@ fn routing_content_type_and_body_limit_errors_are_sanitized() {
 fn start_validation_rejects_empty_token_invalid_tls_and_insecure_remote() {
     let vault = TestVault::setup();
 
-    let mut config = test_config(McpWriteMode::ReadOnly);
+    let mut config = test_config(READ_ONLY);
     config.bearer_token.clear();
     let err = HttpServerHandle::start(vault.note.clone(), config).unwrap_err();
     assert!(err.to_string().contains("token"), "{err}");
 
-    let mut config = test_config(McpWriteMode::ReadOnly);
+    let mut config = test_config(READ_ONLY);
     config.bearer_token = "   ".to_string();
     let err = HttpServerHandle::start(vault.note.clone(), config).unwrap_err();
     assert!(err.to_string().contains("token"), "{err}");
 
     // A non-loopback bind without TLS is refused before binding the port.
     let port = free_port();
-    let mut config = test_config(McpWriteMode::ReadOnly);
+    let mut config = test_config(READ_ONLY);
     config.bind_addr = "0.0.0.0".to_string();
     config.port = port;
     let err = HttpServerHandle::start(vault.note.clone(), config).unwrap_err();
@@ -820,7 +846,7 @@ fn start_validation_rejects_empty_token_invalid_tls_and_insecure_remote() {
 
     // A documentation-only address string is also rejected without any chance
     // of binding to a real interface.
-    let mut config = test_config(McpWriteMode::ReadOnly);
+    let mut config = test_config(READ_ONLY);
     config.bind_addr = "192.0.2.10".to_string();
     config.port = 0;
     let err = HttpServerHandle::start(vault.note.clone(), config).unwrap_err();
@@ -828,7 +854,7 @@ fn start_validation_rejects_empty_token_invalid_tls_and_insecure_remote() {
 
     // Missing TLS material fails before binding.
     let port = free_port();
-    let mut config = test_config(McpWriteMode::ReadOnly);
+    let mut config = test_config(READ_ONLY);
     config.port = port;
     config.tls = Some(HttpTlsConfig {
         cert_pem: Vec::new(),
@@ -842,7 +868,7 @@ fn start_validation_rejects_empty_token_invalid_tls_and_insecure_remote() {
 
     // Malformed TLS PEM fails before binding.
     let port = free_port();
-    let mut config = test_config(McpWriteMode::ReadOnly);
+    let mut config = test_config(READ_ONLY);
     config.port = port;
     config.tls = Some(HttpTlsConfig {
         cert_pem: b"not a certificate".to_vec(),
@@ -856,7 +882,7 @@ fn start_validation_rejects_empty_token_invalid_tls_and_insecure_remote() {
 
     // Invalid bind strings fail before starting a runtime.
     for bind_addr in ["", "   ", "invalid host name !!!"] {
-        let mut config = test_config(McpWriteMode::ReadOnly);
+        let mut config = test_config(READ_ONLY);
         config.bind_addr = bind_addr.to_string();
         let err = HttpServerHandle::start(vault.note.clone(), config).unwrap_err();
         assert!(
@@ -875,7 +901,7 @@ fn tls_self_signed_certificate_serves_authenticated_https() {
     let cert_pem = certified.cert.pem();
     let key_pem = certified.signing_key.serialize_pem();
 
-    let mut config = test_config(McpWriteMode::ReadWrite);
+    let mut config = test_config(READ_WRITE);
     config.tls = Some(HttpTlsConfig {
         cert_pem: cert_pem.clone().into_bytes(),
         key_pem: key_pem.clone().into_bytes(),
@@ -947,8 +973,7 @@ fn tls_self_signed_certificate_serves_authenticated_https() {
 #[test]
 fn shutdown_is_idempotent_and_releases_port() {
     let vault = TestVault::setup();
-    let handle =
-        HttpServerHandle::start(vault.note.clone(), test_config(McpWriteMode::ReadOnly)).unwrap();
+    let handle = HttpServerHandle::start(vault.note.clone(), test_config(READ_ONLY)).unwrap();
     let addr = handle.local_addr();
     assert_ne!(addr.port(), 0);
     assert!(handle.is_running());
@@ -969,8 +994,7 @@ fn shutdown_is_idempotent_and_releases_port() {
     assert_port_released(addr);
 
     // Dropping the last clone also stops the server and releases the port.
-    let dropped =
-        HttpServerHandle::start(vault.note.clone(), test_config(McpWriteMode::ReadOnly)).unwrap();
+    let dropped = HttpServerHandle::start(vault.note.clone(), test_config(READ_ONLY)).unwrap();
     let dropped_addr = dropped.local_addr();
     drop(dropped);
     assert_port_released(dropped_addr);
@@ -979,8 +1003,7 @@ fn shutdown_is_idempotent_and_releases_port() {
 #[test]
 fn http_and_core_share_the_same_vault_and_revision_state() {
     let vault = TestVault::setup();
-    let handle =
-        HttpServerHandle::start(vault.note.clone(), test_config(McpWriteMode::ReadWrite)).unwrap();
+    let handle = HttpServerHandle::start(vault.note.clone(), test_config(READ_WRITE)).unwrap();
     let client = TestClient::new(handle.local_addr(), TOKEN);
 
     let created = client.tool(
@@ -1021,7 +1044,7 @@ fn http_and_core_share_the_same_vault_and_revision_state() {
     // Update through the existing stdio handler on the second service instance.
     let stdio_update = handle_message(
         &second,
-        McpWriteMode::ReadWrite,
+        FULL,
         &json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -1059,7 +1082,7 @@ fn http_and_core_share_the_same_vault_and_revision_state() {
     // A note created through stdio MCP is readable through HTTP.
     let stdio_create = handle_message(
         &second,
-        McpWriteMode::ReadWrite,
+        FULL,
         &json!({
             "jsonrpc": "2.0",
             "id": 2,
@@ -1090,8 +1113,7 @@ fn http_and_core_share_the_same_vault_and_revision_state() {
 #[test]
 fn concurrent_http_updates_are_serialized_by_revision() {
     let vault = TestVault::setup();
-    let handle =
-        HttpServerHandle::start(vault.note.clone(), test_config(McpWriteMode::ReadWrite)).unwrap();
+    let handle = HttpServerHandle::start(vault.note.clone(), test_config(READ_WRITE)).unwrap();
     let addr = handle.local_addr();
     let client = TestClient::new(addr, TOKEN);
 
@@ -1199,13 +1221,10 @@ fn concurrent_http_updates_are_serialized_by_revision() {
 }
 
 #[test]
-fn delete_capability_is_transported_over_http_and_requires_preview_token() {
+fn delete_permission_is_independent_and_requires_preview_token_over_http() {
     let vault = TestVault::setup();
-    let read_write_without_delete = HttpServerHandle::start(
-        vault.note.clone(),
-        test_config_with_delete(McpWriteMode::ReadWrite, false),
-    )
-    .unwrap();
+    let read_write_without_delete =
+        HttpServerHandle::start(vault.note.clone(), test_config(READ_WRITE)).unwrap();
     let client = TestClient::new(read_write_without_delete.local_addr(), TOKEN);
     let created = client.tool(
         1,
@@ -1217,31 +1236,105 @@ fn delete_capability_is_transported_over_http_and_requires_preview_token() {
         .as_str()
         .unwrap()
         .to_string();
-    let rev = created["structuredContent"]["revision"]
+    let mut rev = created["structuredContent"]["revision"]
         .as_str()
         .unwrap()
         .to_string();
 
-    // read-write without allow_delete still denies both preview and delete,
-    // with an endpoint-specific hint that does not claim read-only mode.
-    for tool in ["vein_delete_preview", "vein_delete"] {
-        let denied = client.tool(2, tool, json!({ "id": id }));
-        assert_eq!(denied["isError"], true, "{tool}");
-        let error = &denied["structuredContent"]["error"];
-        assert_eq!(error["code"], "READ_ONLY", "{tool}");
-        assert_eq!(error["details"]["reason"], "delete_disabled", "{tool}");
-        assert_eq!(error["details"]["required_capability"], "allow_delete");
-        assert!(error["hint"].as_str().unwrap().contains("「删除」"));
+    // Create + modify without delete still updates notes, while both delete
+    // tools name the missing independent permission and the granted set.
+    let updated = client.tool(
+        2,
+        "vein_update",
+        json!({
+            "id": id,
+            "expected_revision": rev,
+            "append": "updated without delete"
+        }),
+    );
+    assert_eq!(updated["isError"], false, "{updated}");
+    rev = updated["structuredContent"]["revision"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (tool, arguments) in [
+        ("vein_delete_preview", json!({ "id": id })),
+        (
+            "vein_delete",
+            json!({
+                "id": id,
+                "expected_revision": rev,
+                "idempotency_key": "http-delete-denied",
+                "preview_token": "dp1.9999999999.deadbeef"
+            }),
+        ),
+    ] {
+        let denied = client.tool(3, tool, arguments);
+        assert_permission_denied(&denied, tool, "delete", &["create", "modify"]);
     }
     read_write_without_delete.shutdown();
 
-    let with_delete = HttpServerHandle::start(
-        vault.note.clone(),
-        test_config_with_delete(McpWriteMode::ReadWrite, true),
-    )
-    .unwrap();
-    let client = TestClient::new(with_delete.local_addr(), TOKEN);
-    let preview = client.tool(3, "vein_delete_preview", json!({ "id": id }));
+    // Delete-only over HTTP: create and every modify-gated tool are denied,
+    // while preview and permanent deletion succeed without the other two.
+    let delete_only =
+        HttpServerHandle::start(vault.note.clone(), test_config(DELETE_ONLY)).unwrap();
+    let client = TestClient::new(delete_only.local_addr(), TOKEN);
+    for (tool, required, arguments) in [
+        (
+            "vein_create",
+            "create",
+            json!({ "title": "denied", "body": "denied" }),
+        ),
+        (
+            "vein_update",
+            "modify",
+            json!({ "id": id, "expected_revision": rev, "append": "denied" }),
+        ),
+        (
+            "vein_verify",
+            "modify",
+            json!({
+                "id": id,
+                "expected_revision": rev,
+                "verification_basis": "denied"
+            }),
+        ),
+        (
+            "vein_trust",
+            "modify",
+            json!({
+                "id": id,
+                "expected_revision": rev,
+                "trusted": true,
+                "basis": "denied"
+            }),
+        ),
+        (
+            "vein_move",
+            "modify",
+            json!({
+                "id": id,
+                "expected_revision": rev,
+                "new_path": "notes/denied-move.md"
+            }),
+        ),
+        (
+            "vein_lease",
+            "modify",
+            json!({ "action": "acquire", "id": id }),
+        ),
+    ] {
+        let denied = client.tool(4, tool, arguments);
+        assert_permission_denied(&denied, tool, required, &["delete"]);
+    }
+    let still_readable = client.tool(5, "vein_read", json!({ "id": id }));
+    assert_eq!(still_readable["isError"], false, "{still_readable}");
+    assert_eq!(
+        still_readable["structuredContent"]["revision"], rev,
+        "denied create/modify must not reach the core"
+    );
+
+    let preview = client.tool(6, "vein_delete_preview", json!({ "id": id }));
     assert_eq!(preview["isError"], false, "{preview}");
     let token = preview["structuredContent"]["preview_token"]
         .as_str()
@@ -1251,7 +1344,7 @@ fn delete_capability_is_transported_over_http_and_requires_preview_token() {
     assert_eq!(preview["structuredContent"]["target"]["revision"], rev);
 
     let deleted = client.tool(
-        4,
+        7,
         "vein_delete",
         json!({
             "id": id,
@@ -1282,5 +1375,5 @@ fn delete_capability_is_transported_over_http_and_requires_preview_token() {
             .join(created["structuredContent"]["path"].as_str().unwrap())
             .is_file()
     );
-    with_delete.shutdown();
+    delete_only.shutdown();
 }

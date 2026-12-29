@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use vein_core::NoteService;
 use vein_core::clock::{Clock, FixedClock, SystemClock};
-use vein_core::config::McpWriteMode;
+use vein_core::config::McpPermissions;
 use vein_core::model::{Actor, CreateInput};
 use vein_runtime::DesktopRuntime;
 use vein_runtime::autostart::AutostartBackend;
@@ -245,27 +245,28 @@ pub fn snapshot_tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
-/// Enable/disable HTTP while keeping other defaults.
-pub fn http_enabled(port: u16, token: &str, write_mode: McpWriteMode) -> DesktopSettings {
+/// Enable HTTP with an explicit independent create/modify/delete permission set.
+pub fn http_enabled(port: u16, token: &str, permissions: McpPermissions) -> DesktopSettings {
     let mut settings = DesktopSettings::default();
     settings.http.enabled = true;
     settings.http.port = port;
     settings.http.bearer_token = Some(token.to_string());
-    settings.http.write_mode = write_mode;
-    settings.http.write_enabled = write_mode == McpWriteMode::ReadWrite;
+    settings.http.set_permissions(permissions);
+    // The runtime canonicalizes both endpoints, including disabled ones.
+    settings.https.normalize_permissions();
     settings
 }
 
-/// Independent HTTPS endpoint with its own token and write mode.
-pub fn https_enabled(port: u16, token: &str, write_mode: McpWriteMode) -> HttpsSettings {
-    HttpsSettings {
+/// Independent HTTPS endpoint with its own token and permissions.
+pub fn https_enabled(port: u16, token: &str, permissions: McpPermissions) -> HttpsSettings {
+    let mut settings = HttpsSettings {
         enabled: true,
         port,
         bearer_token: Some(token.to_string()),
-        write_mode,
-        write_enabled: write_mode == McpWriteMode::ReadWrite,
         ..HttpsSettings::default()
-    }
+    };
+    settings.set_permissions(permissions);
+    settings
 }
 
 /// Enable patrol with a schedule and default scope.

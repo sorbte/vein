@@ -81,6 +81,7 @@ import { noteViewDefaults } from "./lib/noteView";
 import {
   deriveBacklinks,
   linkIdentityChanged,
+  noteIdFromLinkTarget,
   parseWikilinkTarget,
   resolveWikilinkTarget,
   type LinkRevealRequest,
@@ -2427,10 +2428,11 @@ export default function App() {
     mutateNote(id, (note) => ({ ...note, title: snapshot.title, blocks: snapshot.blocks }));
     invalidateVerification(id);
   };
-  const openWikiLink = (rawTarget: string, openInNewTab: boolean) => {
+  const openWikiLink = (rawTarget: string, openInNewTab: boolean, displayText?: string) => {
     const raw = rawTarget.trim();
     if (!raw) return;
     const parsed = parseWikilinkTarget(raw);
+    const identity = noteIdFromLinkTarget(parsed.name);
     const current = notesRef.current[activeTabId] ?? null;
     const target = parsed.name
       ? resolveWikilinkTarget(Object.values(notesRef.current), raw)
@@ -2438,9 +2440,12 @@ export default function App() {
         ? { noteId: current.id, anchor: parsed.anchor }
         : null;
     if (!target) {
-      const label = parsed.name || raw;
+      const label = displayText?.trim() || (identity ? "目标笔记" : parsed.name) || raw;
       const archivedMatch = Object.values(archived).find(
-        (note) => (note.title.trim() || "未命名笔记") === label,
+        (note) =>
+          identity
+            ? note.id === identity
+            : (note.title.trim() || "未命名笔记") === parsed.name,
       );
       if (archivedMatch) toast(`《${label}》当前在归档中，取消归档后可打开`);
       else toast(`没有找到笔记《${label}》`);
@@ -3405,10 +3410,9 @@ export default function App() {
 
   const saveStdioFromUi = async (
     enabled: boolean,
-    mode: "read-only" | "create-only" | "read-write",
-    allowDelete: boolean,
+    permissions: RuntimeSnapshot["stdioPermissions"],
   ): Promise<RuntimeSnapshot> => {
-    const snapshot = await enqueueRuntime(() => backendSetStdio(enabled, mode, allowDelete));
+    const snapshot = await enqueueRuntime(() => backendSetStdio(enabled, permissions));
     applyRuntimeSnapshot(snapshot);
     return snapshot;
   };

@@ -18,19 +18,19 @@
 
 ## 当前状态
 
-- 当前公开预览版为 **`0.1.0-preview.11`**。项目仍在开发调试阶段，**只发布 preview 渠道预览版，不提供生产版/正式版**；预览版的功能、数据格式和接口仍可能调整，升级前请备份 vault。
+- 当前仓库预览版本为 **`0.1.0-preview.12`**（本地开发构建；已公开版本与可下载资产以 [GitHub Releases](https://github.com/sorbte/vein/releases) 为准；若 `.12` 尚未发布，则最新公开预览版仍为 `.11`）。项目仍在开发调试阶段，**只发布 preview 渠道预览版，不提供生产版/正式版**；预览版的功能、数据格式和接口仍可能调整，升级前请备份 vault。
 - 预览产物**未进行代码签名或公证**。Windows SmartScreen 或 macOS Gatekeeper 可能拦截首次启动；macOS 上可在“系统设置 → 隐私与安全性”中允许打开，具体提示随系统版本而异，不保证所有环境都能放行。应用可手动或自动（默认关闭）检查官方 GitHub Releases，在后台下载对应平台安装包并按 `SHA256SUMS.txt` 校验 SHA-256；安装或重启始终需要你确认，不会静默执行。
 - 当前版本不包含遥测或云同步，应用不会主动上传笔记。
 
 ### 下载
 
-请从 [GitHub Releases](https://github.com/sorbte/vein/releases) 获取预览版（GitHub Pre-release，英文标题 `Vein <version> · Preview`）。`0.1.0-preview.11` 的构建产物名称如下，**实际可用资产以 Releases 页面为准**；发布页同时提供 `SHA256SUMS.txt`，下载后请核对。
+请从 [GitHub Releases](https://github.com/sorbte/vein/releases) 获取预览版（GitHub Pre-release，英文标题 `Vein <version> · Preview`）。`0.1.0-preview.12` 的预期构建产物名称如下，**实际可用资产以 Releases 页面为准**；发布页同时提供 `SHA256SUMS.txt`，下载后请核对。
 
 | 平台 | 预期文件 | 说明 |
 |---|---|---|
-| Windows x64 | `vein-0.1.0-preview.11-windows-x64-setup.exe` | NSIS 安装器；运行需要 WebView2 Runtime（Windows 11 通常已内置） |
-| Linux x64 | `vein-0.1.0-preview.11-linux-x64.deb` | Debian/Ubuntu 系安装包；需要系统提供 WebKitGTK 运行环境 |
-| macOS（Intel 与 Apple Silicon） | `vein-0.1.0-preview.11-macos-universal.dmg` | 通用应用镜像；未签名、未公证 |
+| Windows x64 | `vein-0.1.0-preview.12-windows-x64-setup.exe` | NSIS 安装器；运行需要 WebView2 Runtime（Windows 11 通常已内置） |
+| Linux x64 | `vein-0.1.0-preview.12-linux-x64.deb` | Debian/Ubuntu 系安装包；需要系统提供 WebKitGTK 运行环境 |
+| macOS（Intel 与 Apple Silicon） | `vein-0.1.0-preview.12-macos-universal.dmg` | 通用应用镜像；未签名、未公证 |
 
 这是开发调试阶段的预览版，不是生产/正式版本：请先备份已有知识库，不要把它当作唯一副本。未签名应用的启动提示不代表文件已被验证，请只使用官方发布页的产物并核对校验值。
 
@@ -53,7 +53,7 @@
 
 - 每篇笔记有独立的核实与信任记录：`verified_at`、核实者类型与依据、建议复核日期、失效日期、替代笔记。非人工来源（导入、扫描、AI、legacy）的笔记在正文变化后会使信任评审失效；人工创建的笔记按来源默认可信，普通编辑不会自动降级。
 - 读取时按 vault 时区计算 `fresh`、`review_due`、`unverified`、`expired`、`inactive` 等派生状态，不写回 Markdown。默认检索只返回活跃、未过期且有效可信的笔记。
-- MCP 支持 stdio 与由桌面应用托管的本机 HTTP/HTTPS，**默认都关闭**。stdio 与各 HTTP/HTTPS 端点的读取与检索始终可用；桌面设置中的「写权限模式」是可多选的下拉复选：选项为「创建」「修改」「删除」，全不选为只读（stdio 启用后默认勾选「创建、修改」；HTTP 与 HTTPS 启用后默认只读），勾选「修改」或「删除」会自动包含前置权限。**永久删除默认不包含**：协议与配置文件层要求端点处于 `read-write` 且开启 `allow_delete`（桌面设置中即勾选「删除」），否则删除相关工具返回 `READ_ONLY`。HTTP 与 HTTPS 是两个独立的本地服务：各自有开关、Bearer 访问令牌、写权限选择、监听地址与端口及可复制的客户端配置（HTTPS 另有独立 TLS 证书，开启时会自动生成自签名证书）；HTTP 仅允许本机回环监听，HTTPS 可在配置 TLS 后监听非回环地址。共 11 个工具，覆盖检索、读取、文件夹列表、创建、更新、核实、信任、移动、删除预览、删除与任务级租约。`vein_delete` 必须携带只读预览工具 `vein_delete_preview` 签发的 `preview_token`（绑定笔记 id 与 revision，10 分钟内有效）；AI 必须先向用户展示预览并等待明确确认再删除，令牌本身不代表人工同意。写工具成功时返回 `receipt`（`summary`、`target`、`changed`、`warnings` 等），工具错误带 `hint`、`retryable`，能判断时带 `field`。服务端还提供 MCP 提示词 `skill`（常见入口 `/skill`），并声明笔记命名规范：`title` 只写入 frontmatter、正文不得重复写一级标题且从 `##` 开始、可用 `folder` 归入 `vein_folders` 列出的文件夹或新建文件夹。
+- MCP 支持 stdio 与由桌面应用托管的本机 HTTP/HTTPS，**默认都关闭**。stdio 与各 HTTP/HTTPS 端点的读取与检索始终可用；桌面设置中的写权限下拉独立管理「创建」「修改」「删除」三项：全不选为只读（stdio 启用后默认勾选「创建、修改」，HTTP 与 HTTPS 启用后默认只读），勾选或取消任一项都只影响该项，不会自动补上前置权限或清空其他权限。各端点以 `permissions = [...]` 保存权威权限；旧 `mode` / `write_mode`（`read-only` / `create-only` / `read-write` 档位）、`write_enabled` 与 `allow_delete` 字段仅用于迁移旧配置和写保守兼容镜像。**永久删除默认不包含**且由独立的「删除」权限控制。「创建」只控制 `vein_create`；「修改」控制更新、核实、信任、移动与租约；「删除」控制删除预览与删除。缺少所需权限时返回 `READ_ONLY`，`details.reason = "permission_disabled"` 并带 `required_permission`。HTTP 与 HTTPS 是两个独立的本地服务：各自有开关、Bearer 访问令牌、独立写权限、监听地址与端口及可复制的客户端配置（HTTPS 另有独立 TLS 证书，开启时会自动生成自签名证书）；HTTP 仅允许本机回环监听，HTTPS 可在配置 TLS 后监听非回环地址。共 11 个工具，覆盖检索、读取、文件夹列表、创建、更新、核实、信任、移动、删除预览、删除与任务级租约。`vein_delete` 必须携带只读预览工具 `vein_delete_preview` 签发的 `preview_token`（绑定笔记 id 与 revision，10 分钟内有效）；AI 必须先向用户展示预览并等待明确确认再删除，令牌本身不代表人工同意。写工具成功时返回 `receipt`（`summary`、`target`、`changed`、`warnings` 等），工具错误带 `hint`、`retryable`，能判断时带 `field`。服务端还提供 MCP 提示词 `skill`（常见入口 `/skill`），并声明笔记命名规范：`title` 只写入 frontmatter、正文不得重复写一级标题且从 `##` 开始、可用 `folder` 归入 `vein_folders` 列出的文件夹或新建文件夹。
 - 写入带 `expected_revision` 乐观并发、vault 锁、原子替换与幂等键；长任务可用租约，人工接管会使旧 AI 令牌失效。信任与时效是质量/来源流程，**不是防提示注入的安全边界**。
 
 ### 本地运行

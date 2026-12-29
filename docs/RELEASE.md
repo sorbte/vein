@@ -8,7 +8,7 @@
 
 | 渠道 | 唯一版本源 | 当前版本 | 版本格式 | 使用场景 |
 |---|---|---|---|---|
-| 预览版 `preview` | [release/preview.json](../release/preview.json) | `0.1.0-preview.11`（以文件为准） | `主.次.修-preview.构建号`，构建号为非零正整数 | 开发调试、公开预览、候选构建 |
+| 预览版 `preview` | [release/preview.json](../release/preview.json) | `0.1.0-preview.12`（以文件为准；是否已公开发布以 GitHub Releases 为准） | `主.次.修-preview.构建号`，构建号为非零正整数 | 开发调试、公开预览、候选构建 |
 
 规则（由 [scripts/release-meta.mjs](../scripts/release-meta.mjs)、[scripts/package-desktop.mjs](../scripts/package-desktop.mjs) 和 [scripts/build-release.mjs](../scripts/build-release.mjs) 校验）：
 
@@ -16,6 +16,7 @@
 - 标签必须为 `v<version>` 且与 `release/preview.json` 完全一致；不匹配的标签会使校验失败，不会开始构建或发布。
 - 发布工作流只接受 preview 标签与 `workflow_dispatch`；`workflow_dispatch` 只构建并保存临时 artifacts，不创建 Release。`prepare` 显式拒绝 production/stable 意图。
 - 当前不发布生产版、稳定版或任何正式版本；未来是否恢复另行评审并修改本文件与脚本，不能通过临时传参绕过。
+- 每次向用户交付本地安装更新前也必须先递增 `release/preview.json` 的 preview 构建号，用新版本构建并安装；禁止同一版本重复覆盖。版本递增不等于发布授权，仍不得自动提交、打 tag 或发布 Release。
 
 ## 2. 预览版发布流水线
 

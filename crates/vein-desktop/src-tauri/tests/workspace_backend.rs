@@ -2,7 +2,7 @@ use std::fs;
 use std::net::TcpListener;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use vein_core::config::McpWriteMode;
+use vein_core::config::{McpPermission, McpPermissions, McpWriteMode, load_config};
 use vein_desktop::desktop_backend::{
     DeleteNoteRequest, DesktopBackend, RenameNoteRequest, SaveNoteRequest, SeedNote, StatusRequest,
     TrustReviewRequest, VerifyPersonalRequest, WireMetadata, WireVerification,
@@ -840,16 +840,31 @@ fn runtime_http_patrol_index_stdio_and_config_are_real() {
     let patrol = backend.run_patrol_now().unwrap();
     assert!(patrol.recent_patrol.is_some());
 
-    let stdio = backend.set_stdio(true, Some("read-only"), None).unwrap();
+    let stdio = backend.set_stdio(true, McpPermissions::NONE).unwrap();
     assert!(stdio.config_file.ends_with("desktop-settings.toml"));
+    assert!(stdio.stdio_enabled);
+    assert!(
+        stdio.stdio_permissions.is_empty(),
+        "enabling stdio must not grant any write capability"
+    );
+    assert_eq!(stdio.stdio_mode, "read-only");
     assert!(!stdio.stdio_allow_delete);
     let vault_config =
         fs::read_to_string(backend.vault_root().join(".vein").join("config.toml")).unwrap();
     assert!(vault_config.contains("enabled = true"));
+    assert!(vault_config.contains("permissions = []"), "{vault_config}");
     assert!(vault_config.contains("read-only"));
     assert!(
         vault_config.contains("allow_delete = false"),
         "{vault_config}"
+    );
+    assert_eq!(
+        load_config(backend.vault_root())
+            .unwrap()
+            .mcp
+            .stdio
+            .effective_permissions(),
+        McpPermissions::NONE
     );
 
     // Pick an unused loopback port, then let the real runtime bind it.
@@ -909,24 +924,47 @@ fn runtime_http_endpoints_serialize_snapshot_and_persist_split_toml() {
     settings.http.enabled = true;
     settings.http.port = http_port;
     settings.http.bearer_token = Some("vein_http_endpoint_token".to_string());
-    settings.http.write_mode = McpWriteMode::CreateOnly;
-    settings.http.allow_delete = true;
+    // Create + delete without modify: every capability is independent, and
+    // deletion does not depend on the legacy tier or allow_delete field.
+    settings
+        .http
+        .set_permissions(McpPermissions::new(true, false, true));
     settings.https.enabled = true;
     settings.https.port = https_port;
     settings.https.bearer_token = Some("vein_https_endpoint_token".to_string());
-    settings.https.write_mode = McpWriteMode::ReadWrite;
-    settings.https.write_enabled = true;
-    settings.https.allow_delete = true;
+    settings
+        .https
+        .set_permissions(McpPermissions::new(true, true, true));
 
     let saved = backend.runtime_save_settings(settings).unwrap();
     assert!(saved.http_status.running, "status: {:?}", saved.http_status);
     assert!(saved.http_status.http_running);
     assert!(saved.http_status.https_running);
-    assert_eq!(saved.settings.http.write_mode, McpWriteMode::CreateOnly);
+    assert_eq!(
+        saved.settings.http.effective_permissions(),
+        McpPermissions::new(true, false, true)
+    );
+    assert_eq!(
+        saved.settings.http.permissions,
+        Some(vec![McpPermission::Create, McpPermission::Delete])
+    );
+    assert_eq!(
+        saved.settings.http.write_mode,
+        McpWriteMode::ReadOnly,
+        "legacy mirror must stay conservative for a partial permission set"
+    );
     assert!(!saved.settings.http.write_enabled);
     assert!(
         !saved.settings.http.allow_delete,
-        "create-only must clear a stale allow_delete opt-in"
+        "the legacy mirror must not claim delete while advertising read-only"
+    );
+    assert_eq!(
+        saved.settings.https.effective_permissions(),
+        McpPermissions::new(true, true, true)
+    );
+    assert_eq!(
+        saved.settings.https.permissions,
+        Some(McpPermission::ALL.to_vec())
     );
     assert_eq!(saved.settings.https.write_mode, McpWriteMode::ReadWrite);
     assert!(saved.settings.https.write_enabled);
@@ -949,7 +987,8 @@ fn runtime_http_endpoints_serialize_snapshot_and_persist_split_toml() {
     let https = &snapshot["settings"]["https"];
     assert_eq!(http["enabled"], true);
     assert_eq!(http["port"], http_port);
-    assert_eq!(http["write_mode"], "create-only");
+    assert_eq!(http["permissions"], serde_json::json!(["create", "delete"]));
+    assert_eq!(http["write_mode"], "read-only");
     assert_eq!(http["write_enabled"], false);
     assert_eq!(http["allow_delete"], false);
     assert_eq!(http["bearer_token"], "vein_http_endpoint_token");
@@ -958,6 +997,10 @@ fn runtime_http_endpoints_serialize_snapshot_and_persist_split_toml() {
     assert!(http.get("tls_cert_pem").is_none());
     assert_eq!(https["enabled"], true);
     assert_eq!(https["port"], https_port);
+    assert_eq!(
+        https["permissions"],
+        serde_json::json!(["create", "modify", "delete"])
+    );
     assert_eq!(https["write_mode"], "read-write");
     assert_eq!(https["write_enabled"], true);
     assert_eq!(https["allow_delete"], true);
@@ -978,13 +1021,31 @@ fn runtime_http_endpoints_serialize_snapshot_and_persist_split_toml() {
         on_disk["http"]["port"].as_integer(),
         Some(i64::from(http_port))
     );
-    assert_eq!(on_disk["http"]["write_mode"].as_str(), Some("create-only"));
+    assert_eq!(
+        on_disk["http"]["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["create", "delete"]
+    );
+    assert_eq!(on_disk["http"]["write_mode"].as_str(), Some("read-only"));
     assert_eq!(on_disk["http"]["write_enabled"].as_bool(), Some(false));
     assert_eq!(on_disk["http"]["allow_delete"].as_bool(), Some(false));
     assert_eq!(on_disk["https"]["enabled"].as_bool(), Some(true));
     assert_eq!(
         on_disk["https"]["port"].as_integer(),
         Some(i64::from(https_port))
+    );
+    assert_eq!(
+        on_disk["https"]["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["create", "modify", "delete"]
     );
     assert_eq!(on_disk["https"]["write_mode"].as_str(), Some("read-write"));
     assert_eq!(on_disk["https"]["write_enabled"].as_bool(), Some(true));
@@ -1021,95 +1082,228 @@ fn runtime_http_endpoints_serialize_snapshot_and_persist_split_toml() {
 }
 
 #[test]
-fn stdio_allow_delete_is_guarded_by_read_write_and_serialized_in_snapshot() {
+fn stdio_permissions_are_independent_serialized_and_migrated_fail_closed() {
     let root = tempfile::tempdir().unwrap();
     let mut backend = open_backend(root.path());
     let config_path = backend.vault_root().join(".vein").join("config.toml");
 
-    // Defaults are off; the camelCase snapshot field is always present.
+    // Disabled by default. The default write set keeps the historical
+    // create+modify capabilities but never grants delete.
     let initial = backend.runtime_snapshot();
+    assert!(!initial.stdio_enabled, "stdio is disabled by default");
+    assert_eq!(
+        initial.stdio_permissions,
+        vec![McpPermission::Create, McpPermission::Modify]
+    );
+    assert!(!initial.stdio_permissions.contains(&McpPermission::Delete));
     assert!(!initial.stdio_allow_delete);
     let json = serde_json::to_value(&initial).unwrap();
+    assert_eq!(json["stdioEnabled"], false);
+    assert_eq!(
+        json["stdioPermissions"],
+        serde_json::json!(["create", "modify"])
+    );
     assert_eq!(json["stdioAllowDelete"], false);
     assert_eq!(json["stdioMode"], "read-write");
 
-    // Explicit opt-in with read-write persists to the vault config.
-    let enabled = backend
-        .set_stdio(true, Some("read-write"), Some(true))
+    // Every subset of create/modify/delete is stored, serialized and enforced
+    // independently. The legacy mode / allow_delete fields are only mirrors.
+    for bits in 0..8u8 {
+        let permissions = McpPermissions::new(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+        let snapshot = backend.set_stdio(true, permissions).unwrap();
+        assert!(snapshot.stdio_enabled);
+        assert_eq!(snapshot.stdio_permissions, permissions.to_vec());
+        let (mode, allow_delete) = permissions.legacy_mirror();
+        let legacy_mode = match mode {
+            McpWriteMode::ReadOnly => "read-only",
+            McpWriteMode::CreateOnly => "create-only",
+            McpWriteMode::ReadWrite => "read-write",
+        };
+        assert_eq!(snapshot.stdio_mode, legacy_mode, "case {bits}");
+        assert_eq!(snapshot.stdio_allow_delete, allow_delete, "case {bits}");
+        let json = serde_json::to_value(&snapshot).unwrap();
+        let names: Vec<&str> = permissions
+            .to_vec()
+            .into_iter()
+            .map(McpPermission::as_str)
+            .collect();
+        assert_eq!(
+            json["stdioPermissions"],
+            serde_json::json!(names),
+            "case {bits}"
+        );
+        assert_eq!(json["stdioEnabled"], true);
+
+        let vault_config = fs::read_to_string(&config_path).unwrap();
+        let raw: toml::Table = toml::from_str(&vault_config).unwrap();
+        let saved_permissions: Vec<&str> = raw["mcp"]["stdio"]["permissions"]
+            .as_array()
+            .unwrap_or_else(|| panic!("case {bits}: permissions array missing: {vault_config}"))
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert_eq!(saved_permissions, names, "case {bits}");
+        let persisted = load_config(backend.vault_root()).unwrap();
+        assert!(persisted.mcp.stdio.enabled);
+        assert_eq!(
+            persisted.mcp.stdio.effective_permissions(),
+            permissions,
+            "case {bits}"
+        );
+        assert_eq!(
+            persisted.mcp.stdio.permissions,
+            Some(permissions.to_vec()),
+            "case {bits}"
+        );
+        for permission in McpPermission::ALL {
+            assert_eq!(
+                persisted
+                    .mcp
+                    .stdio
+                    .effective_permissions()
+                    .allows(permission),
+                permissions.allows(permission),
+                "case {bits} permission {permission:?}"
+            );
+        }
+    }
+
+    // Disabling stdio keeps the explicitly selected capabilities instead of
+    // silently clearing or expanding them.
+    let disabled = backend
+        .set_stdio(false, McpPermissions::new(true, false, true))
         .unwrap();
-    assert!(enabled.stdio_enabled);
-    assert_eq!(enabled.stdio_mode, "read-write");
-    assert!(enabled.stdio_allow_delete);
-    let json = serde_json::to_value(&enabled).unwrap();
-    assert_eq!(json["stdioAllowDelete"], true);
-    let vault_config = fs::read_to_string(&config_path).unwrap();
-    assert!(
-        vault_config.contains("allow_delete = true"),
-        "{vault_config}"
-    );
-    assert!(
-        vault_config.contains("mode = \"read-write\""),
-        "{vault_config}"
-    );
-
-    // None preserves the existing value while the final mode stays read-write.
-    let disabled = backend.set_stdio(false, None, None).unwrap();
     assert!(!disabled.stdio_enabled);
-    assert_eq!(disabled.stdio_mode, "read-write");
-    assert!(disabled.stdio_allow_delete);
-
-    // Leaving read-write with None clears the permission and saves false.
-    let create_only = backend.set_stdio(true, Some("create-only"), None).unwrap();
-    assert_eq!(create_only.stdio_mode, "create-only");
-    assert!(!create_only.stdio_allow_delete);
-    let vault_config = fs::read_to_string(&config_path).unwrap();
-    assert!(
-        vault_config.contains("allow_delete = false"),
-        "{vault_config}"
-    );
-
-    // Some(true) without read-write is rejected before anything is written.
-    let before_error = fs::read_to_string(&config_path).unwrap();
-    let err = backend.set_stdio(true, None, Some(true)).unwrap_err();
-    assert!(err.contains("allow_delete"), "{err}");
-    assert!(err.contains("read-write"), "{err}");
     assert_eq!(
-        fs::read_to_string(&config_path).unwrap(),
-        before_error,
-        "a rejected stdio update must not modify the config file"
+        disabled.stdio_permissions,
+        vec![McpPermission::Create, McpPermission::Delete]
     );
-    let err = backend
-        .set_stdio(true, Some("read-only"), Some(true))
-        .unwrap_err();
-    assert!(err.contains("allow_delete"), "{err}");
-    assert!(err.contains("read-write"), "{err}");
-    assert_eq!(fs::read_to_string(&config_path).unwrap(), before_error);
+    assert_eq!(disabled.stdio_mode, "read-only");
+    assert!(!disabled.stdio_allow_delete);
+    let persisted = load_config(backend.vault_root()).unwrap();
+    assert!(!persisted.mcp.stdio.enabled);
+    assert_eq!(
+        persisted.mcp.stdio.effective_permissions(),
+        McpPermissions::new(true, false, true)
+    );
 
-    // None while read-only stays false, and switching back to read-write with
-    // None does not resurrect a previously cleared permission.
-    let read_only = backend.set_stdio(true, Some("read-only"), None).unwrap();
-    assert_eq!(read_only.stdio_mode, "read-only");
-    assert!(!read_only.stdio_allow_delete);
-    let back_to_rw = backend.set_stdio(true, Some("read-write"), None).unwrap();
-    assert_eq!(back_to_rw.stdio_mode, "read-write");
-    assert!(!back_to_rw.stdio_allow_delete);
-
-    // Some(false) explicitly turns the permission off.
-    let reenabled = backend.set_stdio(true, None, Some(true)).unwrap();
-    assert!(reenabled.stdio_allow_delete);
-    let revoked = backend.set_stdio(true, None, Some(false)).unwrap();
-    assert!(!revoked.stdio_allow_delete);
-    let vault_config = fs::read_to_string(&config_path).unwrap();
+    // An explicit permission list is authoritative over stale legacy mirrors.
+    fs::write(
+        &config_path,
+        "schema = 1\ntimezone = \"UTC\"\n[mcp.stdio]\nenabled = true\nmode = \"read-write\"\nallow_delete = true\npermissions = [\"delete\"]\n",
+    )
+    .unwrap();
+    let snapshot = backend.runtime_snapshot();
+    assert!(snapshot.stdio_enabled);
+    assert_eq!(snapshot.stdio_permissions, vec![McpPermission::Delete]);
+    assert_eq!(
+        snapshot.stdio_mode, "read-only",
+        "legacy mode must be recomputed from the authoritative permissions"
+    );
     assert!(
-        vault_config.contains("allow_delete = false"),
-        "{vault_config}"
+        !snapshot.stdio_allow_delete,
+        "stale allow_delete=true must not survive an explicit delete-only list"
     );
+    let persisted = load_config(backend.vault_root()).unwrap();
+    assert_eq!(
+        persisted.mcp.stdio.effective_permissions(),
+        McpPermissions::new(false, false, true)
+    );
+    assert_eq!(persisted.mcp.stdio.mode, McpWriteMode::ReadOnly);
+    assert!(!persisted.mcp.stdio.allow_delete);
 
-    // Unreadable/missing config falls back to false instead of leaking a
-    // previous permission.
+    // Old configs without an explicit list migrate from their tier. A stale
+    // delete opt-in that the old tier never granted is dropped (fail closed).
+    for (legacy_stdio, expected) in [
+        (
+            "enabled = true\nmode = \"read-only\"\nallow_delete = true\n",
+            McpPermissions::NONE,
+        ),
+        (
+            "enabled = true\nmode = \"create-only\"\nallow_delete = true\n",
+            McpPermissions::new(true, false, false),
+        ),
+        (
+            "enabled = true\nmode = \"read-write\"\nallow_delete = false\n",
+            McpPermissions::new(true, true, false),
+        ),
+        (
+            "enabled = true\nmode = \"read-write\"\nallow_delete = true\n",
+            McpPermissions::new(true, true, true),
+        ),
+    ] {
+        let legacy_config = format!(
+            "schema = 1\ntimezone = \"UTC\"\ndefault_review_policy = \"normal\"\nignored_paths = []\nlock_timeout_ms = 5000\nlease_default_ttl_seconds = 600\n\n[mcp.stdio]\n{legacy_stdio}"
+        );
+        fs::write(&config_path, &legacy_config).unwrap();
+        // Loading normalizes in memory; the raw file keeps its old shape until
+        // the next save.
+        let snapshot = backend.runtime_snapshot();
+        assert_eq!(
+            snapshot.stdio_permissions,
+            expected.to_vec(),
+            "{legacy_stdio}"
+        );
+        let (mode, allow_delete) = expected.legacy_mirror();
+        let legacy_mode = match mode {
+            McpWriteMode::ReadOnly => "read-only",
+            McpWriteMode::CreateOnly => "create-only",
+            McpWriteMode::ReadWrite => "read-write",
+        };
+        assert_eq!(snapshot.stdio_mode, legacy_mode, "{legacy_stdio}");
+        assert_eq!(snapshot.stdio_allow_delete, allow_delete, "{legacy_stdio}");
+        if legacy_stdio.contains("allow_delete = true") {
+            assert!(
+                fs::read_to_string(&config_path)
+                    .unwrap()
+                    .contains("allow_delete = true"),
+                "loading must not rewrite the legacy file"
+            );
+        }
+        let loaded = load_config(backend.vault_root()).unwrap();
+        assert_eq!(
+            loaded.mcp.stdio.effective_permissions(),
+            expected,
+            "{legacy_stdio}"
+        );
+        assert_eq!(
+            loaded.mcp.stdio.permissions,
+            Some(expected.to_vec()),
+            "{legacy_stdio}"
+        );
+        assert_eq!(
+            loaded.mcp.stdio.delete_allowed(),
+            expected.delete,
+            "{legacy_stdio}"
+        );
+
+        // The next explicit save normalizes the on-disk mirrors and writes the
+        // canonical permission list instead of trusting stale flags.
+        let normalized = backend.set_stdio(true, expected).unwrap();
+        assert_eq!(normalized.stdio_permissions, expected.to_vec());
+        let saved_text = fs::read_to_string(&config_path).unwrap();
+        assert!(
+            saved_text.contains("permissions = ["),
+            "{legacy_stdio}: {saved_text}"
+        );
+        if !expected.delete {
+            assert!(
+                !saved_text.contains("allow_delete = true"),
+                "stale delete opt-in survived normalization: {saved_text}"
+            );
+        }
+    }
+
+    // Unreadable/missing config falls back to the no-delete defaults instead of
+    // leaking a previously granted permission.
     fs::remove_file(&config_path).unwrap();
     let missing = backend.runtime_snapshot();
     assert!(!missing.stdio_enabled);
+    assert_eq!(
+        missing.stdio_permissions,
+        vec![McpPermission::Create, McpPermission::Modify]
+    );
+    assert!(!missing.stdio_permissions.contains(&McpPermission::Delete));
     assert!(!missing.stdio_allow_delete);
     backend.shutdown();
 }

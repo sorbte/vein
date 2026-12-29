@@ -324,7 +324,7 @@ export function TimePopover({ value, defaultValue = "", onChange, onClose, style
           重置
         </button>
         <button className="dt-link" type="button" onClick={setNow}>现在</button>
-        <button className="page-action small is-primary dt-done" type="button" onClick={() => onClose(true)}>完成</button>
+        <button className="page-action is-primary dt-done" type="button" onClick={() => onClose(true)}>完成</button>
       </div>
     </div>,
     document.body,

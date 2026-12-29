@@ -1,6 +1,7 @@
 import type { Note } from "../data/workspace";
 import { freeChainCoords } from "./layout.ts";
 import type { GraphDataset, GraphNode, GraphNodeKind, GraphViewData } from "./types";
+import { normalizeNoteIdKey, noteIdFromLinkTarget } from "../lib/backlinks.ts";
 
 /**
  * Real knowledge-graph dataset.
@@ -166,13 +167,15 @@ function buildRealSlice(
   const activeList = Object.values(notes || {});
   const archivedList = Object.values(archivedNotes || {});
   for (const note of activeList) {
-    if (!note?.id || byId.has(note.id)) continue;
-    byId.set(note.id, nodes.length);
+    const idKey = normalizeNoteIdKey(note?.id || "");
+    if (!idKey || byId.has(idKey)) continue;
+    byId.set(idKey, nodes.length);
     nodes.push(createNode(note, false));
   }
   for (const note of archivedList) {
-    if (!note?.id || byId.has(note.id)) continue;
-    byId.set(note.id, nodes.length);
+    const idKey = normalizeNoteIdKey(note?.id || "");
+    if (!idKey || byId.has(idKey)) continue;
+    byId.set(idKey, nodes.length);
     nodes.push(createNode(note, true));
   }
 
@@ -192,6 +195,11 @@ function buildRealSlice(
     nodes.push(createNode({ title: rawTitle } as Note, false, true));
     return index;
   };
+  const resolveTargetIndex = (title: string): number | undefined => {
+    const identity = noteIdFromLinkTarget(title);
+    if (identity) return byId.get(identity);
+    return byTitle.get(normalizeTitleKey(title));
+  };
 
   const edgesByPair = new Map<string, RealEdge>();
   const addEdge = (a: number, b: number, type: string) => {
@@ -206,7 +214,7 @@ function buildRealSlice(
   };
 
   for (const [noteIndex, note] of activeList.entries()) {
-    const sourceIndex = byId.get(note.id) ?? noteIndex;
+    const sourceIndex = byId.get(normalizeNoteIdKey(note.id)) ?? noteIndex;
     if (nodes[sourceIndex]?.id !== note.id) continue;
     for (const html of blockHtmlSnippets(note)) {
       for (const target of extractLinkTargetsFromHtml(html)) {
@@ -216,7 +224,7 @@ function buildRealSlice(
           addEdge(sourceIndex, sourceIndex, "引用");
           continue;
         }
-        const targetIndex = byTitle.get(normalizeTitleKey(title));
+        const targetIndex = resolveTargetIndex(title);
         if (targetIndex === undefined) addEdge(sourceIndex, unresolvedIndex(title), "未解析引用");
         else addEdge(sourceIndex, targetIndex, "引用");
       }
@@ -232,7 +240,7 @@ function buildRealSlice(
   // Archived notes are part of the full library too. Their own outgoing
   // links and backlinks stay visible when they are present in memory.
   for (const note of archivedList) {
-    const sourceIndex = byId.get(note.id);
+    const sourceIndex = byId.get(normalizeNoteIdKey(note.id));
     if (sourceIndex === undefined) continue;
     for (const html of blockHtmlSnippets(note)) {
       for (const target of extractLinkTargetsFromHtml(html)) {
@@ -241,7 +249,7 @@ function buildRealSlice(
           addEdge(sourceIndex, sourceIndex, "引用");
           continue;
         }
-        const targetIndex = byTitle.get(normalizeTitleKey(title));
+        const targetIndex = resolveTargetIndex(title);
         if (targetIndex === undefined) addEdge(sourceIndex, unresolvedIndex(title), "未解析引用");
         else addEdge(sourceIndex, targetIndex, "引用");
       }

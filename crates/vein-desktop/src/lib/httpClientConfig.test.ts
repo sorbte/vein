@@ -5,21 +5,7 @@ import {
   endpointClientConfigHint,
   endpointClientConfigText,
   endpointClientConfigUrl,
-  httpWriteModeLabel,
-  normalizeHttpWriteMode,
 } from "./httpClientConfig.ts";
-
-test("HTTP write modes normalize with a legacy boolean fallback", () => {
-  assert.equal(normalizeHttpWriteMode("read-only", true), "read-only");
-  assert.equal(normalizeHttpWriteMode("create-only", false), "create-only");
-  assert.equal(normalizeHttpWriteMode("read-write", false), "read-write");
-  assert.equal(normalizeHttpWriteMode(undefined, true), "read-write");
-  assert.equal(normalizeHttpWriteMode(undefined, false), "read-only");
-  assert.equal(normalizeHttpWriteMode("unknown", true), "read-write");
-  assert.equal(httpWriteModeLabel("read-only"), "只读");
-  assert.equal(httpWriteModeLabel("create-only"), "仅创建");
-  assert.equal(httpWriteModeLabel("read-write"), "读写");
-});
 
 test("each protocol uses only its own scheme, address and port", () => {
   const http = { bindAddr: "127.0.0.1", port: "8790" };

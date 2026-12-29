@@ -7,7 +7,7 @@
 use std::net::TcpListener;
 use std::sync::Arc;
 
-use vein_core::config::McpWriteMode;
+use vein_core::config::{McpPermission, McpPermissions, McpWriteMode};
 use vein_core::model::{
     Actor, CreateInput, FreshnessStatus, NoteKind, NoteStatus, Patch, TrustInput, UpdateInput,
     VerifyInput, WriteContext,
@@ -875,14 +875,48 @@ fn settings_http_stdio_patrol_notifications_and_export_with_runtime() {
     // ---- stdio ----
     let mut note_clone = runtime.note().clone();
     let cfg = note_clone
-        .set_stdio_config(true, Some(McpWriteMode::CreateOnly), None)
+        .set_stdio_config(true, McpPermissions::new(true, false, false))
         .unwrap();
     assert!(cfg.mcp.stdio.enabled);
+    assert_eq!(
+        cfg.mcp.stdio.effective_permissions(),
+        McpPermissions::new(true, false, false)
+    );
+    assert_eq!(cfg.mcp.stdio.permissions, Some(vec![McpPermission::Create]));
     assert_eq!(cfg.mcp.stdio.mode, McpWriteMode::CreateOnly);
+    assert!(!cfg.mcp.stdio.allow_delete);
     let config_text =
         std::fs::read_to_string(runtime.note().vault_root.join(".vein/config.toml")).unwrap();
     assert!(config_text.contains("enabled = true"), "{config_text}");
+    assert!(
+        config_text.contains("permissions = [\"create\"]"),
+        "{config_text}"
+    );
     assert!(config_text.contains("create-only"), "{config_text}");
+
+    // Delete is independent of create/modify; the explicit permission list is
+    // authoritative even when the conservative legacy mirror is read-only.
+    let cfg = note_clone
+        .set_stdio_config(true, McpPermissions::new(false, false, true))
+        .unwrap();
+    assert_eq!(
+        cfg.mcp.stdio.effective_permissions(),
+        McpPermissions::new(false, false, true)
+    );
+    assert_eq!(cfg.mcp.stdio.permissions, Some(vec![McpPermission::Delete]));
+    assert_eq!(cfg.mcp.stdio.mode, McpWriteMode::ReadOnly);
+    assert!(!cfg.mcp.stdio.allow_delete);
+    let config_text =
+        std::fs::read_to_string(runtime.note().vault_root.join(".vein/config.toml")).unwrap();
+    assert!(
+        config_text.contains("permissions = [\"delete\"]"),
+        "{config_text}"
+    );
+    assert!(
+        config_text.contains("allow_delete = false"),
+        "{config_text}"
+    );
+
     let snippet = stdio_client_snippet(&runtime.note().vault_root);
     let parsed: serde_json::Value = serde_json::from_str(&snippet).unwrap();
     assert_eq!(parsed["mcpServers"]["vein"]["command"], "vein");
@@ -919,10 +953,12 @@ fn settings_http_stdio_patrol_notifications_and_export_with_runtime() {
     assert!(http_form.bearer_token.starts_with("vein_"));
     let rotated = http_form.rotate_token();
     assert_ne!(rotated, "vein_");
-    http_form.write_mode = "read-only".into();
+    http_form.permissions.clear();
     let candidate = apply_http_form(runtime.settings(), &http_form).unwrap();
     let effective = try_update_settings(&mut runtime, candidate).unwrap();
     assert!(effective.http.enabled);
+    assert_eq!(effective.http.effective_permissions(), McpPermissions::NONE);
+    assert_eq!(effective.http.permissions, Some(Vec::new()));
     let status = runtime.http_status();
     if status.running {
         assert_eq!(status.scheme.as_deref(), Some("http"));

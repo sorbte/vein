@@ -1,22 +1,8 @@
-// Pure helpers for the AI & MCP settings view: HTTP write-mode normalization
-// and the copyable per-protocol client configuration. Kept free of React/DOM
+// Pure helpers for the AI & MCP settings view: copyable per-protocol client
+// configurations. Kept free of React/DOM
 // imports so `node --test` can execute them directly.
 
-import type { McpWriteMode } from "./backend";
-
 export type ClientConfigProtocol = "http" | "https";
-
-export const HTTP_WRITE_MODES: McpWriteMode[] = ["read-only", "create-only", "read-write"];
-
-/** Normalize a runtime/legacy write flag into the three-state HTTP mode. */
-export function normalizeHttpWriteMode(value: unknown, legacyWriteEnabled?: boolean): McpWriteMode {
-  if (value === "read-only" || value === "create-only" || value === "read-write") return value;
-  return legacyWriteEnabled ? "read-write" : "read-only";
-}
-
-export function httpWriteModeLabel(mode: McpWriteMode): string {
-  return mode === "read-only" ? "只读" : mode === "create-only" ? "仅创建" : "读写";
-}
 
 export interface EndpointConfigInput {
   bindAddr: string;

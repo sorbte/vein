@@ -16,6 +16,197 @@ fn ai_ctx(token: Option<String>) -> WriteContext {
     WriteContext::ai(token)
 }
 
+#[test]
+fn identity_bound_backlinks_survive_retitle_and_move_without_rewriting_the_source() {
+    let env = test_env("UTC");
+    let note = &env.note;
+    let target = note
+        .create(basic_create_input("旧标题", "正文第一段。\n"), Actor::Human)
+        .unwrap();
+    let target_id = target.note.id.clone();
+    let source_body = format!("引用 [[id:{target_id}|旧标题]]。\n");
+    let source = note
+        .create(basic_create_input("来源笔记", &source_body), Actor::Human)
+        .unwrap();
+    let source_id = source.note.id.clone();
+    let source_path = source.note.path.clone();
+
+    let renamed_title = note
+        .update(
+            &target_id,
+            &target.note.revision,
+            UpdateInput {
+                title: Some("CRM 记录/新标题".into()),
+                ..UpdateInput::default()
+            },
+            &WriteContext::human(),
+        )
+        .unwrap();
+    assert_eq!(renamed_title.title, "CRM 记录/新标题");
+    let backed = note.backlinks(&target_id, None).unwrap();
+    assert_eq!(backed.backlinks.len(), 1);
+    assert_eq!(backed.backlinks[0].target_note, format!("id:{target_id}"));
+    assert_eq!(
+        backed.backlinks[0].source_id.as_deref(),
+        Some(source_id.as_str())
+    );
+
+    let moved = note
+        .move_note(
+            MoveInput {
+                id: target_id.clone(),
+                expected_revision: renamed_title.revision.clone(),
+                new_path: "notes/renamed-target.md".into(),
+                update_backlinks: true,
+            },
+            &WriteContext::human(),
+        )
+        .unwrap();
+    assert_eq!(moved.id, target_id);
+    assert_eq!(moved.new_path, "notes/renamed-target.md");
+    assert!(
+        moved.backlinks.updated.is_empty() && moved.backlinks.failed.is_empty(),
+        "identity-bound links need no source rewrite: {:#?}",
+        moved.backlinks
+    );
+    let source_after = note.read_by_id(&source_id).unwrap();
+    assert_eq!(source_after.body, source_body);
+    assert_eq!(note.read_by_id(&source_id).unwrap().body, source_body);
+    let backed_after_move = note.backlinks(&target_id, None).unwrap();
+    assert_eq!(backed_after_move.target_path, "notes/renamed-target.md");
+    assert_eq!(backed_after_move.backlinks.len(), 1);
+
+    // A second retitle that introduces a slash in the title still resolves the
+    // same identity link, and the source note remains untouched.
+    let again = note
+        .update(
+            &target_id,
+            &moved.revision,
+            UpdateInput {
+                title: Some("CRM 通话记录/录音年度分表".into()),
+                ..UpdateInput::default()
+            },
+            &WriteContext::human(),
+        )
+        .unwrap();
+    assert_eq!(again.title, "CRM 通话记录/录音年度分表");
+    assert_eq!(note.read_by_id(&source_id).unwrap().body, source_body);
+    let graph = note.graph().unwrap();
+    assert!(graph.edges().any(|edge| {
+        edge.source_path == source_path
+            && edge.target_path.as_deref() == Some("notes/renamed-target.md")
+            && edge.target_note == format!("id:{target_id}")
+    }));
+    let report = run_doctor(note, false).unwrap();
+    assert_eq!(report.summary.broken_links, 0, "{:#?}", report.issues);
+}
+
+#[test]
+fn retitle_preserves_legacy_title_links_as_aliases_and_move_still_rewrites_them() {
+    let env = test_env("UTC");
+    let note = &env.note;
+    let target = note
+        .create(basic_create_input("旧名", "目标正文。\n"), Actor::Human)
+        .unwrap();
+    let target_id = target.note.id.clone();
+    let old_path = target.note.path.clone();
+    let source = note
+        .create(basic_create_input("来源", "[[旧名]]\n"), Actor::Human)
+        .unwrap();
+    let source_id = source.note.id.clone();
+    let source_path = source.note.path.clone();
+
+    let renamed = note
+        .update(
+            &target_id,
+            &target.note.revision,
+            UpdateInput {
+                title: Some("新名/含斜杠".into()),
+                ..UpdateInput::default()
+            },
+            &WriteContext::human(),
+        )
+        .unwrap();
+    assert_eq!(renamed.title, "新名/含斜杠");
+    assert_eq!(
+        renamed.metadata.aliases,
+        vec!["旧名".to_string()],
+        "the pre-existing title becomes an alias so old title links keep resolving"
+    );
+    let still_linked = note.backlinks(&target_id, None).unwrap();
+    assert_eq!(still_linked.backlinks.len(), 1);
+    assert_eq!(
+        still_linked.backlinks[0].source_id.as_deref(),
+        Some(source_id.as_str())
+    );
+    assert_eq!(still_linked.backlinks[0].target_note, "旧名");
+    let source_before_move = note.read_by_id(&source_id).unwrap().body;
+
+    let moved = note
+        .move_note(
+            MoveInput {
+                id: target_id.clone(),
+                expected_revision: renamed.revision.clone(),
+                new_path: "notes/renamed-target.md".into(),
+                update_backlinks: true,
+            },
+            &WriteContext::human(),
+        )
+        .unwrap();
+    assert_eq!(moved.old_path, old_path);
+    assert_eq!(moved.backlinks.updated, vec![source_path.clone()]);
+    assert!(moved.backlinks.failed.is_empty());
+    let source_after = note.read_by_id(&source_id).unwrap();
+    assert_ne!(source_after.body, source_before_move);
+    assert!(
+        source_after.body.contains("[[renamed-target]]"),
+        "{}",
+        source_after.body
+    );
+    let after_move = note.backlinks(&target_id, None).unwrap();
+    assert_eq!(after_move.target_path, "notes/renamed-target.md");
+    assert_eq!(after_move.backlinks.len(), 1);
+    assert_eq!(
+        after_move.backlinks[0].target_note, "renamed-target",
+        "the legacy target was rewritten to the new filename stem"
+    );
+    let report = run_doctor(note, false).unwrap();
+    assert_eq!(report.summary.broken_links, 0, "{:#?}", report.issues);
+}
+
+#[test]
+fn retitle_does_not_add_an_alias_that_is_already_claimed_elsewhere() {
+    let env = test_env("UTC");
+    let note = &env.note;
+    let target = note
+        .create(basic_create_input("重名", "target one\n"), Actor::Human)
+        .unwrap();
+    let other = note
+        .create(basic_create_input("重名", "target two\n"), Actor::Human)
+        .unwrap();
+    let target_id = target.note.id.clone();
+    let renamed = note
+        .update(
+            &target_id,
+            &target.note.revision,
+            UpdateInput {
+                title: Some("已改名".into()),
+                ..UpdateInput::default()
+            },
+            &WriteContext::human(),
+        )
+        .unwrap();
+    assert!(
+        renamed.metadata.aliases.is_empty(),
+        "an ambiguous old name must not be added as an alias: {:?}",
+        renamed.metadata.aliases
+    );
+    assert_eq!(
+        note.read_by_id(&other.note.id).unwrap().body,
+        "target two\n"
+    );
+}
+
 fn trust(note: &NoteService, id: &str) {
     let revision = note.read_by_id(id).unwrap().revision;
     note.trust(

@@ -107,7 +107,7 @@ pnpm build
 
 ### 前端纯逻辑测试
 
-十一个 `.test.ts` 文件可以直接由 Node.js 24 的测试运行器执行（无需先启动 Vite）：
+十三个 `.test.ts` 文件可以直接由 Node.js 24 的测试运行器执行（无需先启动 Vite）：
 
 ```sh
 # crates/vein-desktop
@@ -122,9 +122,23 @@ node --test src/lib/folders.test.ts
 node --test src/lib/writePermissions.test.ts
 node --test src/lib/overlayScrollbars.test.ts
 node --test src/lib/backlinks.test.ts
+node --test src/editor/emptyState.test.ts
+node --test src/lib/linkEditing.test.ts
 ```
 
-前端 CI 任务会依次执行以上十一条命令（Node.js 24）。
+前端 CI 任务会依次执行以上十三条命令（Node.js 24）。
+
+### 前端 UI 交互测试（真实浏览器）
+
+桌面端 UI 的关键交互由 [desktop-ui.test.mjs](../crates/vein-desktop/tests/desktop-ui.test.mjs) 使用本机无头 Chrome/Chromium 与原生 DevTools 协议验证：真实鼠标悬停、移入工具条、点击放置光标、输入文字、搜索加载与候选确认、Esc/点击关闭、移除/复制/打开及撤销/重做；同时校验编辑器/设置页按钮、输入框、分段、开关、代码块与文件夹紧凑控件的实际计算尺寸与三档 `data-size`，并打开写权限多选下拉核对触发器与列表同宽、每个标签不被右侧释义截断且提示不溢出，并通过真实交互验证取消「创建」仍保留「修改」「删除」、从空集只勾选「修改」不会自动补上「创建」。测试直接服务构建后的 `dist/`，不启动开发服务器，也不新增 DOM 测试框架依赖：
+
+```sh
+# crates/vein-desktop（先构建，再跑 UI 测试）
+pnpm build
+pnpm test:ui
+```
+
+测试会从 `CHROME_PATH` 或系统常见安装路径查找 Google Chrome/Chromium；CI 的 Ubuntu runner 自带 Google Chrome。若所在环境没有浏览器，需先安装 Chrome/Chromium 或设置 `CHROME_PATH`，不存在时会明确失败而不是静默跳过。
 
 Rust 侧的后端、命令层与运行时集成测试随各 crate 提供；为避免文件监听与锁相关用例相互干扰，CI 在所有平台以 `--test-threads=1` 串行运行 workspace 测试。
 
@@ -179,7 +193,7 @@ node scripts/build-release.mjs
 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 在推送到 `main`、Pull Request 与手动触发时运行：
 
 - **Rust**（Ubuntu、Windows、macOS）：先构建将被 Tauri 编译期嵌入的前端 `dist`（`pnpm install --frozen-lockfile && pnpm build`），再运行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo test --workspace --all-targets -- --test-threads=1`。干净检出中 `crates/vein-desktop/dist` 不存在，因此这一步不能省略。
-- **Frontend**（Ubuntu）：使用 Node.js 24 与 pnpm 11.21.0，运行 `pnpm typecheck`、十一条 `node --test` 纯逻辑测试与 `pnpm build`。
+- **Frontend**（Ubuntu）：使用 Node.js 24 与 pnpm 11.21.0，运行 `pnpm typecheck`、十三条 `node --test` 纯逻辑测试与 `pnpm build`，随后在 Ubuntu 自带 Chrome 上运行 `pnpm test:ui` 的真实浏览器交互回归。
 
 预览版发布使用独立的 `.github/workflows/release.yml`；它会校验 `release/preview.json`，在三个原生 runner 上构建安装包，并仅在标签构建时创建 GitHub Pre-release。详见 [RELEASE.md](RELEASE.md)。
 

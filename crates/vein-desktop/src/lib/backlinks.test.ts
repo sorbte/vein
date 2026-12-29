@@ -5,7 +5,10 @@ import {
   extractWikilinks,
   findHeadingForAnchor,
   headingSlug,
+  isStableNoteId,
   linkIdentityChanged,
+  noteIdFromLinkTarget,
+  noteIdLinkTarget,
   parseWikilinkTarget,
   resolveWikilinkTarget,
 } from "./backlinks.ts";
@@ -126,6 +129,121 @@ test("wikilink targets split anchors/aliases and resolve by path, stem, title or
   assert.deepEqual(resolveWikilinkTarget(notes, "a/dup"), { noteId: "dup-a", anchor: "" });
   assert.deepEqual(resolveWikilinkTarget(notes, "notes/b/dup.md"), { noteId: "dup-b", anchor: "" });
   assert.equal(resolveWikilinkTarget(notes, "不存在"), null);
+});
+
+test("titles and aliases containing slashes still resolve, matching core", () => {
+  const notes = [
+    {
+      id: "crm",
+      title: "CRM 通话记录/录音年度分表与归档定时任务小结",
+      path: "notes/crm-通话记录-录音年度分表与归档定时任务小结.md",
+    },
+    {
+      id: "alias",
+      title: "年度复盘",
+      path: "notes/review.md",
+      aliases: ["项目/年度计划"],
+    },
+    {
+      id: "slash-a",
+      title: "重名/目标",
+      path: "notes/slash-a.md",
+    },
+    {
+      id: "slash-b",
+      title: "重名/目标",
+      path: "notes/slash-b.md",
+    },
+  ];
+  assert.deepEqual(
+    resolveWikilinkTarget(notes, "CRM 通话记录/录音年度分表与归档定时任务小结#一句话结论"),
+    { noteId: "crm", anchor: "一句话结论" },
+  );
+  assert.deepEqual(resolveWikilinkTarget(notes, "项目/年度计划"), {
+    noteId: "alias",
+    anchor: "",
+  });
+  // Path-qualified targets still take the Markdown path branch.
+  assert.deepEqual(resolveWikilinkTarget(notes, "notes/review.md#方法"), {
+    noteId: "alias",
+    anchor: "方法",
+  });
+  assert.equal(resolveWikilinkTarget(notes, "重名/目标"), null);
+});
+
+test("identity-bound wikilinks resolve only by note id and refuse ambiguity", () => {
+  const idA = "01ARZ3NDEKTSV4RRFFQ69G5FAA";
+  const idB = "01ARZ3NDEKTSV4RRFFQ69G5FAB";
+  const notes = [
+    { id: idA, title: "旧标题", path: "notes/旧标题.md" },
+    { id: "other", title: "旧标题", path: "notes/旧标题-2.md" },
+  ];
+  assert.deepEqual(resolveWikilinkTarget(notes, `id:${idA}#Heading`), {
+    noteId: idA,
+    anchor: "Heading",
+  });
+  assert.deepEqual(resolveWikilinkTarget(notes, `id:${idA.toLowerCase()}`), {
+    noteId: idA,
+    anchor: "",
+  });
+  assert.deepEqual(resolveWikilinkTarget(notes, `id:${idA}.md#小节`), {
+    noteId: idA,
+    anchor: "小节",
+  });
+  // A duplicate title stays ambiguous for legacy links, while the identity
+  // link selects exactly the intended note.
+  assert.equal(resolveWikilinkTarget(notes, "旧标题"), null);
+  assert.equal(resolveWikilinkTarget(notes, `id:${idB}`), null);
+  // A missing id must never fall back to a note whose title looks like the marker.
+  const decoy = { id: "decoy", title: `id:${idB}`, path: "notes/decoy.md" };
+  assert.equal(resolveWikilinkTarget([...notes, decoy], `id:${idB}`), null);
+  // Duplicate ids in the candidate list are ambiguous, not silently first-wins.
+  assert.equal(
+    resolveWikilinkTarget(
+      [...notes, { id: idA, title: "重复身份", path: "notes/dup-id.md" }],
+      `id:${idA}`,
+    ),
+    null,
+  );
+  // Malformed suffixes remain legacy title targets.
+  assert.deepEqual(
+    resolveWikilinkTarget(
+      [{ id: "malformed", title: "id:not-a-ulid", path: "notes/malformed.md" }],
+      "id:not-a-ulid",
+    ),
+    {
+      noteId: "malformed",
+      anchor: "",
+    },
+  );
+  assert.equal(isStableNoteId(idA), true);
+  assert.equal(isStableNoteId("knowledge-web"), false, "demo ids stay legacy targets");
+  assert.equal(noteIdLinkTarget(idA, "一句话结论"), `id:${idA}#一句话结论`);
+  assert.equal(noteIdLinkTarget(idA), `id:${idA}`);
+  assert.equal(noteIdFromLinkTarget(`id:${idB}`), idB);
+  assert.equal(noteIdFromLinkTarget("id:not-a-ulid"), null);
+});
+
+test("deriveBacklinks resolves id-bound links and slash-containing target titles", () => {
+  const idA = "01ARZ3NDEKTSV4RRFFQ69G5FAA";
+  const notes = [
+    note("source", "来源", [
+      {
+        type: "p",
+        id: "p",
+        html: `${wiki(`id:${idA}`, "123456")}、${wiki("CRM 通话记录/录音年度分表")}`,
+      },
+    ]),
+    note(idA, "改名后的标题", []),
+    note("other", "同名标题", []),
+    { ...note("target", "CRM 通话记录/录音年度分表", []), path: "notes/crm-detail.md" },
+  ];
+  const map = deriveBacklinks(notes);
+  assert.equal(map[idA].length, 1);
+  assert.equal(map[idA][0].target, `id:${idA}`);
+  assert.equal(map[idA][0].quote, "“123456、 CRM 通话记录/录音年度分表”");
+  assert.equal(map.target.length, 1);
+  assert.equal(map.other, undefined);
 });
 
 test("heading anchors match core slug rules and refuse ambiguous duplicates", () => {

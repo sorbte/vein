@@ -405,8 +405,8 @@ export function NoteInfoModal({ currentNoteId, noteTitle, metadata, noteChoices,
             <p className="info-form-error" id="infoFormError" role="alert" hidden={!error}>{error}</p>
           </div>
           <div className="info-actions">
-            <button className="page-action small" type="button" disabled={busy} onClick={onClose}>取消</button>
-            <button className={`page-action small is-primary${busy ? " is-busy" : ""}`} type="submit" disabled={busy} aria-busy={busy}>
+            <button className="page-action" type="button" disabled={busy} onClick={onClose}>取消</button>
+            <button className={`page-action is-primary${busy ? " is-busy" : ""}`} type="submit" disabled={busy} aria-busy={busy}>
               <span>{busy ? "正在保存信息…" : "保存信息"}</span>
             </button>
           </div>
@@ -467,11 +467,11 @@ export function TrustReviewModal({ verification, onClose, onSubmit }: TrustRevie
           </div>
         </div>
         <div className="trust-review-actions">
-          <button className="page-action small" type="button" disabled={busy} onClick={onClose}>取消</button>
+          <button className="page-action" type="button" disabled={busy} onClick={onClose}>取消</button>
           {trusted ? (
             <button
               ref={actionRef}
-              className={`page-action small${busy ? " is-busy" : ""}`}
+              className={`page-action${busy ? " is-busy" : ""}`}
               type="button"
               disabled={busy}
               aria-busy={busy}
@@ -482,7 +482,7 @@ export function TrustReviewModal({ verification, onClose, onSubmit }: TrustRevie
           ) : (
             <button
               ref={actionRef}
-              className={`page-action small is-primary${busy ? " is-busy" : ""}`}
+              className={`page-action is-primary${busy ? " is-busy" : ""}`}
               type="button"
               disabled={busy}
               aria-busy={busy}
@@ -567,8 +567,8 @@ export function MoveModal({ currentTitle, onClose, onSubmit, onToast }: MoveModa
           </label>
           <p className="move-error" id="moveError" role="alert" hidden={!error}>{error}</p>
           <div className="move-actions">
-            <button className="page-action small" type="button" disabled={busy} onClick={onClose}>取消</button>
-            <button className={`page-action small is-primary${busy ? " is-busy" : ""}`} type="submit" disabled={busy} aria-busy={busy}>
+            <button className="page-action" type="button" disabled={busy} onClick={onClose}>取消</button>
+            <button className={`page-action is-primary${busy ? " is-busy" : ""}`} type="submit" disabled={busy} aria-busy={busy}>
               <span>{busy ? "正在重命名…" : "重命名"}</span>
             </button>
           </div>
@@ -608,8 +608,8 @@ export function FolderDeleteModal({ folderLabel, noteCount, onClose, onConfirm }
             : "这个文件夹里没有笔记，删除不会影响任何文件。"}
         </p>
         <div className="folder-delete-actions">
-          <button className="page-action small" type="button" disabled={busy} onClick={onClose}>取消</button>
-          <button className={`page-action small is-danger${busy ? " is-busy" : ""}`} type="button" disabled={busy} aria-busy={busy} onClick={() => run(onConfirm)}>
+          <button className="page-action" type="button" disabled={busy} onClick={onClose}>取消</button>
+          <button className={`page-action is-danger${busy ? " is-busy" : ""}`} type="button" disabled={busy} aria-busy={busy} onClick={() => run(onConfirm)}>
             <span>{busy ? "正在删除文件夹…" : "删除文件夹"}</span>
           </button>
         </div>

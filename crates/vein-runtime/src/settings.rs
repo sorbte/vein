@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{Datelike, NaiveDateTime, Timelike};
 use serde::{Deserialize, Serialize};
-use vein_core::config::McpWriteMode;
+use vein_core::config::{McpPermission, McpPermissions, McpWriteMode};
 
 use crate::error::{Result, RuntimeError};
 
@@ -88,16 +88,18 @@ pub struct HttpSettings {
     pub enabled: bool,
     pub bind_addr: String,
     pub port: u16,
-    /// Three-state mode consistent with the stdio MCP write mode; defaults to
-    /// read-only.
+    /// Legacy tier used only when `permissions` is absent (migration) and as a
+    /// conservative compatibility mirror when writing.
     pub write_mode: McpWriteMode,
     /// Compatibility mirror (`true` only for `ReadWrite`), normalized from
     /// `write_mode` before validation and persistence.
     pub write_enabled: bool,
-    /// Whether permanent deletion is allowed. Only effective in `ReadWrite`
-    /// mode; every other mode normalizes this to `false` before validation
-    /// and persistence. Defaults to `false`.
+    /// Legacy delete opt-in mirror. New writes keep the authoritative copy in
+    /// `permissions`; this is never combined with the mode for enforcement.
     pub allow_delete: bool,
+    /// Authoritative independent create / modify / delete capabilities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<Vec<McpPermission>>,
     /// Never logged or printed.
     pub bearer_token: Option<String>,
 }
@@ -113,6 +115,7 @@ impl std::fmt::Debug for HttpSettings {
             .field("write_mode", &self.write_mode)
             .field("write_enabled", &self.write_enabled)
             .field("allow_delete", &self.allow_delete)
+            .field("permissions", &self.permissions)
             .field(
                 "bearer_token",
                 &self.bearer_token.as_ref().map(|_| "<redacted>"),
@@ -130,6 +133,7 @@ impl Default for HttpSettings {
             write_mode: McpWriteMode::ReadOnly,
             write_enabled: false,
             allow_delete: false,
+            permissions: None,
             bearer_token: None,
         }
     }
@@ -141,15 +145,28 @@ impl HttpSettings {
         self.write_enabled = self.write_mode == McpWriteMode::ReadWrite;
     }
 
-    /// Normalize the derived permission fields from `write_mode`: the legacy
-    /// mirror always follows it, and `allow_delete` is only retained for
-    /// `ReadWrite` (every other mode clears it so it can never be reactivated
-    /// implicitly by a later mode switch).
-    pub fn normalize_permissions(&mut self) {
-        self.normalize_write_enabled();
-        if self.write_mode != McpWriteMode::ReadWrite {
-            self.allow_delete = false;
+    /// Resolve the authoritative independent permissions. Old files without the
+    /// explicit list migrate from the legacy tier and delete opt-in.
+    pub fn effective_permissions(&self) -> McpPermissions {
+        match &self.permissions {
+            Some(list) => McpPermissions::from_list(list),
+            None => McpPermissions::from_legacy(self.write_mode, self.allow_delete),
         }
+    }
+
+    /// Store the independent set and update the legacy mirrors conservatively.
+    pub fn set_permissions(&mut self, permissions: McpPermissions) {
+        self.permissions = Some(permissions.to_vec());
+        let (mode, allow_delete) = permissions.legacy_mirror();
+        self.write_mode = mode;
+        self.allow_delete = allow_delete;
+        self.write_enabled = mode == McpWriteMode::ReadWrite;
+    }
+
+    /// Normalize the authoritative permission list and legacy mirrors.
+    pub fn normalize_permissions(&mut self) {
+        let permissions = self.effective_permissions();
+        self.set_permissions(permissions);
     }
 }
 
@@ -161,14 +178,18 @@ pub struct HttpsSettings {
     pub enabled: bool,
     pub bind_addr: String,
     pub port: u16,
+    /// Legacy tier used only when `permissions` is absent (migration) and as a
+    /// conservative compatibility mirror when writing.
     pub write_mode: McpWriteMode,
     /// Compatibility mirror (`true` only for `ReadWrite`), normalized from
     /// `write_mode` before validation and persistence.
     pub write_enabled: bool,
-    /// Whether permanent deletion is allowed. Only effective in `ReadWrite`
-    /// mode; every other mode normalizes this to `false` before validation
-    /// and persistence. Defaults to `false`.
+    /// Legacy delete opt-in mirror. New writes keep the authoritative copy in
+    /// `permissions`; this is never combined with the mode for enforcement.
     pub allow_delete: bool,
+    /// Authoritative independent create / modify / delete capabilities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<Vec<McpPermission>>,
     /// Never logged or printed.
     pub bearer_token: Option<String>,
     /// PEM certificate chain and private key. Kept only in the local per-user
@@ -194,6 +215,7 @@ impl std::fmt::Debug for HttpsSettings {
             .field("write_mode", &self.write_mode)
             .field("write_enabled", &self.write_enabled)
             .field("allow_delete", &self.allow_delete)
+            .field("permissions", &self.permissions)
             .field(
                 "bearer_token",
                 &self.bearer_token.as_ref().map(|_| "<redacted>"),
@@ -219,6 +241,7 @@ impl Default for HttpsSettings {
             write_mode: McpWriteMode::ReadOnly,
             write_enabled: false,
             allow_delete: false,
+            permissions: None,
             bearer_token: None,
             tls_cert_pem: None,
             tls_key_pem: None,
@@ -235,15 +258,28 @@ impl HttpsSettings {
         self.write_enabled = self.write_mode == McpWriteMode::ReadWrite;
     }
 
-    /// Normalize the derived permission fields from `write_mode`: the legacy
-    /// mirror always follows it, and `allow_delete` is only retained for
-    /// `ReadWrite` (every other mode clears it so it can never be reactivated
-    /// implicitly by a later mode switch).
-    pub fn normalize_permissions(&mut self) {
-        self.normalize_write_enabled();
-        if self.write_mode != McpWriteMode::ReadWrite {
-            self.allow_delete = false;
+    /// Resolve the authoritative independent permissions. Old files without the
+    /// explicit list migrate from the legacy tier and delete opt-in.
+    pub fn effective_permissions(&self) -> McpPermissions {
+        match &self.permissions {
+            Some(list) => McpPermissions::from_list(list),
+            None => McpPermissions::from_legacy(self.write_mode, self.allow_delete),
         }
+    }
+
+    /// Store the independent set and update the legacy mirrors conservatively.
+    pub fn set_permissions(&mut self, permissions: McpPermissions) {
+        self.permissions = Some(permissions.to_vec());
+        let (mode, allow_delete) = permissions.legacy_mirror();
+        self.write_mode = mode;
+        self.allow_delete = allow_delete;
+        self.write_enabled = mode == McpWriteMode::ReadWrite;
+    }
+
+    /// Normalize the authoritative permission list and legacy mirrors.
+    pub fn normalize_permissions(&mut self) {
+        let permissions = self.effective_permissions();
+        self.set_permissions(permissions);
     }
 }
 
@@ -881,6 +917,7 @@ static HTTP_SCHEMA: Schema = Schema {
         ("enabled", None),
         ("bind_addr", None),
         ("port", None),
+        ("permissions", None),
         ("write_mode", None),
         ("write_enabled", None),
         ("allow_delete", None),
@@ -893,6 +930,7 @@ static HTTPS_SCHEMA: Schema = Schema {
         ("enabled", None),
         ("bind_addr", None),
         ("port", None),
+        ("permissions", None),
         ("write_mode", None),
         ("write_enabled", None),
         ("allow_delete", None),
@@ -974,9 +1012,21 @@ fn write_mode_str(mode: McpWriteMode) -> &'static str {
     }
 }
 
+fn permission_array(permissions: McpPermissions) -> toml::Value {
+    toml::Value::Array(
+        permissions
+            .to_vec()
+            .into_iter()
+            .map(|permission| toml::Value::String(permission.as_str().to_string()))
+            .collect(),
+    )
+}
+
 fn settings_to_table(settings: &DesktopSettings) -> toml::Table {
     let mut root = toml::Table::new();
 
+    let http_permissions = settings.http.effective_permissions();
+    let (http_mode, http_allow_delete) = http_permissions.legacy_mirror();
     let mut http = toml::Table::new();
     http.insert(
         "enabled".to_string(),
@@ -992,21 +1042,25 @@ fn settings_to_table(settings: &DesktopSettings) -> toml::Table {
     );
     http.insert(
         "write_mode".to_string(),
-        toml::Value::String(write_mode_str(settings.http.write_mode).to_string()),
+        toml::Value::String(write_mode_str(http_mode).to_string()),
     );
     http.insert(
         "write_enabled".to_string(),
-        toml::Value::Boolean(settings.http.write_mode == McpWriteMode::ReadWrite),
+        toml::Value::Boolean(http_mode == McpWriteMode::ReadWrite),
     );
     http.insert(
         "allow_delete".to_string(),
-        toml::Value::Boolean(
-            settings.http.write_mode == McpWriteMode::ReadWrite && settings.http.allow_delete,
-        ),
+        toml::Value::Boolean(http_allow_delete),
+    );
+    http.insert(
+        "permissions".to_string(),
+        permission_array(http_permissions),
     );
     insert_string_option(&mut http, "bearer_token", &settings.http.bearer_token);
     root.insert("http".to_string(), toml::Value::Table(http));
 
+    let https_permissions = settings.https.effective_permissions();
+    let (https_mode, https_allow_delete) = https_permissions.legacy_mirror();
     let mut https = toml::Table::new();
     https.insert(
         "enabled".to_string(),
@@ -1022,17 +1076,19 @@ fn settings_to_table(settings: &DesktopSettings) -> toml::Table {
     );
     https.insert(
         "write_mode".to_string(),
-        toml::Value::String(write_mode_str(settings.https.write_mode).to_string()),
+        toml::Value::String(write_mode_str(https_mode).to_string()),
     );
     https.insert(
         "write_enabled".to_string(),
-        toml::Value::Boolean(settings.https.write_mode == McpWriteMode::ReadWrite),
+        toml::Value::Boolean(https_mode == McpWriteMode::ReadWrite),
     );
     https.insert(
         "allow_delete".to_string(),
-        toml::Value::Boolean(
-            settings.https.write_mode == McpWriteMode::ReadWrite && settings.https.allow_delete,
-        ),
+        toml::Value::Boolean(https_allow_delete),
+    );
+    https.insert(
+        "permissions".to_string(),
+        permission_array(https_permissions),
     );
     insert_string_option(&mut https, "bearer_token", &settings.https.bearer_token);
     insert_string_option(&mut https, "tls_cert_pem", &settings.https.tls_cert_pem);
@@ -1190,7 +1246,12 @@ pub(crate) fn load_settings(config_dir: &Path) -> Result<(DesktopSettings, toml:
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((DesktopSettings::default(), toml::Table::new()));
+            let mut settings = DesktopSettings::default();
+            // Keep snapshot consumers on the explicit-list contract even on a
+            // fresh install where no settings file exists yet.
+            settings.http.normalize_permissions();
+            settings.https.normalize_permissions();
+            return Ok((settings, toml::Table::new()));
         }
         Err(err) => {
             return Err(RuntimeError::io(
@@ -1219,6 +1280,7 @@ pub(crate) fn load_settings(config_dir: &Path) -> Result<(DesktopSettings, toml:
             path.display()
         )));
     }
+    migrate_split_legacy_write_mirrors(&mut normalized);
     let mut settings: DesktopSettings = normalized.try_into().map_err(|err: toml::de::Error| {
         RuntimeError::new(format!(
             "解析本机配置文件失败（{}）：{}",
@@ -1232,6 +1294,41 @@ pub(crate) fn load_settings(config_dir: &Path) -> Result<(DesktopSettings, toml:
     settings.http.normalize_permissions();
     settings.https.normalize_permissions();
     Ok((settings, table))
+}
+
+/// Before explicit `permissions` existed, split `[http]` / `[https]` tables
+/// used the optional `write_mode` and `write_enabled` pair. Preserve their
+/// fail-closed migration rules: an older binary may have disabled writes by
+/// changing only `write_enabled`, while very old files with only
+/// `write_enabled=true` still mean read-write. Explicit permission lists are
+/// authoritative and never rewritten here.
+fn migrate_split_legacy_write_mirrors(table: &mut toml::Table) {
+    for endpoint in ["http", "https"] {
+        let Some(toml::Value::Table(settings)) = table.get_mut(endpoint) else {
+            continue;
+        };
+        if settings.contains_key("permissions") {
+            continue;
+        }
+        let mode = settings
+            .get("write_mode")
+            .and_then(toml::Value::as_str)
+            .map(str::to_string);
+        let write_enabled = settings.get("write_enabled").and_then(toml::Value::as_bool);
+        let migrated_mode = match (mode.as_deref(), write_enabled) {
+            (Some("read-write"), Some(false)) | (None, Some(false)) | (None, None) => {
+                Some("read-only")
+            }
+            (None, Some(true)) => Some("read-write"),
+            _ => None,
+        };
+        if let Some(migrated_mode) = migrated_mode {
+            settings.insert(
+                "write_mode".to_string(),
+                toml::Value::String(migrated_mode.to_string()),
+            );
+        }
+    }
 }
 
 /// Legacy keys that only existed on the old shared `[http]` table. They are
@@ -1506,6 +1603,15 @@ mod tests {
         tempfile::tempdir().expect("tempdir")
     }
 
+    fn toml_permissions(value: &toml::Value) -> Vec<&str> {
+        value
+            .as_array()
+            .expect("permission array")
+            .iter()
+            .map(|permission| permission.as_str().expect("permission string"))
+            .collect()
+    }
+
     #[test]
     fn debug_output_redacts_bearer_tokens_and_private_key() {
         let http_token = "debug-output-http-token-0123456789";
@@ -1549,6 +1655,8 @@ mod tests {
         assert_eq!(settings.http.write_mode, McpWriteMode::ReadOnly);
         assert!(!settings.http.write_enabled);
         assert!(!settings.http.allow_delete);
+        assert!(settings.http.permissions.is_none());
+        assert_eq!(settings.http.effective_permissions(), McpPermissions::NONE);
         assert!(settings.http.bearer_token.is_none());
         assert!(!settings.https.enabled);
         assert_eq!(settings.https.bind_addr, "127.0.0.1");
@@ -1556,6 +1664,8 @@ mod tests {
         assert_eq!(settings.https.write_mode, McpWriteMode::ReadOnly);
         assert!(!settings.https.write_enabled);
         assert!(!settings.https.allow_delete);
+        assert!(settings.https.permissions.is_none());
+        assert_eq!(settings.https.effective_permissions(), McpPermissions::NONE);
         assert!(settings.https.bearer_token.is_none());
         assert!(settings.https.tls_cert_pem.is_none());
         assert!(settings.https.tls_key_pem.is_none());
@@ -1574,23 +1684,35 @@ mod tests {
         assert_eq!(settings.ui.graph_max_nodes, 200);
         assert!(format!("{:?}", settings.http).contains("allow_delete"));
         assert!(format!("{:?}", settings.https).contains("allow_delete"));
+        assert!(format!("{:?}", settings.http).contains("permissions"));
+        assert!(format!("{:?}", settings.https).contains("permissions"));
     }
 
     #[test]
-    fn allow_delete_defaults_false_and_roundtrips_for_read_write() {
+    fn legacy_delete_migration_and_independent_permissions_roundtrip() {
         let defaults = DesktopSettings::default();
         assert!(!defaults.http.allow_delete);
         assert!(!defaults.https.allow_delete);
+        assert_eq!(defaults.http.effective_permissions(), McpPermissions::NONE);
 
-        // JSON without the new key defaults to false instead of failing.
+        // JSON without the explicit list still uses the legacy tier; delete
+        // stays off because the old opt-in defaults to false.
         let parsed_http: HttpSettings =
             serde_json::from_str(r#"{"write_mode":"read-write"}"#).unwrap();
         let parsed_https: HttpsSettings =
             serde_json::from_str(r#"{"write_mode":"read-write"}"#).unwrap();
         assert!(!parsed_http.allow_delete);
         assert!(!parsed_https.allow_delete);
+        assert_eq!(
+            parsed_http.effective_permissions(),
+            McpPermissions::new(true, true, false)
+        );
+        assert_eq!(
+            parsed_https.effective_permissions(),
+            McpPermissions::new(true, true, false)
+        );
 
-        // Older split settings without `allow_delete` load as false and are
+        // Older split files without `permissions` normalize in memory but are
         // not rewritten until the next save.
         let dir = temp_dir();
         let path = dir.path().join(SETTINGS_FILE_NAME);
@@ -1602,40 +1724,100 @@ mod tests {
         let (mut settings, mut raw) = load_settings(dir.path()).unwrap();
         assert!(!settings.http.allow_delete);
         assert!(!settings.https.allow_delete);
+        assert_eq!(
+            settings.http.effective_permissions(),
+            McpPermissions::new(true, true, false)
+        );
+        assert_eq!(
+            settings.https.effective_permissions(),
+            McpPermissions::new(true, true, false)
+        );
+        assert_eq!(
+            settings.http.permissions,
+            Some(vec![McpPermission::Create, McpPermission::Modify])
+        );
+        assert_eq!(
+            settings.https.permissions,
+            Some(vec![McpPermission::Create, McpPermission::Modify])
+        );
         assert!(validate_settings(&settings).is_ok());
+        assert!(raw["http"].get("permissions").is_none());
+        assert!(raw["https"].get("permissions").is_none());
         assert!(raw["http"].get("allow_delete").is_none());
         assert!(raw["https"].get("allow_delete").is_none());
 
-        // Read-write + explicit opt-in persists and reloads per endpoint.
-        settings.http.write_mode = McpWriteMode::ReadWrite;
-        settings.http.allow_delete = true;
-        settings.https.write_mode = McpWriteMode::ReadWrite;
-        settings.https.allow_delete = false;
-        settings.http.normalize_permissions();
-        settings.https.normalize_permissions();
+        // Explicit independent permissions persist as canonical lists and
+        // conservative legacy mirrors, including partial sets that the legacy
+        // tier could not express.
+        settings
+            .http
+            .set_permissions(McpPermissions::new(false, true, true));
+        settings
+            .https
+            .set_permissions(McpPermissions::new(false, false, true));
         save_settings(dir.path(), &mut raw, &settings).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("allow_delete = true"), "{text}");
-        assert!(text.contains("allow_delete = false"), "{text}");
-        assert_eq!(raw["http"]["allow_delete"].as_bool(), Some(true));
+        assert!(text.contains("permissions ="), "{text}");
+        assert_eq!(
+            toml_permissions(&raw["http"]["permissions"]),
+            vec!["modify", "delete"]
+        );
+        assert_eq!(
+            toml_permissions(&raw["https"]["permissions"]),
+            vec!["delete"]
+        );
+        assert_eq!(raw["http"]["write_mode"].as_str(), Some("read-only"));
+        assert_eq!(raw["http"]["write_enabled"].as_bool(), Some(false));
+        assert_eq!(raw["http"]["allow_delete"].as_bool(), Some(false));
+        assert_eq!(raw["https"]["write_mode"].as_str(), Some("read-only"));
         assert_eq!(raw["https"]["allow_delete"].as_bool(), Some(false));
         let (reloaded, _) = load_settings(dir.path()).unwrap();
         assert_eq!(reloaded, settings);
-        assert!(reloaded.http.allow_delete);
-        assert!(!reloaded.https.allow_delete);
+        assert_eq!(
+            reloaded.http.effective_permissions(),
+            McpPermissions::new(false, true, true)
+        );
+        assert_eq!(
+            reloaded.https.effective_permissions(),
+            McpPermissions::new(false, false, true)
+        );
 
-        // The two endpoints are independent: HTTPS can be opted in alone.
-        let mut https_only = reloaded;
-        https_only.http.allow_delete = false;
-        https_only.https.allow_delete = true;
-        save_settings(dir.path(), &mut raw, &https_only).unwrap();
+        // Unchecking create does not uncheck modify or delete, on the other
+        // endpoint, or in backend persistence.
+        let mut toggled = reloaded;
+        toggled
+            .http
+            .set_permissions(McpPermissions::new(true, true, true));
+        save_settings(dir.path(), &mut raw, &toggled).unwrap();
         let (reloaded, _) = load_settings(dir.path()).unwrap();
-        assert!(!reloaded.http.allow_delete);
-        assert!(reloaded.https.allow_delete);
+        assert_eq!(
+            reloaded.http.effective_permissions(),
+            McpPermissions::new(true, true, true)
+        );
+        assert_eq!(
+            reloaded.https.effective_permissions(),
+            McpPermissions::new(false, false, true)
+        );
+        toggled
+            .http
+            .set_permissions(McpPermissions::new(false, true, true));
+        save_settings(dir.path(), &mut raw, &toggled).unwrap();
+        let (reloaded, _) = load_settings(dir.path()).unwrap();
+        assert_eq!(
+            reloaded.http.effective_permissions(),
+            McpPermissions::new(false, true, true)
+        );
+        assert_eq!(
+            reloaded.https.effective_permissions(),
+            McpPermissions::new(false, false, true),
+            "the other endpoint's permissions must remain untouched"
+        );
+        assert_eq!(raw["http"]["write_mode"].as_str(), Some("read-only"));
+        assert_eq!(raw["http"]["allow_delete"].as_bool(), Some(false));
     }
 
     #[test]
-    fn allow_delete_is_cleared_outside_read_write_on_load_save_and_normalize() {
+    fn legacy_delete_is_dropped_outside_read_write_without_linking_permissions() {
         let dir = temp_dir();
         let path = dir.path().join(SETTINGS_FILE_NAME);
         fs::write(
@@ -1644,8 +1826,19 @@ mod tests {
         )
         .unwrap();
         let (mut settings, mut raw) = load_settings(dir.path()).unwrap();
-        assert!(!settings.http.allow_delete);
-        assert!(!settings.https.allow_delete);
+        assert_eq!(settings.http.effective_permissions(), McpPermissions::NONE);
+        assert_eq!(
+            settings.https.effective_permissions(),
+            McpPermissions::new(true, false, false)
+        );
+        assert_eq!(settings.http.permissions, Some(Vec::new()));
+        assert_eq!(
+            settings.https.permissions,
+            Some(vec![McpPermission::Create])
+        );
+        assert!(!settings.http.allow_delete && !settings.https.allow_delete);
+        assert_eq!(settings.http.write_mode, McpWriteMode::ReadOnly);
+        assert_eq!(settings.https.write_mode, McpWriteMode::CreateOnly);
         assert!(
             raw["http"]
                 .get("allow_delete")
@@ -1653,22 +1846,33 @@ mod tests {
                 == Some(true),
             "loading alone must not rewrite the document"
         );
+        assert!(raw["http"].get("permissions").is_none());
 
-        // Persisting always writes the effective value, even if the caller
-        // hands over stale dormant permissions without normalizing first.
+        // Saving the normalized migration ignores stale allow_delete mutations
+        // and writes canonical lists plus conservative mirrors.
         settings.http.allow_delete = true;
         settings.https.allow_delete = true;
         save_settings(dir.path(), &mut raw, &settings).unwrap();
-        let text = fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("allow_delete = true"), "{text}");
+        assert_eq!(
+            toml_permissions(&raw["http"]["permissions"]),
+            Vec::<&str>::new()
+        );
+        assert_eq!(
+            toml_permissions(&raw["https"]["permissions"]),
+            vec!["create"]
+        );
         assert_eq!(raw["http"]["allow_delete"].as_bool(), Some(false));
         assert_eq!(raw["https"]["allow_delete"].as_bool(), Some(false));
         let (reloaded, _) = load_settings(dir.path()).unwrap();
-        assert!(!reloaded.http.allow_delete);
-        assert!(!reloaded.https.allow_delete);
+        assert_eq!(reloaded.http.effective_permissions(), McpPermissions::NONE);
+        assert_eq!(
+            reloaded.https.effective_permissions(),
+            McpPermissions::new(true, false, false)
+        );
+        assert!(!reloaded.http.allow_delete && !reloaded.https.allow_delete);
 
-        // normalize_permissions keeps the opt-in only in read-write mode and
-        // always synchronizes the legacy mirror.
+        // Legacy structs without the explicit list migrate fail-closed: delete
+        // is only honored in read-write, and create-only is only create.
         for mode in [McpWriteMode::ReadOnly, McpWriteMode::CreateOnly] {
             let mut http = HttpSettings {
                 write_mode: mode,
@@ -1679,6 +1883,11 @@ mod tests {
             http.normalize_permissions();
             assert!(!http.allow_delete, "{mode:?}");
             assert!(!http.write_enabled, "{mode:?}");
+            assert_eq!(
+                http.effective_permissions(),
+                McpPermissions::from_legacy(mode, false),
+                "{mode:?}"
+            );
             let mut https = HttpsSettings {
                 write_mode: mode,
                 write_enabled: true,
@@ -1688,7 +1897,14 @@ mod tests {
             https.normalize_permissions();
             assert!(!https.allow_delete, "{mode:?}");
             assert!(!https.write_enabled, "{mode:?}");
+            assert_eq!(
+                https.effective_permissions(),
+                McpPermissions::from_legacy(mode, false),
+                "{mode:?}"
+            );
         }
+
+        // read-write honors delete only when the legacy opt-in is true.
         let mut http = HttpSettings {
             write_mode: McpWriteMode::ReadWrite,
             write_enabled: false,
@@ -1698,6 +1914,10 @@ mod tests {
         http.normalize_permissions();
         assert!(http.allow_delete);
         assert!(http.write_enabled);
+        assert_eq!(
+            http.effective_permissions(),
+            McpPermissions::new(true, true, true)
+        );
         let mut https = HttpsSettings {
             write_mode: McpWriteMode::ReadWrite,
             write_enabled: false,
@@ -1707,6 +1927,56 @@ mod tests {
         https.normalize_permissions();
         assert!(https.allow_delete);
         assert!(https.write_enabled);
+        assert_eq!(
+            https.effective_permissions(),
+            McpPermissions::new(true, true, true)
+        );
+
+        let mut http_without_delete = HttpSettings {
+            write_mode: McpWriteMode::ReadWrite,
+            write_enabled: true,
+            allow_delete: false,
+            ..HttpSettings::default()
+        };
+        http_without_delete.normalize_permissions();
+        assert_eq!(
+            http_without_delete.effective_permissions(),
+            McpPermissions::new(true, true, false)
+        );
+        assert_eq!(
+            http_without_delete.permissions,
+            Some(vec![McpPermission::Create, McpPermission::Modify])
+        );
+        assert!(!http_without_delete.allow_delete);
+
+        // An explicit list is authoritative and survives read-only mirrors:
+        // delete-only and modify-only are neither cleared nor linked.
+        let mut explicit_http = HttpSettings::default();
+        explicit_http.set_permissions(McpPermissions::new(false, false, true));
+        assert_eq!(explicit_http.write_mode, McpWriteMode::ReadOnly);
+        explicit_http.normalize_permissions();
+        assert_eq!(
+            explicit_http.effective_permissions(),
+            McpPermissions::new(false, false, true)
+        );
+        assert_eq!(explicit_http.permissions, Some(vec![McpPermission::Delete]));
+        assert_eq!(explicit_http.write_mode, McpWriteMode::ReadOnly);
+        assert!(!explicit_http.allow_delete);
+        assert!(!explicit_http.write_enabled);
+
+        let mut explicit_https = HttpsSettings::default();
+        explicit_https.set_permissions(McpPermissions::new(false, true, false));
+        explicit_https.normalize_permissions();
+        assert_eq!(
+            explicit_https.effective_permissions(),
+            McpPermissions::new(false, true, false)
+        );
+        assert_eq!(
+            explicit_https.permissions,
+            Some(vec![McpPermission::Modify])
+        );
+        assert_eq!(explicit_https.write_mode, McpWriteMode::ReadOnly);
+        assert!(!explicit_https.allow_delete);
 
         // The legacy helper remains available for old callers/tests.
         let mut legacy = HttpSettings {
@@ -1717,6 +1987,65 @@ mod tests {
         };
         legacy.normalize_write_enabled();
         assert!(!legacy.write_enabled);
+    }
+
+    #[test]
+    fn all_independent_permission_combinations_roundtrip_without_linking() {
+        let cases = [
+            McpPermissions::NONE,
+            McpPermissions::new(true, false, false),
+            McpPermissions::new(false, true, false),
+            McpPermissions::new(false, false, true),
+            McpPermissions::new(true, true, false),
+            McpPermissions::new(true, false, true),
+            McpPermissions::new(false, true, true),
+            McpPermissions::new(true, true, true),
+        ];
+        let dir = temp_dir();
+        for permissions in cases {
+            let mut settings = DesktopSettings::default();
+            settings.http.set_permissions(permissions);
+            settings.https.set_permissions(permissions);
+            let mut raw = toml::Table::new();
+            save_settings(dir.path(), &mut raw, &settings).unwrap();
+            let expected: Vec<&str> = permissions
+                .to_vec()
+                .into_iter()
+                .map(McpPermission::as_str)
+                .collect();
+            assert_eq!(
+                toml_permissions(&raw["http"]["permissions"]),
+                expected,
+                "HTTP permissions for {permissions:?}"
+            );
+            assert_eq!(
+                toml_permissions(&raw["https"]["permissions"]),
+                expected,
+                "HTTPS permissions for {permissions:?}"
+            );
+            let (mode, allow_delete) = permissions.legacy_mirror();
+            for endpoint in ["http", "https"] {
+                assert_eq!(
+                    raw[endpoint]["write_mode"].as_str(),
+                    Some(write_mode_str(mode)),
+                    "{endpoint} mirror for {permissions:?}"
+                );
+                assert_eq!(
+                    raw[endpoint]["write_enabled"].as_bool(),
+                    Some(mode == McpWriteMode::ReadWrite),
+                    "{endpoint} mirror for {permissions:?}"
+                );
+                assert_eq!(
+                    raw[endpoint]["allow_delete"].as_bool(),
+                    Some(allow_delete),
+                    "{endpoint} mirror for {permissions:?}"
+                );
+            }
+            let (reloaded, _) = load_settings(dir.path()).unwrap();
+            assert_eq!(reloaded, settings, "{permissions:?}");
+            assert_eq!(reloaded.http.effective_permissions(), permissions);
+            assert_eq!(reloaded.https.effective_permissions(), permissions);
+        }
     }
 
     #[test]
@@ -1808,13 +2137,14 @@ mod tests {
         settings.http.enabled = true;
         settings.http.port = 8800;
         settings.http.bearer_token = Some("token-value-1".into());
-        settings.http.write_mode = McpWriteMode::CreateOnly;
+        settings
+            .http
+            .set_permissions(McpPermissions::new(true, false, false));
         settings.https.port = 8844;
         settings.https.bearer_token = Some("token-value-2".into());
-        settings.https.write_mode = McpWriteMode::ReadWrite;
-        settings.https.allow_delete = true;
-        settings.http.normalize_permissions();
-        settings.https.normalize_permissions();
+        settings
+            .https
+            .set_permissions(McpPermissions::new(true, true, true));
         save_settings(dir.path(), &mut raw, &settings).unwrap();
         let (loaded, raw) = load_settings(dir.path()).unwrap();
         assert_eq!(loaded, settings);
@@ -1831,9 +2161,17 @@ mod tests {
         assert_eq!(raw["http"]["write_mode"].as_str(), Some("create-only"));
         assert_eq!(raw["http"]["write_enabled"].as_bool(), Some(false));
         assert_eq!(raw["http"]["allow_delete"].as_bool(), Some(false));
+        assert_eq!(
+            toml_permissions(&raw["http"]["permissions"]),
+            vec!["create"]
+        );
         assert_eq!(raw["https"]["write_mode"].as_str(), Some("read-write"));
         assert_eq!(raw["https"]["write_enabled"].as_bool(), Some(true));
         assert_eq!(raw["https"]["allow_delete"].as_bool(), Some(true));
+        assert_eq!(
+            toml_permissions(&raw["https"]["permissions"]),
+            vec!["create", "modify", "delete"]
+        );
         assert_eq!(raw["https"]["port"].as_integer(), Some(8844));
         assert!(
             raw["http"].get("http_enabled").is_none()
@@ -1890,12 +2228,28 @@ mod tests {
         assert_eq!(settings.http.bearer_token.as_deref(), Some("legacy-token"));
         assert_eq!(settings.http.write_mode, McpWriteMode::ReadWrite);
         assert!(settings.http.write_enabled);
+        assert_eq!(
+            settings.http.effective_permissions(),
+            McpPermissions::new(true, true, false)
+        );
+        assert_eq!(
+            settings.http.permissions,
+            Some(vec![McpPermission::Create, McpPermission::Modify])
+        );
         assert!(settings.https.enabled);
         assert_eq!(settings.https.bind_addr, "0.0.0.0");
         assert_eq!(settings.https.port, 9443);
         assert_eq!(settings.https.bearer_token.as_deref(), Some("legacy-token"));
         assert_eq!(settings.https.write_mode, McpWriteMode::ReadWrite);
         assert!(settings.https.write_enabled);
+        assert_eq!(
+            settings.https.effective_permissions(),
+            McpPermissions::new(true, true, false)
+        );
+        assert_eq!(
+            settings.https.permissions,
+            Some(vec![McpPermission::Create, McpPermission::Modify])
+        );
         assert!(
             settings
                 .https
@@ -1936,6 +2290,16 @@ mod tests {
         );
         assert_eq!(raw["https"]["write_mode"].as_str(), Some("read-write"));
         assert_eq!(raw["https"]["write_enabled"].as_bool(), Some(true));
+        assert_eq!(raw["http"]["allow_delete"].as_bool(), Some(false));
+        assert_eq!(raw["https"]["allow_delete"].as_bool(), Some(false));
+        assert_eq!(
+            toml_permissions(&raw["http"]["permissions"]),
+            vec!["create", "modify"]
+        );
+        assert_eq!(
+            toml_permissions(&raw["https"]["permissions"]),
+            vec!["create", "modify"]
+        );
         assert!(raw["http"].get("tls_cert_pem").is_none());
         assert!(raw["http"].get("tls_cert_path").is_none());
         assert!(raw["http"].get("https_enabled").is_none());
@@ -1959,6 +2323,10 @@ mod tests {
         assert_eq!(plain.http.write_mode, McpWriteMode::ReadOnly);
         assert!(!plain.http.write_enabled);
         assert_eq!(plain.https.write_mode, McpWriteMode::ReadOnly);
+        assert_eq!(plain.http.effective_permissions(), McpPermissions::NONE);
+        assert_eq!(plain.https.effective_permissions(), McpPermissions::NONE);
+        assert_eq!(plain.http.permissions, Some(Vec::new()));
+        assert_eq!(plain.https.permissions, Some(Vec::new()));
         assert_eq!(plain.http.bearer_token.as_deref(), Some("token"));
         assert_eq!(plain.https.bearer_token.as_deref(), Some("token"));
     }
@@ -1981,6 +2349,19 @@ mod tests {
         assert!(
             !settings.http.allow_delete && !settings.https.allow_delete,
             "legacy shared migration must not inherit allow_delete"
+        );
+        assert_eq!(
+            settings.http.effective_permissions(),
+            McpPermissions::new(true, false, false)
+        );
+        assert_eq!(
+            settings.https.effective_permissions(),
+            McpPermissions::new(true, false, false)
+        );
+        assert_eq!(settings.http.permissions, Some(vec![McpPermission::Create]));
+        assert_eq!(
+            settings.https.permissions,
+            Some(vec![McpPermission::Create])
         );
         assert_eq!(settings.http.bearer_token.as_deref(), Some("shared-token"));
         assert_eq!(settings.https.bearer_token.as_deref(), Some("shared-token"));
@@ -2019,6 +2400,14 @@ mod tests {
         assert_eq!(raw["https"]["write_enabled"].as_bool(), Some(false));
         assert_eq!(raw["http"]["allow_delete"].as_bool(), Some(false));
         assert_eq!(raw["https"]["allow_delete"].as_bool(), Some(false));
+        assert_eq!(
+            toml_permissions(&raw["http"]["permissions"]),
+            vec!["create"]
+        );
+        assert_eq!(
+            toml_permissions(&raw["https"]["permissions"]),
+            vec!["create"]
+        );
         let (reloaded, _) = load_settings(dir.path()).unwrap();
         assert_eq!(reloaded, settings);
 
@@ -2037,6 +2426,22 @@ mod tests {
         assert_eq!(off.http.write_mode, McpWriteMode::ReadWrite);
         assert_eq!(off.https.write_mode, McpWriteMode::ReadWrite);
         assert!(off.http.write_enabled && off.https.write_enabled);
+        assert_eq!(
+            off.http.effective_permissions(),
+            McpPermissions::new(true, true, false)
+        );
+        assert_eq!(
+            off.https.effective_permissions(),
+            McpPermissions::new(true, true, false)
+        );
+        assert_eq!(
+            off.http.permissions,
+            Some(vec![McpPermission::Create, McpPermission::Modify])
+        );
+        assert_eq!(
+            off.https.permissions,
+            Some(vec![McpPermission::Create, McpPermission::Modify])
+        );
         assert_eq!(off.https.tls_cert_pem.as_deref(), Some("CERT"));
 
         // Only HTTP enabled: HTTPS stays disabled but retains its own port
@@ -2049,6 +2454,11 @@ mod tests {
         .unwrap();
         let (only_http, _) = load_settings(dir.path()).unwrap();
         assert!(only_http.http.enabled && !only_http.https.enabled);
+        assert_eq!(only_http.http.effective_permissions(), McpPermissions::NONE);
+        assert_eq!(
+            only_http.https.effective_permissions(),
+            McpPermissions::NONE
+        );
         assert_eq!(only_http.http.port, 8790);
         assert_eq!(only_http.https.port, 8843);
         assert_eq!(only_http.http.bearer_token.as_deref(), Some("shared-token"));
@@ -2080,6 +2490,14 @@ mod tests {
         assert_eq!(only_https.http.write_mode, McpWriteMode::ReadWrite);
         assert_eq!(only_https.https.write_mode, McpWriteMode::ReadWrite);
         assert!(only_https.http.write_enabled && only_https.https.write_enabled);
+        assert_eq!(
+            only_https.http.effective_permissions(),
+            McpPermissions::new(true, true, false)
+        );
+        assert_eq!(
+            only_https.https.effective_permissions(),
+            McpPermissions::new(true, true, false)
+        );
     }
 
     #[test]
@@ -2117,10 +2535,36 @@ mod tests {
             fs::write(&path, source).unwrap();
             let (settings, mut raw) = load_settings(dir.path()).unwrap();
             let mirror = expected == McpWriteMode::ReadWrite;
+            let expected_permissions = match expected {
+                McpWriteMode::ReadOnly => Vec::new(),
+                McpWriteMode::CreateOnly => vec!["create"],
+                McpWriteMode::ReadWrite => vec!["create", "modify"],
+            };
+            let permission_set = McpPermissions::from_legacy(expected, false);
             assert_eq!(settings.http.write_mode, expected, "{source}");
             assert_eq!(settings.https.write_mode, expected, "{source}");
             assert_eq!(settings.http.write_enabled, mirror, "{source}");
             assert_eq!(settings.https.write_enabled, mirror, "{source}");
+            assert_eq!(
+                settings.http.effective_permissions(),
+                permission_set,
+                "{source}"
+            );
+            assert_eq!(
+                settings.https.effective_permissions(),
+                permission_set,
+                "{source}"
+            );
+            assert_eq!(
+                settings.http.permissions,
+                Some(permission_set.to_vec()),
+                "{source}"
+            );
+            assert_eq!(
+                settings.https.permissions,
+                Some(permission_set.to_vec()),
+                "{source}"
+            );
             let original: toml::Table = toml::from_str(source).unwrap();
             assert_eq!(
                 raw, original,
@@ -2136,6 +2580,12 @@ mod tests {
             for table in [&raw["http"], &raw["https"]] {
                 assert_eq!(table["write_mode"].as_str(), Some(mode_text), "{text}");
                 assert_eq!(table["write_enabled"].as_bool(), Some(mirror), "{text}");
+                assert_eq!(table["allow_delete"].as_bool(), Some(false), "{text}");
+                assert_eq!(
+                    toml_permissions(&table["permissions"]),
+                    expected_permissions,
+                    "{text}"
+                );
             }
             let (reloaded, _) = load_settings(dir.path()).unwrap();
             assert_eq!(reloaded, settings, "{source}");
@@ -2161,26 +2611,31 @@ mod tests {
         assert_eq!(json["https"]["write_mode"], "read-only");
         assert_eq!(json["https"]["write_enabled"], false);
         assert_eq!(json["https"]["allow_delete"], false);
+        assert!(json["http"].get("permissions").is_none());
+        assert!(json["https"].get("permissions").is_none());
         assert!(json["http"].get("http_enabled").is_none());
         assert!(json["http"].get("https_enabled").is_none());
         assert!(json["http"].get("tls_cert_pem").is_none());
         assert!(json["https"]["tls_cert_pem"].is_null());
 
-        settings.http.write_mode = McpWriteMode::CreateOnly;
-        settings.http.write_enabled = true;
-        settings.http.allow_delete = true;
-        settings.https.write_mode = McpWriteMode::ReadWrite;
-        settings.https.write_enabled = false;
-        settings.https.allow_delete = true;
-        settings.http.normalize_permissions();
-        settings.https.normalize_permissions();
+        settings
+            .http
+            .set_permissions(McpPermissions::new(true, false, false));
+        settings
+            .https
+            .set_permissions(McpPermissions::new(true, true, true));
         let json = serde_json::to_value(&settings).unwrap();
         assert_eq!(json["http"]["write_mode"], "create-only");
         assert_eq!(json["http"]["write_enabled"], false);
         assert_eq!(json["http"]["allow_delete"], false);
+        assert_eq!(json["http"]["permissions"], serde_json::json!(["create"]));
         assert_eq!(json["https"]["write_mode"], "read-write");
         assert_eq!(json["https"]["write_enabled"], true);
         assert_eq!(json["https"]["allow_delete"], true);
+        assert_eq!(
+            json["https"]["permissions"],
+            serde_json::json!(["create", "modify", "delete"])
+        );
         let parsed: DesktopSettings = serde_json::from_value(json).unwrap();
         assert_eq!(parsed, settings);
 
@@ -2196,6 +2651,16 @@ mod tests {
         assert_eq!(minimal.https.port, 8443);
         assert!(!minimal.https.allow_delete);
         assert!(minimal.https.enabled);
+        assert!(minimal.http.permissions.is_none());
+        assert!(minimal.https.permissions.is_none());
+        assert_eq!(
+            minimal.http.effective_permissions(),
+            McpPermissions::new(true, false, false)
+        );
+        assert_eq!(
+            minimal.https.effective_permissions(),
+            McpPermissions::new(true, true, false)
+        );
 
         // Saving normalizes a stale mirror from write_mode even before any
         // update_settings pass.
@@ -2217,13 +2682,30 @@ mod tests {
         let dir = temp_dir();
         let mut raw = toml::Table::new();
         save_settings(dir.path(), &mut raw, &stale).unwrap();
+        assert_eq!(
+            toml_permissions(&raw["http"]["permissions"]),
+            vec!["create"]
+        );
+        assert_eq!(
+            toml_permissions(&raw["https"]["permissions"]),
+            vec!["create", "modify", "delete"]
+        );
         let (reloaded, _) = load_settings(dir.path()).unwrap();
         assert_eq!(reloaded.http.write_mode, McpWriteMode::CreateOnly);
         assert!(!reloaded.http.write_enabled);
         assert!(!reloaded.http.allow_delete);
+        assert_eq!(reloaded.http.permissions, Some(vec![McpPermission::Create]));
         assert_eq!(reloaded.https.write_mode, McpWriteMode::ReadWrite);
         assert!(reloaded.https.write_enabled);
         assert!(reloaded.https.allow_delete);
+        assert_eq!(
+            reloaded.https.permissions,
+            Some(vec![
+                McpPermission::Create,
+                McpPermission::Modify,
+                McpPermission::Delete
+            ])
+        );
     }
 
     #[test]
@@ -2540,6 +3022,75 @@ mod tests {
                 "paragraph_spacing={bad:?}: {err}"
             );
             assert!(err.contains("relaxed"), "{err}");
+        }
+    }
+
+    #[test]
+    fn split_legacy_write_mirrors_migrate_conservatively_without_permissions() {
+        let cases = [
+            (
+                "[http]\nwrite_mode = \"read-write\"\nwrite_enabled = false\n[https]\nwrite_mode = \"read-write\"\nwrite_enabled = false\n",
+                McpPermissions::NONE,
+                McpPermissions::NONE,
+            ),
+            (
+                "[http]\nwrite_enabled = true\n[https]\nwrite_enabled = false\n",
+                McpPermissions::new(true, true, false),
+                McpPermissions::NONE,
+            ),
+            (
+                "[http]\nwrite_mode = \"create-only\"\nwrite_enabled = true\n[https]\nwrite_mode = \"create-only\"\nwrite_enabled = true\n",
+                McpPermissions::new(true, false, false),
+                McpPermissions::new(true, false, false),
+            ),
+            (
+                "[http]\npermissions = [\"delete\"]\nwrite_mode = \"read-write\"\nwrite_enabled = false\n[https]\npermissions = [\"modify\", \"delete\"]\nwrite_mode = \"read-write\"\nwrite_enabled = false\n",
+                McpPermissions::new(false, false, true),
+                McpPermissions::new(false, true, true),
+            ),
+        ];
+
+        for (source, expected_http, expected_https) in cases {
+            let dir = temp_dir();
+            fs::write(dir.path().join(SETTINGS_FILE_NAME), source).unwrap();
+            let (settings, _) = load_settings(dir.path()).unwrap();
+            assert_eq!(
+                settings.http.effective_permissions(),
+                expected_http,
+                "{source}"
+            );
+            assert_eq!(
+                settings.https.effective_permissions(),
+                expected_https,
+                "{source}"
+            );
+            assert_eq!(
+                settings.http.permissions,
+                Some(expected_http.to_vec()),
+                "{source}"
+            );
+            let (http_mode, http_delete) = expected_http.legacy_mirror();
+            assert_eq!(settings.http.write_mode, http_mode, "{source}");
+            assert_eq!(
+                settings.http.write_enabled,
+                http_mode == McpWriteMode::ReadWrite,
+                "{source}"
+            );
+            assert_eq!(settings.http.allow_delete, http_delete, "{source}");
+
+            assert_eq!(
+                settings.https.permissions,
+                Some(expected_https.to_vec()),
+                "{source}"
+            );
+            let (https_mode, https_delete) = expected_https.legacy_mirror();
+            assert_eq!(settings.https.write_mode, https_mode, "{source}");
+            assert_eq!(
+                settings.https.write_enabled,
+                https_mode == McpWriteMode::ReadWrite,
+                "{source}"
+            );
+            assert_eq!(settings.https.allow_delete, https_delete, "{source}");
         }
     }
 }

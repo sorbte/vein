@@ -9,6 +9,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
+    "test:ui": "node --test tests/desktop-ui.test.mjs",
     "package:preview": "node ../../scripts/package-desktop.mjs preview",
     "preview": "vite preview",
     "tauri": "tauri"

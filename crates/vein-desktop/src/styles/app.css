@@ -708,10 +708,10 @@ html[data-theme="light"] .app {
 .workspace-tool-btn {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: var(--control-height);
+  height: var(--control-height);
   padding: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--control-radius);
   color: var(--text-faint);
   transition: background var(--dur-fast), color var(--dur-fast), transform var(--dur-fast);
 }
@@ -726,8 +726,8 @@ html[data-theme="light"] .app {
 }
 
 .workspace-tool-btn .icon {
-  width: 16px;
-  height: 16px;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
 }
 
 #searchToggle .icon {
@@ -774,11 +774,11 @@ html[data-theme="light"] .app {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 8px;
-  height: 46px;
+  gap: var(--control-gap);
+  height: var(--control-height);
   margin: 10px 10px 0;
-  padding: 0 6px 0 11px;
-  border-radius: var(--radius-sm);
+  padding: 0 calc(var(--control-padding-x) - 2px) 0 var(--control-padding-x);
+  border-radius: var(--control-radius);
   background: var(--c-161616);
   color: var(--text-faint);
   box-shadow: inset 0 1px 0 var(--a-014);
@@ -791,8 +791,8 @@ html[data-theme="light"] .app {
 }
 
 .search-field-icon {
-  width: 17px;
-  height: 17px;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
   color: var(--text-muted);
 }
 
@@ -800,14 +800,14 @@ html[data-theme="light"] .app {
   flex: 1;
   width: 0;
   min-width: 0;
-  height: 42px;
+  height: var(--control-height);
   padding: 0;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--text);
-  font-size: var(--text-base);
-  line-height: 42px;
+  font-size: var(--control-font-size);
+  line-height: var(--control-height);
   letter-spacing: 0.01em;
   caret-color: var(--text);
 }
@@ -821,9 +821,9 @@ html[data-theme="light"] .app {
   display: grid;
   flex: none;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 5px;
+  width: calc(var(--control-height) - 8px);
+  height: calc(var(--control-height) - 8px);
+  border-radius: var(--control-radius-sm);
   color: var(--text-faint);
   transition: background var(--dur-fast), color var(--dur-fast);
 }
@@ -834,8 +834,8 @@ html[data-theme="light"] .app {
 }
 
 .search-clear .icon {
-  width: 13px;
-  height: 13px;
+  width: calc(var(--control-icon-size) - 2px);
+  height: calc(var(--control-icon-size) - 2px);
 }
 
 .search-esc {
@@ -843,9 +843,9 @@ html[data-theme="light"] .app {
   flex: none;
   place-items: center;
   min-width: 32px;
-  height: 24px;
+  height: calc(var(--control-height) - 8px);
   padding: 0 7px;
-  border-radius: 5px;
+  border-radius: var(--control-radius-sm);
   background: var(--a-002);
   color: var(--text-muted);
   font-family: var(--font-mono);
@@ -1123,9 +1123,9 @@ html[data-theme="light"] .app {
   top: 2px;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-sm);
+  width: var(--control-height);
+  height: var(--control-height);
+  border-radius: var(--control-radius);
   background: transparent;
   color: var(--text-muted);
   opacity: 0;
@@ -1153,13 +1153,13 @@ html[data-theme="light"] .app {
 }
 
 .folder-action-btn .icon {
-  width: 16px;
-  height: 16px;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
 }
 
 .folder-new-btn .icon {
-  width: 14px;
-  height: 14px;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
 }
 
 @media (hover: none) {
@@ -1601,8 +1601,8 @@ html[data-theme="light"] .app {
   align-items: center;
   gap: 0;
   min-width: 0;
-  height: 36px;
-  padding: 4px;
+  height: var(--control-height);
+  padding: 0 2px;
   border-radius: var(--radius-rail);
   background: transparent;
   box-shadow: none;
@@ -1697,7 +1697,7 @@ html[data-theme="light"] .app {
 }
 
 /* Moved tools keep their .editor-icon-button class from the toolbar, whose
-   28px square sizing would clip the visible label in the menu. Menu rows are
+   square sizing would clip the visible label in the menu. Menu rows are
    full-width text rows, so override that square here. */
 .toolbar-more-menu .editor-tool-button.editor-icon-button {
   width: 100%;
@@ -1712,8 +1712,8 @@ html[data-theme="light"] .app {
 }
 
 .toolbar-more-menu .editor-tool-button .icon {
-  width: 18px;
-  height: 18px;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
   opacity: 1;
 }
 
@@ -1749,12 +1749,12 @@ html[data-theme="light"] .app {
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: var(--radius-sm);
+  gap: var(--control-gap);
+  height: var(--control-height);
+  padding: 0 calc(var(--control-padding-x) - 1px);
+  border-radius: var(--control-radius);
   color: var(--text-muted);
-  font-size: var(--text-sm);
+  font-size: var(--control-font-size);
   font-weight: 400;
   line-height: 1;
   white-space: nowrap;
@@ -1762,13 +1762,13 @@ html[data-theme="light"] .app {
 }
 
 .editor-tool-button.editor-icon-button {
-  width: 28px;
+  width: var(--control-height);
   padding: 0;
 }
 
 .editor-tool-button .icon {
-  width: 16px;
-  height: 16px;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
 }
 
 .editor-tool-button:hover:not(:disabled):not([aria-pressed="true"]):not(.is-active) {
@@ -1877,8 +1877,8 @@ html[data-theme="light"] .app {
   position: relative;
   display: flex;
   align-items: center;
-  height: 38px;
-  border-radius: var(--radius-sm);
+  height: var(--control-height);
+  border-radius: var(--control-radius);
   background: var(--a-004);
   box-shadow: inset 0 0 0 1px transparent;
   transition: background var(--dur-fast), box-shadow var(--dur-fast);
@@ -1895,9 +1895,9 @@ html[data-theme="light"] .app {
 
 .editor-link-search-icon {
   position: absolute;
-  left: 11px;
-  width: 16px;
-  height: 16px;
+  left: var(--control-padding-x);
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
   color: var(--text-faint);
   pointer-events: none;
 }
@@ -1906,12 +1906,12 @@ html[data-theme="light"] .app {
   flex: 1 1 auto;
   min-width: 0;
   height: 100%;
-  padding: 0 36px 0 34px;
+  padding: 0 calc(var(--control-icon-size) + var(--control-padding-x) + 6px) 0 calc(var(--control-icon-size) + var(--control-padding-x) + 8px);
   border: 0;
   outline: none;
   background: transparent;
   color: var(--text);
-  font-size: var(--text-sm);
+  font-size: var(--control-font-size);
   line-height: 1.5;
 }
 
@@ -1921,12 +1921,12 @@ html[data-theme="light"] .app {
 
 .editor-link-clear {
   position: absolute;
-  right: 5px;
+  right: 4px;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-xs);
+  width: calc(var(--control-height) - 8px);
+  height: calc(var(--control-height) - 8px);
+  border-radius: var(--control-radius-sm);
   color: var(--text-faint);
   transition: background var(--dur-fast), color var(--dur-fast);
 }
@@ -1937,8 +1937,8 @@ html[data-theme="light"] .app {
 }
 
 .editor-link-clear .icon {
-  width: 14px;
-  height: 14px;
+  width: calc(var(--control-icon-size) - 2px);
+  height: calc(var(--control-icon-size) - 2px);
 }
 
 .editor-link-suggestions {
@@ -1958,11 +1958,11 @@ html[data-theme="light"] .app {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 9px;
+  gap: var(--control-gap);
   width: 100%;
-  min-height: 40px;
-  padding: 6px 8px;
-  border-radius: var(--radius-xs);
+  min-height: var(--control-height);
+  padding: 0 var(--control-padding-x);
+  border-radius: var(--control-radius-sm);
   color: var(--text-soft);
   text-align: left;
   transition: background var(--dur-fast), color var(--dur-fast);
@@ -1980,8 +1980,8 @@ html[data-theme="light"] .app {
 
 .editor-link-option > .icon {
   flex: none;
-  width: 15px;
-  height: 15px;
+  width: calc(var(--control-icon-size) - 1px);
+  height: calc(var(--control-icon-size) - 1px);
   color: var(--text-faint);
 }
 
@@ -2007,14 +2007,14 @@ html[data-theme="light"] .app {
 
 .editor-link-option-title {
   color: inherit;
-  font-size: var(--text-sm);
+  font-size: var(--control-font-size);
   font-weight: 450;
   line-height: 1.45;
 }
 
 .editor-link-option-meta {
   color: var(--text-faint);
-  font-size: var(--text-2xs);
+  font-size: calc(var(--control-font-size) - 2px);
   font-weight: 400;
   line-height: 1.45;
 }
@@ -2098,6 +2098,150 @@ html[data-theme="light"] .app {
 
 .editor-link-keys span {
   margin-right: 5px;
+}
+
+/* Yuque-style inline link actions: hover/focus a wikilink to reveal one small
+   toolbar; editing opens a compact 文本 / 链接 / 确定 form. */
+.popover.link-hover-bar {
+  position: fixed;
+  z-index: 105;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 6px;
+  border-radius: 10px;
+}
+
+.link-hover-btn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--control-height);
+  height: var(--control-height);
+  border-radius: var(--control-radius);
+  color: var(--text-soft);
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+
+.link-hover-btn:hover,
+.link-hover-btn:focus-visible {
+  outline: none;
+  background: var(--a-020);
+  color: var(--text);
+}
+
+.link-hover-btn .icon {
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
+}
+
+.popover.link-edit-form {
+  position: fixed;
+  z-index: 110;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(340px, calc(100vw - 24px));
+  padding: 20px;
+  border-radius: 10px;
+  background: var(--c-212121);
+}
+
+.link-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.link-edit-label {
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 450;
+  line-height: 1.4;
+}
+
+.link-edit-input {
+  width: 100%;
+  height: var(--control-height);
+  padding: 0 var(--control-padding-x);
+  border: 0;
+  border-radius: var(--control-radius);
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--control-font-size);
+  line-height: 1.4;
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  transition: box-shadow var(--dur-fast);
+}
+
+.link-edit-input::placeholder {
+  color: var(--text-faint);
+}
+
+.link-edit-input:hover {
+  box-shadow: inset 0 0 0 1px var(--a-032);
+}
+
+.link-edit-input:focus {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.link-edit-input[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--error);
+}
+
+.link-edit-form .remote-search-trigger {
+  height: var(--control-height);
+  padding: 0 calc(var(--control-padding-x) - 2px) 0 var(--control-padding-x);
+  border-radius: var(--control-radius);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  transition: box-shadow var(--dur-fast), background var(--dur-fast);
+}
+
+.link-edit-form .remote-search-trigger > .icon {
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
+  color: var(--text-muted);
+}
+
+.link-edit-form .remote-search-trigger:hover {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--a-032);
+}
+
+.link-edit-form .remote-search-trigger:focus-within,
+.link-edit-form .remote-search-trigger[data-open="true"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.link-edit-form .remote-search-trigger.is-invalid {
+  box-shadow: inset 0 0 0 1.5px var(--error);
+}
+
+.link-edit-error {
+  margin: -4px 0 0;
+  color: var(--error);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.link-edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.link-edit-form .page-action {
+  height: var(--control-height);
+  padding: 0 var(--control-button-padding-x);
+  gap: var(--control-gap);
+  border-radius: var(--control-radius);
+  font-size: var(--control-font-size);
 }
 
 .block-type-menu,
@@ -2204,7 +2348,6 @@ html[data-theme="light"] .app {
 .context-tabs,
 .theme-mode-control,
 .segmented {
-  --segment-pad: 4px;
   --segment-gap: 2px;
   --segment-count: 2;
   --segment-index: 0;
@@ -2233,7 +2376,7 @@ html[data-theme="light"] .app {
   width: calc((100% - var(--segment-pad) * 2 - var(--segment-gap) * (var(--segment-count) - 1)) / var(--segment-count));
   height: calc(100% - var(--segment-pad) * 2);
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--control-radius);
   background: var(--accent);
   box-shadow: none;
   transform: translateX(calc(var(--segment-index) * (100% + var(--segment-gap))));
@@ -2251,16 +2394,16 @@ html[data-theme="light"] .app {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: var(--control-gap);
   min-width: 0;
-  height: 28px;
-  padding: 0 16px;
+  height: calc(var(--control-height) - var(--segment-pad) * 2);
+  padding: 0 calc(var(--control-button-padding-x) + 4px);
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--control-radius);
   background: transparent;
   color: var(--segment-label);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--control-font-size);
   font-weight: 500;
   line-height: 20px;
   white-space: nowrap;
@@ -2270,8 +2413,8 @@ html[data-theme="light"] .app {
 
 .mode-btn .icon,
 .theme-mode-btn .icon {
-  width: 13px;
-  height: 13px;
+  width: calc(var(--control-icon-size) - 1px);
+  height: calc(var(--control-icon-size) - 1px);
   color: currentColor;
 }
 
@@ -2361,9 +2504,9 @@ html[data-theme="light"] .app {
 .icon-btn {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-xs);
+  width: var(--control-height);
+  height: var(--control-height);
+  border-radius: var(--control-radius);
   color: var(--text-muted);
   transition: background var(--dur-fast), color var(--dur-fast), transform var(--dur-fast);
 }
@@ -2391,8 +2534,8 @@ html[data-theme="light"] .app {
 }
 
 .icon-btn .icon {
-  width: 16px;
-  height: 16px;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
 }
 
 .panel-glyph {
@@ -2784,18 +2927,18 @@ html[data-theme="light"] .app {
 .block-code-title-input {
   flex: 1 1 auto;
   min-width: 0;
-  height: 28px;
+  height: var(--control-height);
   margin: 0 2px;
-  padding: 0 7px;
+  padding: 0 var(--control-padding-x);
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--control-radius-sm);
   outline: none;
   background: transparent;
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: var(--control-font-size);
   font-weight: 500;
-  line-height: 28px;
+  line-height: var(--control-height);
   text-overflow: ellipsis;
   transition: background var(--dur-fast);
 }
@@ -2821,13 +2964,13 @@ html[data-theme="light"] .app {
 .block-code-lang {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 7px;
-  border-radius: 4px;
+  gap: var(--control-gap);
+  height: var(--control-height);
+  padding: 0 var(--control-padding-x);
+  border-radius: var(--control-radius-sm);
   color: var(--text-soft);
   font-family: var(--font-ui);
-  font-size: 12px;
+  font-size: var(--control-font-size);
   font-weight: 500;
   white-space: nowrap;
   transition: background var(--dur-fast), color var(--dur-fast);
@@ -2840,13 +2983,13 @@ html[data-theme="light"] .app {
 }
 
 .block-code-lang .icon {
-  width: 14px;
-  height: 14px;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
 }
 
 .block-code-lang .block-code-caret {
-  width: 11px;
-  height: 11px;
+  width: calc(var(--control-icon-size) - 3px);
+  height: calc(var(--control-icon-size) - 3px);
   color: var(--text-faint);
 }
 
@@ -2854,9 +2997,9 @@ html[data-theme="light"] .app {
   display: grid;
   flex: none;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 4px;
+  width: var(--control-height);
+  height: var(--control-height);
+  border-radius: var(--control-radius-sm);
   color: var(--text-muted);
   transition: background var(--dur-fast), color var(--dur-fast);
 }
@@ -2868,8 +3011,8 @@ html[data-theme="light"] .app {
 }
 
 .block-code-icon-btn .icon {
-  width: 16px;
-  height: 16px;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
 }
 
 .block-code-collapse .icon {
@@ -3172,9 +3315,9 @@ html[data-theme="light"] .app {
   display: grid;
   flex: none;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+  width: var(--checkbox-size);
+  height: var(--checkbox-size);
+  border-radius: var(--control-radius-sm);
   background: transparent;
   color: var(--accent-ink);
   transition: transform var(--dur-fast);
@@ -3183,8 +3326,8 @@ html[data-theme="light"] .app {
 .task-box::before {
   content: "";
   position: absolute;
-  inset: 4px;
-  border-radius: 4px;
+  inset: calc(var(--checkbox-size) / 6);
+  border-radius: calc(var(--control-radius-sm) - 2px);
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--c-6f6f6f);
   transition: background var(--dur-fast), box-shadow var(--dur-fast);
@@ -3193,8 +3336,8 @@ html[data-theme="light"] .app {
 .task-box .icon {
   position: relative;
   z-index: 1;
-  width: 12px;
-  height: 12px;
+  width: calc(var(--checkbox-size) / 2);
+  height: calc(var(--checkbox-size) / 2);
   opacity: 0;
   transform: scale(0.6);
   transition: opacity var(--dur-fast), transform var(--dur-fast);
@@ -3563,14 +3706,14 @@ html[data-theme="light"] .app {
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 28px;
-  min-width: 28px;
-  padding: 0 6px;
-  border-radius: 4px;
+  gap: var(--control-gap);
+  height: var(--control-height);
+  min-width: var(--control-height);
+  padding: 0 var(--control-padding-x);
+  border-radius: var(--control-radius-sm);
   color: var(--text-muted);
   font-family: var(--font-ui);
-  font-size: var(--text-xs);
+  font-size: var(--control-font-size);
   font-weight: 500;
   line-height: 1;
   transition: background var(--dur-fast), color var(--dur-fast);
@@ -3585,8 +3728,8 @@ html[data-theme="light"] .app {
 }
 
 .table-tool-btn .icon {
-  width: 15px;
-  height: 15px;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
 }
 
 .table-tools-sep {
@@ -3983,19 +4126,19 @@ html[data-theme="light"] .app {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 6px;
-  height: 32px;
+  gap: var(--control-gap);
+  height: var(--control-height);
   margin: 0 0 2px;
-  padding: 0 8px;
-  border-radius: 7px;
+  padding: 0 var(--control-padding-x);
+  border-radius: var(--control-radius-sm);
   background: var(--a-004);
   color: var(--text-muted);
 }
 
 .code-options-search > .icon {
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: calc(var(--control-icon-size) - 2px);
+  height: calc(var(--control-icon-size) - 2px);
 }
 
 .code-options-search input {
@@ -4007,7 +4150,7 @@ html[data-theme="light"] .app {
   background: transparent;
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: var(--text-xs);
+  font-size: var(--control-font-size);
 }
 
 .code-options-search input::placeholder {
@@ -4264,9 +4407,9 @@ html[data-theme="light"] .app {
   display: grid;
   flex: none;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
+  width: var(--control-height);
+  height: var(--control-height);
+  border-radius: var(--control-radius);
   color: var(--text-muted);
   transition: background var(--dur-fast), color var(--dur-fast);
 }
@@ -4284,8 +4427,8 @@ html[data-theme="light"] .app {
 }
 
 .selection-tool-button .icon {
-  width: 16px;
-  height: 16px;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
 }
 
 .selection-toolbar-sep {
@@ -4358,11 +4501,11 @@ html[data-theme="light"] .app {
   margin: 9px 0 7px;
 }
 
-/* The rail is only 216px wide once its 20px padding is removed; 12px of
-   horizontal tab padding keeps "反向链接 + count" on one line inside the
-   equal-width DSH columns (the top mode switch keeps DSH's 16px). */
+/* The rail is only 216px wide once its 20px padding is removed; the medium
+   scale's +2px horizontal tab padding keeps "反向链接 + count" on one line
+   inside the equal-width DSH columns while still following data-size. */
 .context-tab {
-  padding: 0 12px;
+  padding: 0 calc(var(--control-padding-x) + 2px);
 }
 
 .tab-count {
@@ -4969,7 +5112,7 @@ html[data-theme="light"] .app {
 }
 
 .utility-spacing-control .segmented-btn {
-  padding: 0 8px;
+  padding: 0 var(--control-padding-x);
 }
 
 .utility-spacing-control .segmented-btn[aria-checked="true"] {
@@ -5045,12 +5188,12 @@ html[data-theme="light"] .app {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  height: 28px;
-  margin: 7px 0 0 -6px;
+  height: var(--control-height);
+  margin: 5px 0 0 -6px;
   padding: 0 6px;
-  border-radius: var(--radius-xs);
+  border-radius: var(--control-radius-sm);
   color: var(--ink);
-  font-size: var(--text-xs);
+  font-size: var(--control-font-size);
   font-weight: 400;
   letter-spacing: 0.01em;
   transition: background var(--dur-fast), color var(--dur-fast);
@@ -5062,8 +5205,8 @@ html[data-theme="light"] .app {
 }
 
 .quiet-link .icon {
-  width: 12px;
-  height: 12px;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
   transition: transform var(--dur) var(--ease);
 }
 
@@ -5679,9 +5822,9 @@ body *::-webkit-scrollbar {
 .date-time-control .date-time-icon {
   position: absolute;
   top: 50%;
-  right: 9px;
-  width: 16px;
-  height: 16px;
+  right: calc(var(--control-padding-x) - 1px);
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
   color: var(--text-muted);
   pointer-events: none;
   transform: translateY(-50%);
@@ -5689,7 +5832,7 @@ body *::-webkit-scrollbar {
 }
 
 .date-time-control .date-time-input {
-  padding-right: 32px;
+  padding-right: calc(var(--control-icon-size) + var(--control-padding-x) + 8px);
   cursor: pointer;
   font-variant-numeric: tabular-nums;
 }
@@ -5743,7 +5886,7 @@ body *::-webkit-scrollbar {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 32px;
+  min-height: var(--control-height);
   padding: 0 2px 2px;
 }
 
@@ -5759,9 +5902,9 @@ body *::-webkit-scrollbar {
   display: grid;
   flex: none;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-xs);
+  width: var(--control-height);
+  height: var(--control-height);
+  border-radius: var(--control-radius);
   color: var(--text-muted);
   transition: background var(--dur-fast), color var(--dur-fast);
 }
@@ -5777,8 +5920,8 @@ body *::-webkit-scrollbar {
 }
 
 .dt-nav .icon {
-  width: 16px;
-  height: 16px;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
 }
 
 .dt-weekdays,
@@ -5791,7 +5934,7 @@ body *::-webkit-scrollbar {
 .dt-weekdays span {
   display: grid;
   place-items: center;
-  height: 24px;
+  height: calc(var(--control-height) - 8px);
   color: var(--text-faint);
   font-size: var(--text-2xs);
   font-weight: 500;
@@ -5801,10 +5944,10 @@ body *::-webkit-scrollbar {
 .dt-day {
   display: grid;
   place-items: center;
-  height: 32px;
-  border-radius: var(--popup-item-radius);
+  height: var(--control-height);
+  border-radius: var(--control-radius);
   color: var(--text-soft);
-  font-size: var(--text-sm);
+  font-size: var(--control-font-size);
   font-variant-numeric: tabular-nums;
   line-height: 1;
   transition: background var(--dur-fast), color var(--dur-fast);
@@ -5854,11 +5997,11 @@ body *::-webkit-scrollbar {
   flex: none;
   align-items: center;
   justify-content: center;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: var(--radius-xs);
+  height: var(--control-height);
+  padding: 0 var(--control-button-padding-x);
+  border-radius: var(--control-radius);
   color: var(--text-muted);
-  font-size: var(--text-xs);
+  font-size: var(--control-font-size);
   font-weight: 400;
   line-height: 1;
   white-space: nowrap;
@@ -5961,8 +6104,8 @@ body *::-webkit-scrollbar {
   right: 0;
   left: 0;
   z-index: 0;
-  height: 36px;
-  border-radius: 10px;
+  height: calc(var(--control-height) + 4px);
+  border-radius: var(--control-radius);
   background: var(--time-wheel-lens);
   pointer-events: none;
   transform: translateY(-50%);
@@ -5974,9 +6117,9 @@ body *::-webkit-scrollbar {
   display: flex;
   flex-direction: column;
   gap: var(--popup-gap);
-  /* Five full 32px rows; 70px end padding lets first/last values center. */
-  height: 172px;
-  padding: 70px 0;
+  /* Five full rows plus their gaps; end padding centers first/last values. */
+  height: calc(var(--control-height) * 5 + var(--popup-gap) * 4 + 4px);
+  padding: calc((var(--control-height) * 4 + var(--popup-gap) * 4 + 4px) / 2) 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   background: transparent;
@@ -5998,11 +6141,11 @@ body *::-webkit-scrollbar {
   align-items: center;
   justify-content: center;
   width: 100%;
-  height: var(--popup-item-height);
-  border-radius: var(--radius-sm);
+  height: var(--control-height);
+  border-radius: var(--control-radius);
   background: transparent;
   color: var(--text-muted);
-  font-size: var(--text-base);
+  font-size: var(--control-font-size);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   line-height: 1;

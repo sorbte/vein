@@ -178,13 +178,13 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 42px;
+  gap: var(--control-gap);
+  height: var(--control-height);
   margin: 0;
-  padding: 0 18px;
+  padding: 0 var(--control-button-padding-x);
   border: 0;
-  border-radius: 10px;
-  font-size: 13px;
+  border-radius: var(--control-radius);
+  font-size: var(--control-font-size);
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -195,8 +195,8 @@
 }
 
 .onboarding-button .icon {
-  width: 14px;
-  height: 14px;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
 }
 
 .onboarding-button.primary {
@@ -229,16 +229,12 @@
 }
 
 .onboarding-button.small {
-  height: 30px;
-  gap: 5px;
-  padding: 0 10px;
-  border-radius: 8px;
-  font-size: 11.5px;
-}
-
-.onboarding-button.small .icon {
-  width: 13px;
-  height: 13px;
+  --control-height: var(--control-height-sm);
+  --control-font-size: var(--control-font-sm);
+  --control-icon-size: var(--control-icon-sm);
+  --control-button-padding-x: var(--control-button-padding-x-sm);
+  --control-gap: var(--control-gap-sm);
+  --control-radius: var(--control-radius-sm);
 }
 
 .onboarding-status {

@@ -21,7 +21,8 @@ export function LoadErrorPage({ busy, onRetry, message }: LoadErrorPageProps) {
           </p>
           <div className="empty-page-actions" role="group" aria-label="加载失败后的可恢复操作">
             <button
-              className={`page-action is-large${busy ? " is-busy" : ""}`}
+              className={`page-action${busy ? " is-busy" : ""}`}
+              data-size="large"
               type="button"
               disabled={busy}
               aria-busy={busy}

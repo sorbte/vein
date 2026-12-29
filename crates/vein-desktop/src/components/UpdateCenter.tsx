@@ -476,41 +476,41 @@ export function UpdateDialog({ controller }: { controller: UpdaterController }) 
         </div>
         <footer className="update-actions">
           {phase === "checking" ? (
-            <button className="page-action small" type="button" onClick={close}>
+            <button className="page-action" type="button" onClick={close}>
               取消
             </button>
           ) : null}
           {phase === "up_to_date" ? (
             <>
-              <button className="page-action small" type="button" onClick={close}>
+              <button className="page-action" type="button" onClick={close}>
                 关闭
               </button>
-              <button className="page-action small is-primary" type="button" onClick={controller.openCheck}>
+              <button className="page-action is-primary" type="button" onClick={controller.openCheck}>
                 再次检查
               </button>
             </>
           ) : null}
           {phase === "available" ? (
             <>
-              <button className="page-action small" type="button" onClick={close}>
+              <button className="page-action" type="button" onClick={close}>
                 稍后提醒
               </button>
-              <button className="page-action small is-primary" type="button" onClick={controller.downloadNow}>
+              <button className="page-action is-primary" type="button" onClick={controller.downloadNow}>
                 下载更新
               </button>
             </>
           ) : null}
           {phase === "downloading" ? (
-            <button className="page-action small" type="button" onClick={controller.cancelDownload}>
+            <button className="page-action" type="button" onClick={controller.cancelDownload}>
               取消下载
             </button>
           ) : null}
           {phase === "ready" ? (
             <>
-              <button className="page-action small" type="button" onClick={close}>
+              <button className="page-action" type="button" onClick={close}>
                 稍后安装
               </button>
-              <button className="page-action small is-primary" type="button" onClick={controller.installNow}>
+              <button className="page-action is-primary" type="button" onClick={controller.installNow}>
                 重启并安装
               </button>
             </>
@@ -520,10 +520,10 @@ export function UpdateDialog({ controller }: { controller: UpdaterController }) 
           ) : null}
           {phase === "error" ? (
             <>
-              <button className="page-action small" type="button" onClick={close}>
+              <button className="page-action" type="button" onClick={close}>
                 关闭
               </button>
-              <button className="page-action small is-primary" type="button" onClick={controller.retry}>
+              <button className="page-action is-primary" type="button" onClick={controller.retry}>
                 重试
               </button>
             </>

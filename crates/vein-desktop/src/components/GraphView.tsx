@@ -936,7 +936,7 @@ export function GraphView({
           ) : null}
 
           {selectedNode ? (
-            <aside className="graph-inspector" id="graphDetail" aria-label="节点详情" aria-live="polite">
+            <aside className="graph-inspector" id="graphDetail" data-size="small" aria-label="节点详情" aria-live="polite">
               <div className="graph-inspector-top">
                 <span className="graph-inspector-kind">
                   {KIND_LABEL[selectedNode.kind]} · {roleLabel(selectedNode)}
@@ -1046,7 +1046,7 @@ export function GraphView({
             </button>
           </div>
 
-          <div className="graph-zoom" role="group" aria-label="图谱缩放">
+          <div className="graph-zoom" data-size="small" role="group" aria-label="图谱缩放">
             <button
               className="graph-zoom-btn"
               id="graphZoomOut"

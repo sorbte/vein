@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use vein_core::config::McpWriteMode;
+use vein_core::config::{McpPermission, McpPermissions};
 use vein_core::folders::{FolderInfo, FoldersResult};
 use vein_core::model::{
     Actor, CreateInput, NoteKind, NoteMetadata, NoteStatus, Patch, TrustInput, TrustInvalidReason,
@@ -154,6 +154,7 @@ pub struct RuntimeSnapshot {
     pub stdio_enabled: bool,
     pub stdio_mode: String,
     pub stdio_allow_delete: bool,
+    pub stdio_permissions: Vec<McpPermission>,
     pub http_status: HttpRuntimeStatus,
     pub recent_patrol: Option<PatrolRun>,
     pub notifications: Vec<RuntimeNotification>,
@@ -687,22 +688,17 @@ impl DesktopBackend {
         let note = self.runtime.note();
         let index_status = note.index_status().ok();
         let vault_config = vein_core::config::load_config(&note.vault_root).ok();
-        let (stdio_enabled, stdio_mode, stdio_allow_delete) =
-            match vault_config.map(|config| config.mcp.stdio) {
-                Some(stdio) => {
-                    let mode = match stdio.mode {
-                        McpWriteMode::ReadOnly => "read-only",
-                        McpWriteMode::CreateOnly => "create-only",
-                        McpWriteMode::ReadWrite => "read-write",
-                    };
-                    (
-                        stdio.enabled,
-                        mode.to_string(),
-                        stdio.mode == McpWriteMode::ReadWrite && stdio.allow_delete,
-                    )
-                }
-                None => (false, "read-write".to_string(), false),
-            };
+        let (stdio_enabled, stdio_permissions) = match vault_config.map(|config| config.mcp.stdio) {
+            Some(stdio) => (stdio.enabled, stdio.effective_permissions()),
+            None => (false, McpPermissions::new(true, true, false)),
+        };
+        let (stdio_mode, stdio_allow_delete) = stdio_permissions.legacy_mirror();
+        let stdio_mode = match stdio_mode {
+            vein_core::config::McpWriteMode::ReadOnly => "read-only",
+            vein_core::config::McpWriteMode::CreateOnly => "create-only",
+            vein_core::config::McpWriteMode::ReadWrite => "read-write",
+        }
+        .to_string();
         let config_file = self.runtime.paths().settings_path();
         RuntimeSnapshot {
             vault: crate::vault_location::display_path(&note.vault_root),
@@ -718,6 +714,7 @@ impl DesktopBackend {
             stdio_enabled,
             stdio_mode,
             stdio_allow_delete,
+            stdio_permissions: stdio_permissions.to_vec(),
             http_status: self.runtime.http_status(),
             recent_patrol: self.runtime.recent_patrol().cloned(),
             notifications: self
@@ -1328,16 +1325,8 @@ impl DesktopBackend {
     pub fn set_stdio(
         &mut self,
         enabled: bool,
-        mode: Option<&str>,
-        allow_delete: Option<bool>,
+        permissions: McpPermissions,
     ) -> Result<RuntimeSnapshot, String> {
-        let parsed_mode = match mode {
-            None => None,
-            Some("read-only") => Some(McpWriteMode::ReadOnly),
-            Some("create-only") => Some(McpWriteMode::CreateOnly),
-            Some("read-write") => Some(McpWriteMode::ReadWrite),
-            Some(other) => return Err(format!("无效的 stdio 写权限模式：{other}")),
-        };
         let note = self.runtime.note();
         let _guard = note.lock().map_err(|err| {
             format!(
@@ -1348,22 +1337,7 @@ impl DesktopBackend {
         let mut config = vein_core::config::load_config(&note.vault_root)
             .map_err(|err| format!("无法读取知识库配置：{}", format_core_error(&err)))?;
         config.mcp.stdio.enabled = enabled;
-        if let Some(mode) = parsed_mode {
-            config.mcp.stdio.mode = mode;
-        }
-        if allow_delete == Some(true) && config.mcp.stdio.mode != McpWriteMode::ReadWrite {
-            return Err(
-                "allow_delete（允许永久删除）只能在 stdio 写权限模式为 read-write 时开启"
-                    .to_string(),
-            );
-        }
-        if config.mcp.stdio.mode != McpWriteMode::ReadWrite {
-            // Leaving read-write must not leave a dormant delete permission
-            // behind for a later mode switch.
-            config.mcp.stdio.allow_delete = false;
-        } else if let Some(allow_delete) = allow_delete {
-            config.mcp.stdio.allow_delete = allow_delete;
-        }
+        config.mcp.stdio.set_permissions(permissions);
         vein_core::config::save_config(&note.vault_root, &config)
             .map_err(|err| format!("无法保存 stdio 配置：{}", format_core_error(&err)))?;
         self.poll_runtime_events();

@@ -21,8 +21,8 @@ export function ConfirmDialog({ request, onCancel }: { request: ConfirmRequest; 
         <h2 id="dialogTitle">{request.title}</h2>
         <p id="dialogDesc">{request.description}</p>
         <div className="dialog-actions">
-          <button className="page-action small" type="button" onClick={onCancel}>取消</button>
-          <button ref={confirmRef} className={`page-action small${request.danger === false ? " is-primary" : " is-danger"}`} type="button" onClick={request.onConfirm}>{request.confirmLabel}</button>
+          <button className="page-action" type="button" onClick={onCancel}>取消</button>
+          <button ref={confirmRef} className={`page-action${request.danger === false ? " is-primary" : " is-danger"}`} type="button" onClick={request.onConfirm}>{request.confirmLabel}</button>
         </div>
       </section>
     </div>
@@ -137,7 +137,7 @@ export function AiAccessModal({ open, onClose }: AiAccessModalProps) {
           </p>
         </div>
         <div className="ai-access-actions">
-          <button ref={primaryRef} className="page-action small is-primary" type="button" onClick={() => onCloseRef.current()}>
+          <button ref={primaryRef} className="page-action is-primary" type="button" onClick={() => onCloseRef.current()}>
             知道了
           </button>
         </div>
@@ -374,7 +374,7 @@ export function ArchiveModal({
         </header>
         <div className="archive-toolbar">
           <p id="archiveSummary" aria-live="polite">{notes.length ? `已归档 ${notes.length} 篇${selectedCount ? ` · 已选 ${selectedCount} 篇` : ""}` : "暂无归档笔记"}</p>
-          <button className="page-action small" id="archiveSelectAllBtn" type="button" disabled={notes.length === 0} aria-pressed={allSelected} onClick={() => setSelected(allSelected ? new Set() : new Set(notes.map((note) => note.id)))}>
+          <button className="page-action" id="archiveSelectAllBtn" type="button" disabled={notes.length === 0} aria-pressed={allSelected} onClick={() => setSelected(allSelected ? new Set() : new Set(notes.map((note) => note.id)))}>
             {allSelected ? "取消全选" : "全选"}
           </button>
         </div>
@@ -436,10 +436,10 @@ export function ArchiveModal({
           </div>
         </div>
         <footer className="archive-actions">
-          <button className="page-action small" id="archiveUnarchiveBtn" type="button" disabled={selectedCount === 0} onClick={unarchiveSelected}>
+          <button className="page-action" id="archiveUnarchiveBtn" type="button" disabled={selectedCount === 0} onClick={unarchiveSelected}>
             {selectedCount ? `取消归档所选（${selectedCount}）` : "取消归档所选"}
           </button>
-          <button className="page-action small is-danger" id="archiveDeleteBtn" type="button" disabled={selectedCount === 0} onClick={deleteSelected}>
+          <button className="page-action is-danger" id="archiveDeleteBtn" type="button" disabled={selectedCount === 0} onClick={deleteSelected}>
             {selectedCount ? `删除所选（${selectedCount}）` : "删除所选"}
           </button>
         </footer>

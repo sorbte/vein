@@ -217,7 +217,7 @@ export function PatrolDetailDialog({
           </div>
           <div className="patrol-findings-head">
             <p className="patrol-section-label">本次发现</p>
-            <button className="page-action small" type="button" onClick={onFilter}>
+            <button className="page-action" type="button" onClick={onFilter}>
               笔记筛选
             </button>
           </div>
@@ -245,7 +245,7 @@ export function PatrolDetailDialog({
             <Icon name="ic-tabler-lock-outline" />
             <span>本次巡检未修改任何笔记或元数据。</span>
           </p>
-          <button className="page-action small" type="button" onClick={onClose}>
+          <button className="page-action" type="button" onClick={onClose}>
             关闭
           </button>
         </footer>

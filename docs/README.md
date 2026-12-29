@@ -17,7 +17,7 @@
 | [USER_GUIDE.md](USER_GUIDE.md) | 用户 | 安装、窗口布局、书库、编辑/阅读、图谱、搜索、归档、设置、巡检、备份与已知边界 |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | 贡献者 | Rust / Node / pnpm / Tauri 前置条件、常用命令、测试套件与三平台 CI |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 贡献者、集成者 | 组件图、vault 布局、Markdown/frontmatter、时效与信任、索引与并发、MCP 传输、桌面运行时、安全边界 |
-| [MCP_CLIENT_SETUP.md](MCP_CLIENT_SETUP.md) | AI 客户端用户、集成者 | stdio 与桌面托管 HTTP/HTTPS 的开启方式、权限模式、令牌、TLS、客户端配置与工具语义 |
+| [MCP_CLIENT_SETUP.md](MCP_CLIENT_SETUP.md) | AI 客户端用户、集成者 | stdio 与桌面托管 HTTP/HTTPS 的开启方式、独立写权限、令牌、TLS、客户端配置与工具语义 |
 | [../skills/vein-knowledge/SKILL.md](../skills/vein-knowledge/SKILL.md) | AI 客户端用户 | 文章/笔记入库、去重、高权重元数据、核实/信任、精确 wikilink、写后检索自测的可移植 Agent Skill；安装说明见 [skills/README.md](../skills/README.md) |
 | [RELEASE.md](RELEASE.md) | 维护者 | 仅 preview 的版本规则、英文发布命名、当前 Windows 便携打包与多端预发布流水线 |
 | [mcp-client-config.example.json](mcp-client-config.example.json) | AI 客户端用户 | MCP 客户端 stdio 配置占位示例 |

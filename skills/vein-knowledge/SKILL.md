@@ -9,7 +9,7 @@ description: 在知脉（Vein）中写入、导入、整理、更新文章或笔
 
 写入和信任记录使用 **MCP 工具**（这样来源/评审者会如实记为 AI，并受同样的权限、revision 与信任约束）；CLI 仅用于只读验证（如 `vein graph`、`vein backlinks`、`vein doctor`），不要让 AI 通过默认 `human` 来源的 CLI 写入来冒充人工来源。
 
-开始写入前先确认当前 MCP 写权限：HTTP/HTTPS 默认只读，`create-only` 模式也不能更新、核实或信任。若只读，停止写入并请用户按需开启写权限；若只有 `create-only`，可以创建但必须说明它保持未信任、默认搜不到，不要改用 CLI 写入来绕过权限模式。工具返回权限/写入模式错误时按同样方式停下并如实报告。**永久删除是独立能力**：只有端点处于 `read-write` 且显式开启 `allow_delete` 时 `vein_delete_preview` / `vein_delete` 才可用（桌面设置的「写权限模式」多选中勾选「删除」即会同时包含「创建」「修改」）；否则返回 `READ_ONLY`（`details.reason` 为 `write_mode` 或 `delete_disabled`），必须停止并请用户调整设置，绝不用 CLI 或直接改文件绕过。删除不在本技能的默认入库动作内，仅在用户明确要求删除时按第 8 步执行。
+开始写入前先确认当前端点的独立 MCP 权限：HTTP/HTTPS 默认只读。「创建」「修改」「删除」互不联动；若只开启了「创建」，可以新建，但不能更新、核实、信任、移动、获取租约或删除，请用户按最小需要单独开启对应权限，不要改用 CLI 写入来绕过。工具返回 `READ_ONLY` 时检查 `details.required_permission`（`create` / `modify` / `delete`）和 `hint`，按同样方式停下并如实报告。**永久删除是独立能力**：只有端点启用了「删除」权限（桌面设置的写权限多选中单独勾选「删除」即可，无需勾选「创建」或「修改」）时 `vein_delete_preview` / `vein_delete` 才可用；否则返回 `READ_ONLY`（`details.reason` 为 `permission_disabled`），必须停止并请用户调整设置，绝不用 CLI 或直接改文件绕过。删除不在本技能的默认入库动作内，仅在用户明确要求删除时按第 8 步执行。
 
 ## 笔记结构与命名规范（MCP 会校验）
 
@@ -160,7 +160,7 @@ description: 在知脉（Vein）中写入、导入、整理、更新文章或笔
 
 删除是**永久删除**：没有回收站、软删除或撤销，也不会删除附件或目录。不要为了“清理重复”自行删除；能用 `superseded_by`、`archived` 或 `deprecated` 表达的，优先用状态表达。只有用户明确要求删除某篇笔记时才执行：
 
-1. **核对目标与能力**：先确认要删除的唯一笔记（id、标题、路径）。删除工具要求端点具备删除权限（`read-write` 且 `allow_delete=true`；桌面设置中即「写权限模式」多选勾选「删除」，会自动包含「创建」「修改」）；未开启时 `vein_delete_preview` / `vein_delete` 会返回 `READ_ONLY`（`details.reason` 为 `write_mode` 或 `delete_disabled`），此时停止并说明所需权限，不要改用 CLI 或直接删除文件。
+1. **核对目标与能力**：先确认要删除的唯一笔记（id、标题、路径）。删除工具只要求端点具备独立的「删除」权限（桌面设置中在写权限多选勾选「删除」即可，无需同时勾选「创建」或「修改」）；未开启时 `vein_delete_preview` / `vein_delete` 会返回 `READ_ONLY`（`details.reason` 为 `permission_disabled`、`details.required_permission` 为 `delete`），此时停止并说明所需权限，不要改用 CLI 或直接删除文件。
 2. **预览**：调用 `vein_delete_preview`（`id`）。它只读、不修改笔记，返回目标、revision、`warnings`、`active_lease`、`confirmation_text`、`preview_token` 与 `expires_at`。按其结果向用户展示**固定确认卡**（模板如下；`<...>` 用真实返回值替换，无有效租约时写“无”）：
 
    ```text
@@ -196,7 +196,7 @@ description: 在知脉（Vein）中写入、导入、整理、更新文章或笔
 ## 常见失败与处理
 
 - `REVISION_CONFLICT`：重新 `vein_read`，把修改意图基于最新正文重放后再 `vein_update`；不要只替换旧全文的 revision 硬覆盖。若在删除流程中遇到，按第 8 步重新预览并再次取得用户确认。
-- 写工具返回权限/模式错误（如只读或 `create-only` 不允许 update/verify/trust）：停止写入，说明当前无法完成“核实→信任→互惠链接”，请用户按最小权限开启所需模式；不要改用 CLI 冒充人工写入绕过。删除工具返回 `READ_ONLY` 时，检查 `details.reason`：`write_mode` 表示端点不是 `read-write`，`delete_disabled` 表示未开启删除（`allow_delete=false`；桌面端在写权限多选中勾选「删除」即可）；按 `hint` 停止并请用户显式开启，不要绕过。
+- 写工具返回权限错误（`READ_ONLY` 且 `details.reason = "permission_disabled"`）：读取 `details.required_permission`，停止写入并说明当前缺少「创建」「修改」或「删除」中的哪一项，请用户按最小权限单独开启所需项（三项互不联动，不必同时开启其他权限）；不要改用 CLI 冒充人工写入绕过。按 `hint` 停止并请用户显式开启，不要绕过。
 - 删除返回 `INVALID_INPUT` 且 `field` 为 `preview_token`：令牌过期、无效、服务进程已重启或与目标/revision 不匹配，本次调用未执行删除；但若此前同 `idempotency_key` 的调用可能已成功（响应丢失后重试等），笔记可能已被删除。先重新 `vein_delete_preview` 核实（`NOT_FOUND` 说明已不存在）；目标仍在时展示确认卡并等用户下一条明确确认，不要复用旧令牌或只改参数硬试，也不要直接断言“笔记未被删除”。
 - 权限错误（`READ_ONLY`）、`INVALID_INPUT`、`LEASE_HELD`、`LEASE_LOST`、`TARGET_EXISTS`、`NOT_FOUND` 等：先读 `structuredContent.error` 的 `hint`、`retryable` 与 `field`；`retryable=true` 也只表示按提示修正后可安全重试，不代表可以越过权限、修订或人工确认。权限不足时绝不改用 CLI 或直接改文件。
 - 创建成功但默认搜不到：检查是否调用了 `vein_trust`、是否被设为 archived/deprecated/superseded、是否过期、是否刚改过正文导致 trust 失效。

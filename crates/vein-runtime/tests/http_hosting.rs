@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use common::*;
 use serde_json::Value;
-use vein_core::config::McpWriteMode;
+use vein_core::config::{McpPermissions, McpWriteMode};
 use vein_runtime::{DesktopSettings, HttpRuntimeStatus, RuntimeEvent};
 
 fn wait_for_event(
@@ -30,6 +30,27 @@ fn wait_for_event(
     }
 }
 
+fn tool_response(addr: &str, token: &str, payload: &Value) -> Value {
+    let (code, body) = post_mcp(addr, Some(token), payload).unwrap();
+    assert_eq!(code, 200, "{body}");
+    serde_json::from_str(&body)
+        .unwrap_or_else(|err| panic!("invalid JSON response ({err}): {body}"))
+}
+
+fn assert_permission_denied(response: &Value, required: &str) {
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    let error = &response["result"]["structuredContent"]["error"];
+    assert_eq!(error["code"], "READ_ONLY", "{response}");
+    assert_eq!(
+        error["details"]["reason"], "permission_disabled",
+        "{response}"
+    );
+    assert_eq!(
+        error["details"]["required_permission"], required,
+        "{response}"
+    );
+}
+
 #[test]
 fn http_serves_readonly_then_create_only_then_write_then_releases_port_on_disable_and_shutdown() {
     let env = TestEnv::new();
@@ -37,7 +58,7 @@ fn http_serves_readonly_then_create_only_then_write_then_releases_port_on_disabl
     let addr = format!("127.0.0.1:{port}");
     let mut runtime = env.runtime();
 
-    let mut settings = http_enabled(port, "token-A", McpWriteMode::ReadOnly);
+    let mut settings = http_enabled(port, "token-A", McpPermissions::NONE);
     runtime.update_settings(settings.clone()).unwrap();
     let status = runtime.http_status();
     assert!(status.running, "{status:?}");
@@ -65,11 +86,7 @@ fn http_serves_readonly_then_create_only_then_write_then_releases_port_on_disabl
     let (code, body) = post_mcp(&addr, Some("token-A"), &payload).unwrap();
     assert_eq!(code, 200, "{body}");
     let response: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(response["result"]["isError"], true, "{response}");
-    assert!(
-        body.contains("READ_ONLY") || body.to_ascii_lowercase().contains("read-only"),
-        "{body}"
-    );
+    assert_permission_denied(&response, "create");
     let vault_text: String = env
         .vault_snapshot()
         .values()
@@ -83,7 +100,9 @@ fn http_serves_readonly_then_create_only_then_write_then_releases_port_on_disabl
 
     // Create-only: creation succeeds, updates are still refused by the same
     // listener without changing port or token.
-    settings.http.write_mode = McpWriteMode::CreateOnly;
+    settings
+        .http
+        .set_permissions(McpPermissions::new(true, false, false));
     runtime.update_settings(settings.clone()).unwrap();
     let status = runtime.http_status();
     assert!(status.running, "{status:?}");
@@ -118,8 +137,7 @@ fn http_serves_readonly_then_create_only_then_write_then_releases_port_on_disabl
     let (code, body) = post_mcp(&addr, Some("token-A"), &update_payload).unwrap();
     assert_eq!(code, 200, "{body}");
     let response: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(response["result"]["isError"], true, "{response}");
-    assert!(body.contains("create-only"), "{body}");
+    assert_permission_denied(&response, "modify");
     let vault_text: String = env
         .vault_snapshot()
         .values()
@@ -138,8 +156,9 @@ fn http_serves_readonly_then_create_only_then_write_then_releases_port_on_disabl
     // Rotate the token and enable writes: same port must be re-bound and only
     // the new token accepted. This also exercises restart-on-launch-spec-change.
     settings.http.bearer_token = Some("token-B".into());
-    settings.http.write_mode = McpWriteMode::ReadWrite;
-    settings.http.write_enabled = true;
+    settings
+        .http
+        .set_permissions(McpPermissions::new(true, true, false));
     runtime.update_settings(settings.clone()).unwrap();
     let rotated = runtime.http_status();
     assert!(rotated.running, "{rotated:?}");
@@ -228,8 +247,12 @@ fn http_and_https_run_independently_with_own_tokens_modes_and_auto_self_signed_t
     let http_addr = format!("127.0.0.1:{http_port}");
     let https_addr = format!("127.0.0.1:{https_port}");
     let mut runtime = env.runtime();
-    let mut settings = http_enabled(http_port, "http-token", McpWriteMode::CreateOnly);
-    settings.https = https_enabled(https_port, "https-token", McpWriteMode::ReadOnly);
+    let mut settings = http_enabled(
+        http_port,
+        "http-token",
+        McpPermissions::new(true, false, false),
+    );
+    settings.https = https_enabled(https_port, "https-token", McpPermissions::NONE);
 
     runtime.update_settings(settings.clone()).unwrap();
     let effective = runtime.settings().clone();
@@ -250,8 +273,14 @@ fn http_and_https_run_independently_with_own_tokens_modes_and_auto_self_signed_t
     );
     assert_eq!(effective.http.bearer_token.as_deref(), Some("http-token"));
     assert_eq!(effective.https.bearer_token.as_deref(), Some("https-token"));
-    assert_eq!(effective.http.write_mode, McpWriteMode::CreateOnly);
-    assert_eq!(effective.https.write_mode, McpWriteMode::ReadOnly);
+    assert_eq!(
+        effective.http.effective_permissions(),
+        McpPermissions::new(true, false, false)
+    );
+    assert_eq!(
+        effective.https.effective_permissions(),
+        McpPermissions::NONE
+    );
     let status = runtime.http_status();
     assert!(
         status.running && status.http_running && status.https_running,
@@ -297,8 +326,7 @@ fn http_and_https_run_independently_with_own_tokens_modes_and_auto_self_signed_t
     let (code, body) = post_mcp(&http_addr, Some("http-token"), &update_payload).unwrap();
     assert_eq!(code, 200, "{body}");
     let response: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(response["result"]["isError"], true, "{response}");
-    assert!(body.contains("create-only"), "{body}");
+    assert_permission_denied(&response, "modify");
     let vault_text: String = env
         .vault_snapshot()
         .values()
@@ -319,11 +347,7 @@ fn http_and_https_run_independently_with_own_tokens_modes_and_auto_self_signed_t
         https_post_mcp(&https_addr, &cert_pem, Some("https-token"), &https_create).unwrap();
     assert_eq!(code, 200, "{body}");
     let response: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(response["result"]["isError"], true, "{response}");
-    assert!(
-        body.contains("READ_ONLY") || body.to_ascii_lowercase().contains("read-only"),
-        "{body}"
-    );
+    assert_permission_denied(&response, "create");
     let (code, _) =
         https_post_mcp(&https_addr, &cert_pem, Some("http-token"), &https_create).unwrap();
     assert_eq!(code, 401, "HTTP token must not authenticate HTTPS");
@@ -354,7 +378,7 @@ fn http_and_https_run_independently_with_own_tokens_modes_and_auto_self_signed_t
         https_post_mcp(&https_addr, &cert_pem, Some("https-token"), &https_create).unwrap();
     assert_eq!(code, 200, "{body}");
     let response: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert_permission_denied(&response, "create");
 
     // Re-enabling HTTP while stopping HTTPS leaves only HTTP running.
     let mut https_off = http_off.clone();
@@ -391,7 +415,7 @@ fn failed_restart_rolls_back_to_previous_running_server_and_settings() {
     let env = TestEnv::new();
     let port_a = free_port();
     let addr_a = format!("127.0.0.1:{port_a}");
-    let settings_a = http_enabled(port_a, "token-A", McpWriteMode::ReadOnly);
+    let settings_a = http_enabled(port_a, "token-A", McpPermissions::NONE);
     let mut runtime = env.runtime();
     runtime.update_settings(settings_a.clone()).unwrap();
     let (code, _) = post_mcp(&addr_a, Some("token-A"), &create_payload("Before", "body")).unwrap();
@@ -404,8 +428,8 @@ fn failed_restart_rolls_back_to_previous_running_server_and_settings() {
     let mut bad = settings_a.clone();
     bad.http.port = port_b;
     bad.http.bearer_token = Some("token-B".into());
-    bad.http.write_mode = McpWriteMode::ReadWrite;
-    bad.http.write_enabled = true;
+    bad.http
+        .set_permissions(McpPermissions::new(true, true, false));
 
     let err = runtime
         .update_settings(bad.clone())
@@ -483,7 +507,7 @@ fn failed_start_when_previously_disabled_keeps_old_settings_and_reports_error() 
     let mut runtime = env.runtime();
     let old = runtime.settings().clone();
 
-    let bad = http_enabled(port, "token-F", McpWriteMode::ReadOnly);
+    let bad = http_enabled(port, "token-F", McpPermissions::NONE);
     let err = runtime
         .update_settings(bad.clone())
         .unwrap_err()
@@ -491,7 +515,10 @@ fn failed_start_when_previously_disabled_keeps_old_settings_and_reports_error() 
     assert!(err.contains("启动 HTTP 服务失败"), "{err}");
     assert!(!err.contains("token-F"), "{err}");
     assert_eq!(runtime.settings(), &old);
-    assert_eq!(env.settings_on_disk(), old);
+    let mut old_on_disk = old.clone();
+    old_on_disk.http.normalize_permissions();
+    old_on_disk.https.normalize_permissions();
+    assert_eq!(env.settings_on_disk(), old_on_disk);
     let status = runtime.http_status();
     assert!(!status.running);
     let error = status.error.clone().expect("readable error kept in status");
@@ -525,7 +552,7 @@ fn bad_tls_files_fail_without_leaking_token_or_leaving_listener() {
     let port = free_port();
     let mut runtime = env.runtime();
     let token = "tls-secret-token-9999";
-    let mut https = https_enabled(port, token, McpWriteMode::ReadOnly);
+    let mut https = https_enabled(port, token, McpPermissions::NONE);
     https.tls_cert_path = Some(
         env.dir
             .path()
@@ -550,8 +577,14 @@ fn bad_tls_files_fail_without_leaking_token_or_leaving_listener() {
         err.contains("TLS") || err.contains("启动 HTTPS 服务失败"),
         "{err}"
     );
-    assert_eq!(runtime.settings(), &DesktopSettings::default());
-    assert_eq!(env.settings_on_disk(), DesktopSettings::default());
+    let mut expected_runtime = DesktopSettings::default();
+    expected_runtime.http.normalize_permissions();
+    expected_runtime.https.normalize_permissions();
+    assert_eq!(runtime.settings(), &expected_runtime);
+    let mut expected_on_disk = DesktopSettings::default();
+    expected_on_disk.http.normalize_permissions();
+    expected_on_disk.https.normalize_permissions();
+    assert_eq!(env.settings_on_disk(), expected_on_disk);
     let status = runtime.http_status();
     assert!(!status.running);
     let error = status.error.clone().expect("error recorded");
@@ -575,8 +608,8 @@ fn https_start_failure_stops_already_started_http_and_rolls_back() {
     let https_port = blocker.local_addr().unwrap().port();
     let mut runtime = env.runtime();
     let old = runtime.settings().clone();
-    let mut bad = http_enabled(http_port, "http-only-token", McpWriteMode::ReadOnly);
-    bad.https = https_enabled(https_port, "https-only-token", McpWriteMode::ReadOnly);
+    let mut bad = http_enabled(http_port, "http-only-token", McpPermissions::NONE);
+    bad.https = https_enabled(https_port, "https-only-token", McpPermissions::NONE);
 
     let err = runtime.update_settings(bad).unwrap_err().to_string();
     assert!(err.contains("启动 HTTPS 服务失败"), "{err}");
@@ -585,7 +618,10 @@ fn https_start_failure_stops_already_started_http_and_rolls_back() {
 
     // Settings and disk roll back to the previous (disabled) state.
     assert_eq!(runtime.settings(), &old);
-    assert_eq!(env.settings_on_disk(), old);
+    let mut old_on_disk = old.clone();
+    old_on_disk.http.normalize_permissions();
+    old_on_disk.https.normalize_permissions();
+    assert_eq!(env.settings_on_disk(), old_on_disk);
     let status = runtime.http_status();
     assert!(!status.running, "{status:?}");
     assert!(!status.http_running);
@@ -610,7 +646,7 @@ fn https_start_failure_stops_already_started_http_and_rolls_back() {
 }
 
 #[test]
-fn http_delete_permission_defaults_off_and_toggles_by_restarting_the_endpoint() {
+fn http_delete_permission_is_independent_and_toggles_by_restarting_the_endpoint() {
     let env = TestEnv::new();
     let note_id = env.add_note("Delete permission target", "body kept until delete");
     let port = free_port();
@@ -626,33 +662,36 @@ fn http_delete_permission_defaults_off_and_toggles_by_restarting_the_endpoint() 
         }
     });
 
-    // read-write alone is not enough: allow_delete defaults to false.
-    let settings = http_enabled(port, "delete-token", McpWriteMode::ReadWrite);
-    assert!(!settings.http.allow_delete);
+    // Delete defaults off independently of create/modify.
+    assert!(
+        !DesktopSettings::default()
+            .http
+            .effective_permissions()
+            .delete
+    );
+    let settings = http_enabled(port, "delete-token", McpPermissions::new(true, true, false));
+    assert!(!settings.http.effective_permissions().delete);
     runtime.update_settings(settings.clone()).unwrap();
     assert!(runtime.http_status().running);
-    let (code, body) = post_mcp(&addr, Some("delete-token"), &preview_payload).unwrap();
-    assert_eq!(code, 200, "{body}");
-    let response: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(response["result"]["isError"], true, "{response}");
-    assert!(
-        body.contains("allow_delete") || body.contains("delete_disabled"),
-        "default-denied delete must explain the missing capability: {body}"
-    );
+    let response = tool_response(&addr, "delete-token", &preview_payload);
+    assert_permission_denied(&response, "delete");
 
-    // Enabling allow_delete changes the launch spec and restarts the listener;
-    // the same note can now be previewed for deletion.
+    // Granting delete only adds that independent capability and restarts the
+    // listener; the same note can now be previewed for deletion.
     let mut with_delete = settings.clone();
-    with_delete.http.allow_delete = true;
+    with_delete
+        .http
+        .set_permissions(McpPermissions::new(true, true, true));
     let applied = runtime.update_settings(with_delete.clone()).unwrap();
-    assert!(applied.http.allow_delete);
+    assert_eq!(
+        applied.http.effective_permissions(),
+        McpPermissions::new(true, true, true)
+    );
     let status = runtime.http_status();
     assert!(status.running, "{status:?}");
     assert_eq!(status.bound_addr.as_deref(), Some(addr.as_str()));
     assert_eq!(status.error, None);
-    let (code, body) = post_mcp(&addr, Some("delete-token"), &preview_payload).unwrap();
-    assert_eq!(code, 200, "{body}");
-    let response: Value = serde_json::from_str(&body).unwrap();
+    let response = tool_response(&addr, "delete-token", &preview_payload);
     assert_ne!(response["result"]["isError"], true, "{response}");
     assert_eq!(
         response["result"]["structuredContent"]["target"]["id"].as_str(),
@@ -664,13 +703,176 @@ fn http_delete_permission_defaults_off_and_toggles_by_restarting_the_endpoint() 
         "{response}"
     );
 
-    // Revoking allow_delete restarts again and denies the preview immediately.
-    runtime.update_settings(settings.clone()).unwrap();
+    // Revoking delete restarts again and denies the preview immediately while
+    // create/modify remain granted.
+    let applied = runtime.update_settings(settings.clone()).unwrap();
+    assert_eq!(
+        applied.http.effective_permissions(),
+        McpPermissions::new(true, true, false)
+    );
     assert!(runtime.http_status().running);
-    let (code, body) = post_mcp(&addr, Some("delete-token"), &preview_payload).unwrap();
-    assert_eq!(code, 200, "{body}");
-    let response: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(response["result"]["isError"], true, "{response}");
+    let response = tool_response(&addr, "delete-token", &preview_payload);
+    assert_permission_denied(&response, "delete");
+
+    runtime.update_settings(DesktopSettings::default()).unwrap();
+    assert_eq!(runtime.http_status(), HttpRuntimeStatus::stopped());
+}
+
+#[test]
+fn http_permissions_are_independent_for_every_capability_combination() {
+    let env = TestEnv::new();
+    let existing_id = env.add_note("Permission matrix target", "original matrix body");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let mut runtime = env.runtime();
+    let mut settings = http_enabled(port, "matrix-token", McpPermissions::NONE);
+    let preview_payload = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {
+            "name": "vein_delete_preview",
+            "arguments": { "id": existing_id }
+        }
+    });
+    let cases = [
+        (McpPermissions::NONE, [false, false, false]),
+        (
+            McpPermissions::new(true, false, false),
+            [true, false, false],
+        ),
+        (
+            McpPermissions::new(false, true, false),
+            [false, true, false],
+        ),
+        (
+            McpPermissions::new(false, false, true),
+            [false, false, true],
+        ),
+        (McpPermissions::new(true, true, false), [true, true, false]),
+        (McpPermissions::new(true, false, true), [true, false, true]),
+        (McpPermissions::new(false, true, true), [false, true, true]),
+        (McpPermissions::new(true, true, true), [true, true, true]),
+    ];
+
+    for (index, (permissions, [can_create, can_update, can_preview_delete])) in
+        cases.into_iter().enumerate()
+    {
+        settings.http.set_permissions(permissions);
+        let applied = runtime.update_settings(settings.clone()).unwrap();
+        assert_eq!(applied.http.effective_permissions(), permissions);
+        assert_eq!(runtime.settings().http.effective_permissions(), permissions);
+        assert!(runtime.http_status().running);
+
+        // Persisted permissions are exactly the selected set and the legacy
+        // mirrors stay conservative; enforcement must use the explicit list.
+        let on_disk = env.settings_on_disk();
+        assert_eq!(
+            on_disk.http.permissions,
+            Some(permissions.to_vec()),
+            "case {index}: {permissions:?}"
+        );
+        assert_eq!(on_disk.http.effective_permissions(), permissions);
+        let (mirror_mode, mirror_allow_delete) = permissions.legacy_mirror();
+        assert_eq!(
+            on_disk.http.write_mode, mirror_mode,
+            "case {index}: {permissions:?}"
+        );
+        assert_eq!(
+            on_disk.http.write_enabled,
+            mirror_mode == McpWriteMode::ReadWrite,
+            "case {index}: {permissions:?}"
+        );
+        assert_eq!(
+            on_disk.http.allow_delete, mirror_allow_delete,
+            "case {index}: {permissions:?}"
+        );
+
+        let title = format!("Permission matrix create {index}");
+        let create_response = tool_response(
+            &addr,
+            "matrix-token",
+            &create_payload(&title, "matrix created body"),
+        );
+        if can_create {
+            assert_ne!(
+                create_response["result"]["isError"], true,
+                "{index}: {create_response}"
+            );
+        } else {
+            assert_permission_denied(&create_response, "create");
+        }
+        let vault_text: String = env
+            .vault_snapshot()
+            .values()
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            vault_text.contains(title.as_str()),
+            can_create,
+            "case {index}: create permission {permissions:?} must not touch notes"
+        );
+
+        let revision = env
+            .note
+            .read_by_id(&existing_id)
+            .expect("read matrix target")
+            .revision;
+        let update_marker = format!("matrix update {index}");
+        let update_payload = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "vein_update",
+                "arguments": {
+                    "id": existing_id,
+                    "expected_revision": revision,
+                    "append": update_marker
+                }
+            }
+        });
+        let update_response = tool_response(&addr, "matrix-token", &update_payload);
+        if can_update {
+            assert_ne!(
+                update_response["result"]["isError"], true,
+                "{index}: {update_response}"
+            );
+        } else {
+            assert_permission_denied(&update_response, "modify");
+        }
+        let vault_text: String = env
+            .vault_snapshot()
+            .values()
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            vault_text.contains(update_marker.as_str()),
+            can_update,
+            "case {index}: modify permission {permissions:?} must not update notes"
+        );
+
+        let preview_response = tool_response(&addr, "matrix-token", &preview_payload);
+        if can_preview_delete {
+            assert_ne!(
+                preview_response["result"]["isError"], true,
+                "{index}: {preview_response}"
+            );
+            assert_eq!(
+                preview_response["result"]["structuredContent"]["target"]["id"].as_str(),
+                Some(existing_id.as_str()),
+                "{index}: {preview_response}"
+            );
+            assert!(
+                preview_response["result"]["structuredContent"]["preview_token"].is_string(),
+                "{index}: {preview_response}"
+            );
+        } else {
+            assert_permission_denied(&preview_response, "delete");
+        }
+    }
 
     runtime.update_settings(DesktopSettings::default()).unwrap();
     assert_eq!(runtime.http_status(), HttpRuntimeStatus::stopped());

@@ -1,5 +1,5 @@
 use crate::error::{CoreError, Result};
-use crate::links::{LinkGraph, LinkKind, ResolvedLink};
+use crate::links::{LinkGraph, LinkKind, ResolvedLink, note_id_from_link_target};
 use crate::path_safety::{format_markdown_destination, relative_link_path};
 
 /// Backlinks to a note (optionally only links targeting one block).
@@ -34,6 +34,9 @@ pub fn standard_move_replacement(
 /// Replacement text for only the target-note component of a wikilink, block
 /// reference or embed. Anchors and display aliases are preserved.
 pub fn wikilink_move_replacement(link: &ResolvedLink, new_path: &str) -> String {
+    if note_id_from_link_target(&link.target_note).is_some() {
+        return link.target_note.clone();
+    }
     let file_name = new_path.rsplit('/').next().unwrap_or(new_path);
     let stem = file_name.strip_suffix(".md").unwrap_or(file_name);
     if link.target_note.contains('/') {
@@ -86,6 +89,12 @@ pub fn move_replacements_for_source(
                 link.kind,
                 LinkKind::Standard | LinkKind::Wikilink | LinkKind::BlockRef | LinkKind::Embed
             )
+        {
+            continue;
+        }
+        // Identity-bound wiki links survive path and title changes untouched.
+        if !matches!(link.kind, LinkKind::Standard)
+            && note_id_from_link_target(&link.target_note).is_some()
         {
             continue;
         }

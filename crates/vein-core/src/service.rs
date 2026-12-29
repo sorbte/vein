@@ -11,7 +11,7 @@ use ulid::Ulid;
 
 use crate::clock::{Clock, SystemClock, system_timezone, today_in_timezone};
 use crate::config::{
-    CONFIG_SCHEMA, McpWriteMode, VaultConfig, config_path, default_cache_root, load_config,
+    CONFIG_SCHEMA, McpPermissions, VaultConfig, config_path, default_cache_root, load_config,
     save_config,
 };
 use crate::error::{CoreError, ErrorCode, Result, io_context};
@@ -314,28 +314,12 @@ impl NoteService {
     pub fn set_stdio_config(
         &mut self,
         enabled: bool,
-        mode: Option<McpWriteMode>,
-        allow_delete: Option<bool>,
+        permissions: McpPermissions,
     ) -> Result<VaultConfig> {
         let _guard = self.lock()?;
         let mut config = load_config(&self.vault_root)?;
         config.mcp.stdio.enabled = enabled;
-        if let Some(mode) = mode {
-            config.mcp.stdio.mode = mode;
-            // Dropping out of read-write mode must not leave a dormant delete
-            // permission behind for a later mode switch.
-            if mode != McpWriteMode::ReadWrite {
-                config.mcp.stdio.allow_delete = false;
-            }
-        }
-        if let Some(allow_delete) = allow_delete {
-            if allow_delete && config.mcp.stdio.mode != McpWriteMode::ReadWrite {
-                return Err(CoreError::invalid_input(
-                    "allow_delete requires stdio mode read-write",
-                ));
-            }
-            config.mcp.stdio.allow_delete = allow_delete;
-        }
+        config.mcp.stdio.set_permissions(permissions);
         save_config(&self.vault_root, &config)?;
         self.config = config.clone();
         Ok(config)
@@ -1037,6 +1021,8 @@ impl NoteService {
         }
         let mut metadata = note.metadata.clone();
         let old_body = note.body.clone();
+        let old_title = metadata.title.clone();
+        let aliases_provided = input.aliases.is_some();
         let new_body = if let Some(body) = input.body {
             body
         } else if let Some(append) = input.append {
@@ -1051,6 +1037,7 @@ impl NoteService {
         if let Some(title) = input.title {
             metadata.title = validate_title(&title)?;
         }
+        let title_changed = metadata.title != old_title;
         if let Some(summary) = input.summary {
             let summary = summary.trim();
             metadata.summary = if summary.is_empty() {
@@ -1072,6 +1059,24 @@ impl NoteService {
         }
         if let Some(aliases) = input.aliases {
             metadata.aliases = normalize_list(aliases);
+        }
+        if title_changed
+            && !aliases_provided
+            && metadata.title.trim().to_lowercase() != old_title.trim().to_lowercase()
+        {
+            // Keep pre-existing title-based wikilinks resolving after a retitle.
+            // The old title becomes an alias unless another note already claims
+            // that name (then links were already ambiguous and must stay so).
+            if !self.wikilink_name_taken_locked(&guard, &loaded.rel, &old_title)?
+                && !metadata
+                    .aliases
+                    .iter()
+                    .any(|alias| alias.trim().eq_ignore_ascii_case(old_title.trim()))
+            {
+                let mut aliases = metadata.aliases.clone();
+                aliases.push(old_title.trim().to_string());
+                metadata.aliases = normalize_list(aliases);
+            }
         }
         if let Some(applies_to) = input.applies_to {
             metadata.applies_to = normalize_list(applies_to);
@@ -1181,6 +1186,65 @@ impl NoteService {
             }
         }
         Ok(())
+    }
+
+    /// Whether another note's title, alias, filename stem or path already
+    /// answers to `name` under the wikilink rules.
+    fn wikilink_name_taken_locked(
+        &self,
+        _guard: &VaultLock,
+        own_rel: &str,
+        name: &str,
+    ) -> Result<bool> {
+        let wanted = name.trim().to_lowercase();
+        let normalized = wanted.trim_end_matches(".md").replace('\\', "/");
+        if normalized.is_empty() {
+            return Ok(false);
+        }
+        let has_slash = normalized.contains('/');
+        let wanted_stem = normalized.rsplit('/').next().unwrap_or("");
+        let suffix = format!("/{normalized}");
+        let paths = enumerate_note_paths(&self.vault_root, &self.config)?;
+        for rel in paths {
+            if rel == own_rel {
+                continue;
+            }
+            let loaded = match load_note_unchecked(&self.vault_root, &rel) {
+                Ok(loaded) => loaded,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(err) => {
+                    return Err(io_context(
+                        "failed to read note during link-name check",
+                        err,
+                    ));
+                }
+            };
+            let doc = loaded.source_doc();
+            if doc.title.trim().to_lowercase() == wanted
+                || doc
+                    .aliases
+                    .iter()
+                    .any(|alias| alias.trim().to_lowercase() == wanted)
+            {
+                return Ok(true);
+            }
+            let file_name = rel.rsplit('/').next().unwrap_or(&rel);
+            let stem = file_name
+                .strip_suffix(".md")
+                .unwrap_or(file_name)
+                .to_lowercase();
+            if has_slash {
+                let path_no_ext = rel.strip_suffix(".md").unwrap_or(&rel).to_lowercase();
+                if stem == wanted_stem
+                    && (path_no_ext == normalized || path_no_ext.ends_with(&suffix))
+                {
+                    return Ok(true);
+                }
+            } else if stem == normalized {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn load_managed_for_validation_locked(

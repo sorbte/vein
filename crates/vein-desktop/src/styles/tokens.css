@@ -81,6 +81,59 @@
   --radius-sm: 8px;
   --radius-xs: 6px;
 
+  /* Control size scale. Every basic control (button, icon button, input,
+     textarea, select/combobox, remote search, date/time, checkbox, switch,
+     choice pill and segmented option) defaults to medium. Set
+     data-size="small" | "medium" | "large" on a control or its module root;
+     height, horizontal padding, gap, radius, font and icon size all move
+     together so controls inside one module never mix scales. */
+  --control-height-sm: 28px;
+  --control-height-md: 32px;
+  --control-height-lg: 40px;
+  --control-font-sm: var(--text-xs);
+  --control-font-md: var(--text-sm);
+  --control-font-lg: var(--text-base);
+  --control-icon-sm: 14px;
+  --control-icon-md: 16px;
+  --control-icon-lg: 18px;
+  --control-padding-x-sm: 8px;
+  --control-padding-x-md: 10px;
+  --control-padding-x-lg: 14px;
+  --control-button-padding-x-sm: 10px;
+  --control-button-padding-x-md: 12px;
+  --control-button-padding-x-lg: 18px;
+  --control-gap-sm: 5px;
+  --control-gap-md: 7px;
+  --control-gap-lg: 9px;
+  --control-radius-sm: var(--radius-xs);
+  --control-radius-md: var(--radius-sm);
+  --control-radius-lg: var(--radius-md);
+  --checkbox-size-sm: 20px;
+  --checkbox-size-md: 24px;
+  --checkbox-size-lg: 28px;
+  --switch-width-sm: 30px;
+  --switch-width-md: 36px;
+  --switch-width-lg: 44px;
+  --switch-height-sm: 16px;
+  --switch-height-md: 20px;
+  --switch-height-lg: 24px;
+  --segment-pad-sm: 2px;
+  --segment-pad-md: 3px;
+  --segment-pad-lg: 4px;
+
+  /* Defaults = medium. */
+  --control-height: var(--control-height-md);
+  --control-font-size: var(--control-font-md);
+  --control-icon-size: var(--control-icon-md);
+  --control-padding-x: var(--control-padding-x-md);
+  --control-button-padding-x: var(--control-button-padding-x-md);
+  --control-gap: var(--control-gap-md);
+  --control-radius: var(--control-radius-md);
+  --checkbox-size: var(--checkbox-size-md);
+  --switch-width: var(--switch-width-md);
+  --switch-height: var(--switch-height-md);
+  --segment-pad: var(--segment-pad-md);
+
   /* Modal footer rhythm: consistent breathing room from the last form/content
      line to the action row, plus shared action-row insets and gap. */
   --modal-footer-gap: 24px;
@@ -598,3 +651,48 @@ html[data-theme="light"] {
 .vein-logo > .vein-logo-on-dark { display: none; }
 html[data-theme="dark"] .vein-logo > .vein-logo-on-light { display: none; }
 html[data-theme="dark"] .vein-logo > .vein-logo-on-dark { display: block; }
+
+/* Control size selectors. Put data-size on a control or on the module root
+   that contains a whole row/form of controls; medium is also the implicit
+   default from :root, so omitting the attribute never mixes scales. */
+[data-size="small"] {
+  --control-height: var(--control-height-sm);
+  --control-font-size: var(--control-font-sm);
+  --control-icon-size: var(--control-icon-sm);
+  --control-padding-x: var(--control-padding-x-sm);
+  --control-button-padding-x: var(--control-button-padding-x-sm);
+  --control-gap: var(--control-gap-sm);
+  --control-radius: var(--control-radius-sm);
+  --checkbox-size: var(--checkbox-size-sm);
+  --switch-width: var(--switch-width-sm);
+  --switch-height: var(--switch-height-sm);
+  --segment-pad: var(--segment-pad-sm);
+}
+
+[data-size="medium"] {
+  --control-height: var(--control-height-md);
+  --control-font-size: var(--control-font-md);
+  --control-icon-size: var(--control-icon-md);
+  --control-padding-x: var(--control-padding-x-md);
+  --control-button-padding-x: var(--control-button-padding-x-md);
+  --control-gap: var(--control-gap-md);
+  --control-radius: var(--control-radius-md);
+  --checkbox-size: var(--checkbox-size-md);
+  --switch-width: var(--switch-width-md);
+  --switch-height: var(--switch-height-md);
+  --segment-pad: var(--segment-pad-md);
+}
+
+[data-size="large"] {
+  --control-height: var(--control-height-lg);
+  --control-font-size: var(--control-font-lg);
+  --control-icon-size: var(--control-icon-lg);
+  --control-padding-x: var(--control-padding-x-lg);
+  --control-button-padding-x: var(--control-button-padding-x-lg);
+  --control-gap: var(--control-gap-lg);
+  --control-radius: var(--control-radius-lg);
+  --checkbox-size: var(--checkbox-size-lg);
+  --switch-width: var(--switch-width-lg);
+  --switch-height: var(--switch-height-lg);
+  --segment-pad: var(--segment-pad-lg);
+}

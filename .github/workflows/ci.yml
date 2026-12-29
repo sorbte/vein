@@ -124,7 +124,13 @@ jobs:
           node --test src/lib/writePermissions.test.ts
           node --test src/lib/overlayScrollbars.test.ts
           node --test src/lib/backlinks.test.ts
+          node --test src/editor/emptyState.test.ts
+          node --test src/lib/linkEditing.test.ts
 
       - name: Frontend build
         working-directory: crates/vein-desktop
         run: pnpm build
+
+      - name: Frontend desktop UI tests
+        working-directory: crates/vein-desktop
+        run: pnpm test:ui

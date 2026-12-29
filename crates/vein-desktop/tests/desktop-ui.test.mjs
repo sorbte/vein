@@ -2775,16 +2775,39 @@ test("insert-link uses the shared remote-search portal, loading state and keyboa
   assert.match(results.options[0].className, /info-select-option/);
   assert.match(results.options[0].className, /remote-search-option/);
   assert.equal(results.options[0].role, "option");
-  assert.equal(results.options[0].selected, "true");
+  assert.equal(results.options[0].selected, "false");
+  assert.doesNotMatch(results.options[0].className, /is-selected/);
   assert.equal(results.options[0].title, "可信，才值得被检索");
   assert.ok(results.options[0].meta);
-  assert.equal(results.options[0].check, true);
+  assert.equal(results.options[0].check, false);
   assert.equal(results.options[0].oldCopy, false);
-  assert.equal(results.activeDescendant, "insertLinkOption-0");
+  assert.equal(results.activeDescendant, null);
   assert.equal(results.display, "true");
-  assert.equal(results.statusHidden, false);
+  assert.equal(results.statusHidden, true);
   assert.ok(results.gap >= 5 && results.gap <= 9, `remote-search menu gap was ${results.gap}px`);
   assert.ok(results.widthDelta <= 1, `remote-search menu width differed by ${results.widthDelta}px`);
+
+  // Nothing is selected until the user explicitly navigates. ArrowDown picks
+  // the first result; only then do the active row, check and status appear.
+  await keydown("#insertLinkInput", "ArrowDown");
+  await waitFor(`document.querySelector('#insertLinkSuggestions .remote-search-option')?.getAttribute('aria-selected') === 'true'`, {
+    label: "ArrowDown selects the first insert-link result",
+  });
+  const keyboardSelected = await evaluate(`(() => {
+    const option = document.querySelector("#insertLinkSuggestions .remote-search-option");
+    return {
+      selectedCount: document.querySelectorAll('#insertLinkSuggestions .remote-search-option[aria-selected="true"]').length,
+      className: option?.className,
+      check: Boolean(option?.querySelector(".info-select-check")),
+      activeDescendant: document.getElementById("insertLinkInput")?.getAttribute("aria-activedescendant"),
+      statusHidden: document.getElementById("insertLinkStatus")?.hidden,
+    };
+  })()`);
+  assert.equal(keyboardSelected.selectedCount, 1);
+  assert.match(keyboardSelected.className, /is-selected/);
+  assert.equal(keyboardSelected.check, true);
+  assert.equal(keyboardSelected.activeDescendant, "insertLinkOption-0");
+  assert.equal(keyboardSelected.statusHidden, false);
 
   // A real pointer click on the portaled option must not dismiss the parent
   // link popover through its global pointerdown handler.
@@ -2816,6 +2839,52 @@ test("insert-link uses the shared remote-search portal, loading state and keyboa
   }))()`);
   assert.equal(inserted.count, beforeLinks + 1);
   assert.ok(inserted.targets.includes("可信，才值得被检索"));
+
+  // With several matches nothing is preselected either. First ArrowUp selects
+  // the last result; a following ArrowDown wraps to the first.
+  await selectLeadPrefix(4);
+  await openInsertLink();
+  await setInput("#insertLinkInput", "项目");
+  await waitFor(`document.querySelectorAll("#insertLinkSuggestions .remote-search-option").length > 1`, {
+    timeout: 3000,
+    label: "multiple insert-link results",
+  });
+  await sleep(220);
+  const multipleInitial = await evaluate(`(() => ({
+    count: document.querySelectorAll("#insertLinkSuggestions .remote-search-option").length,
+    selectedCount: document.querySelectorAll('#insertLinkSuggestions .remote-search-option[aria-selected="true"]').length,
+    checkCount: document.querySelectorAll("#insertLinkSuggestions .info-select-check").length,
+    activeDescendant: document.getElementById("insertLinkInput")?.getAttribute("aria-activedescendant"),
+    statusHidden: document.getElementById("insertLinkStatus")?.hidden,
+  }))()`);
+  assert.ok(multipleInitial.count > 1);
+  assert.equal(multipleInitial.selectedCount, 0);
+  assert.equal(multipleInitial.checkCount, 0);
+  assert.equal(multipleInitial.activeDescendant, null);
+  assert.equal(multipleInitial.statusHidden, true);
+  const lastOptionId = `insertLinkOption-${multipleInitial.count - 1}`;
+  await keydown("#insertLinkInput", "ArrowUp");
+  await waitFor(`document.querySelector('#insertLinkSuggestions .remote-search-option[aria-selected="true"]')?.id === ${JSON.stringify(lastOptionId)}`, {
+    label: "first ArrowUp selects the last insert-link result",
+  });
+  const upward = await evaluate(`(() => ({
+    selectedId: document.querySelector('#insertLinkSuggestions .remote-search-option[aria-selected="true"]')?.id,
+    checkCount: document.querySelectorAll("#insertLinkSuggestions .info-select-check").length,
+    activeDescendant: document.getElementById("insertLinkInput")?.getAttribute("aria-activedescendant"),
+  }))()`);
+  assert.equal(upward.selectedId, lastOptionId);
+  assert.equal(upward.checkCount, 1);
+  assert.equal(upward.activeDescendant, lastOptionId);
+  await keydown("#insertLinkInput", "ArrowDown");
+  await waitFor(`document.querySelector('#insertLinkSuggestions .remote-search-option[aria-selected="true"]')?.id === "insertLinkOption-0"`, {
+    label: "ArrowDown wraps to the first insert-link result",
+  });
+  assert.equal(
+    await evaluate(`document.querySelectorAll('#insertLinkSuggestions .remote-search-option[aria-selected="true"]').length`),
+    1,
+  );
+  await keydown("#insertLinkInput", "Escape");
+  await waitFor(`document.getElementById("insertLinkPopover")?.hidden === true`, { label: "Esc closes multi-result insert-link popover" });
 
   // No-match state uses the shared empty-result row inside the body portal.
   await selectLeadPrefix(4);
@@ -2860,7 +2929,8 @@ test("insert-link uses the shared remote-search portal, loading state and keyboa
   await sleep(140);
   const stale = await evaluate(`[...document.querySelectorAll("#insertLinkSuggestions .remote-search-option-title")].map((el) => el.textContent?.trim() ?? "")`);
   assert.deepEqual(stale, ["可信，才值得被检索"]);
-  assert.equal(await evaluate(`document.getElementById("insertLinkInput")?.getAttribute("aria-activedescendant")`), "insertLinkOption-0");
+  assert.equal(await evaluate(`document.getElementById("insertLinkInput")?.getAttribute("aria-activedescendant")`), null);
+  assert.equal(await evaluate(`document.querySelectorAll('#insertLinkSuggestions .remote-search-option[aria-selected="true"]').length`), 0);
   await assertNoRuntimeErrors();
 });
 

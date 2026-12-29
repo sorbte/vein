@@ -2795,7 +2795,7 @@ export function PaperEditor({
       if (linkInputRef.current?.value.trim() !== query) return;
       const results = searchLinkCandidates(Object.values(allNotesRef.current), noteRef.current.id, query);
       setLinkMatches(results);
-      setLinkSelected(results.length ? 0 : -1);
+      setLinkSelected(-1);
       setLinkLoading(false);
     }, SEARCH_DELAY_MS);
   }
@@ -5770,8 +5770,8 @@ export function PaperEditor({
   const tableOptionsBlock = codeOptions?.kind === "table" && optionsBlock?.type === "table" ? optionsBlock : null;
   const linkMenuOpen = linkOpen && linkSuggestionOpen && Boolean(linkValue.trim());
   const linkSelectedSafe =
-    linkMenuOpen && !linkLoading && linkMatches.length
-      ? Math.min(Math.max(linkSelected, 0), linkMatches.length - 1)
+    linkMenuOpen && !linkLoading && linkMatches.length && linkSelected >= 0
+      ? Math.min(linkSelected, linkMatches.length - 1)
       : -1;
   const orderedListStarts = listDisplayStarts(note.blocks);
 
@@ -6513,8 +6513,10 @@ export function PaperEditor({
                       event.stopPropagation();
                       const delta = event.key === "ArrowDown" ? 1 : -1;
                       setLinkSelected((previous) => {
-                        const current = Math.min(Math.max(previous, 0), linkMatches.length - 1);
-                        return (current + delta + linkMatches.length) % linkMatches.length;
+                        if (previous < 0) {
+                          return delta === 1 ? 0 : linkMatches.length - 1;
+                        }
+                        return (previous + delta + linkMatches.length) % linkMatches.length;
                       });
                     } else if (event.key === "Escape") {
                       event.preventDefault();

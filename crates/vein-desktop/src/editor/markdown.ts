@@ -6,6 +6,17 @@ import {
   type HeadingLevel,
 } from "../data/workspace";
 import { listItemsOf } from "./listModel";
+import {
+  buildSecretMarkdownFromPayload,
+  decodeSecretPayload,
+  guardSecretTokenAfterTrailingBackslashes,
+  maskInlineSecretSyntax,
+  renderExportCodeBlock,
+  rewriteInlineMarkdownSpecial,
+  SECRET_FIELD_CLASS,
+  secretFieldHtml,
+  secretFieldLabelText,
+} from "./secretMarkdown";
 
 /** Placeholder shown by empty paragraph-like blocks in edit mode. */
 export const EMPTY_BLOCK_PLACEHOLDER = "输入 / 唤起更多";
@@ -99,18 +110,53 @@ export function normalizeEmptyHtml(html: string): string {
   return "";
 }
 
+/** CommonMark code-span content normalization: line endings -> spaces, then
+ * strip one surrounding space when both ends have padding (not all-spaces). */
+function normalizeInlineCodeContent(raw: string): string {
+  const content = String(raw ?? "").replace(/\r\n?|\n/g, " ");
+  if (
+    content.length >= 2 &&
+    content.startsWith(" ") &&
+    content.endsWith(" ") &&
+    content.trim().length > 0
+  ) {
+    return content.slice(1, -1);
+  }
+  return content;
+}
+
+function serializeInlineCode(raw: string): string {
+  const content = normalizeInlineCodeContent(raw);
+  const longestRun = Math.max(0, ...(content.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(longestRun + 1);
+  const needsPadding =
+    content.startsWith("`") ||
+    content.endsWith("`") ||
+    (content.startsWith(" ") && content.endsWith(" ") && content.trim().length > 0);
+  const body = needsPadding ? ` ${content} ` : content;
+  return `${fence}${body}${fence}`;
+}
+
 export function inlineHtmlToMarkdown(html: string): string {
   if (!hasDom()) return stripMarkup(html ?? "");
   const template = document.createElement("template");
   template.innerHTML = html || "";
-  const walk = (node: Node): string => {
+  const walk = (node: Node, preceding: string): string => {
     if (node.nodeType === Node.TEXT_NODE) {
       return (node.nodeValue || "").replace(/\u00a0/g, " ");
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return "";
     const el = node as HTMLElement;
     const tag = el.tagName.toLowerCase();
-    const inner = Array.from(el.childNodes).map(walk).join("");
+    if (tag === "span" && el.classList.contains(SECRET_FIELD_CLASS)) {
+      const label = secretFieldLabelText(el);
+      const token = buildSecretMarkdownFromPayload(label, el.getAttribute("data-secret") ?? "");
+      // A missing/invalid payload degrades to plain text so saving never
+      // writes a broken token or loses the label. Empty labels stay fields.
+      return token ? guardSecretTokenAfterTrailingBackslashes(preceding, token) : label;
+    }
+    let inner = "";
+    for (const child of Array.from(el.childNodes)) inner += walk(child, inner);
     switch (tag) {
       case "br":
         return "\n";
@@ -125,7 +171,7 @@ export function inlineHtmlToMarkdown(html: string): string {
       case "del":
         return inner.trim() ? `~~${inner}~~` : inner;
       case "code":
-        return "`" + inner.replace(/`/g, "'") + "`";
+        return serializeInlineCode(inner);
       case "a": {
         const target = el.dataset.link || el.textContent || inner;
         const label = inner.trim();
@@ -138,9 +184,9 @@ export function inlineHtmlToMarkdown(html: string): string {
         return inner;
     }
   };
-  return Array.from(template.content.childNodes)
-    .map(walk)
-    .join("")
+  let rendered = "";
+  for (const node of Array.from(template.content.childNodes)) rendered += walk(node, rendered);
+  return rendered
     .replace(/\u00a0/g, " ")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
@@ -149,19 +195,50 @@ export function inlineHtmlToMarkdown(html: string): string {
 
 export function inlineMarkdownToHtml(text: string): string {
   const codeSpans: string[] = [];
-  let value = escapeHtml(text).replace(/`([^`]+)`/g, (_match, code: string) => {
-    const token = `\uE000CODE${codeSpans.length}\uE001`;
-    codeSpans.push(`<code class="inline-code">${code}</code>`);
-    return token;
-  });
-  value = value.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  value = value.replace(/~~([^~]+)~~/g, "<s>$1</s>");
-  value = value.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
-  value = value.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_match, target: string, label?: string) => {
-    const shown = label || target;
-    return `<a class="wikilink" href="#" contenteditable="false" data-link="${target}">${shown}</a>`;
-  });
-  value = value.replace(/\uE000CODE(\d+)\uE001/g, (_match, index: string) => codeSpans[Number(index)] ?? "");
+  const secretFields: string[] = [];
+  const breakMarker = "\uE000BR\uE001";
+  const source = String(text ?? "").replace(/\r\n?/g, "\n");
+  // Scan the whole paragraph first so CommonMark/core-style multi-backtick
+  // and multiline code spans keep their tokens literal. Only newlines outside
+  // protected code/field tokens become <br>; emphasis/wikilinks still run per
+  // line exactly like the previous per-line pass.
+  let value = rewriteInlineMarkdownSpecial(
+    source,
+    (content) => {
+      const html = `<code class="inline-code">${escapeHtml(normalizeInlineCodeContent(content))}</code>`;
+      const marker = `\uE000CODE${codeSpans.length}\uE001`;
+      codeSpans.push(html);
+      return marker;
+    },
+    (token) => {
+      // Invalid tokens degrade to their escaped display text rather than
+      // becoming an active field or leaking a broken `vein-secret:` payload.
+      const html = token.block ? secretFieldHtml(token.label, token.block) : escapeHtml(token.label);
+      const marker = `\uE000SECRET${secretFields.length}\uE001`;
+      secretFields.push(html);
+      return marker;
+    },
+  );
+  value = escapeHtml(value)
+    .split("\n")
+    .map((line) =>
+      line
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/~~([^~]+)~~/g, "<s>$1</s>")
+        .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
+        .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_match, target: string, label?: string) => {
+          const shown = label || target;
+          return `<a class="wikilink" href="#" contenteditable="false" data-link="${target}">${shown}</a>`;
+        }),
+    )
+    .join(breakMarker);
+  value = value
+    .replace(
+      /\uE000(CODE|SECRET)(\d+)\uE001/g,
+      (_match, kind: string, index: string) =>
+        (kind === "CODE" ? codeSpans[Number(index)] : secretFields[Number(index)]) ?? "",
+    )
+    .replaceAll(breakMarker, "<br>");
   return sanitizeInlineHtml(value);
 }
 
@@ -374,7 +451,7 @@ export function markdownToBlocks(markdown: string): Block[] {
       blocks.push({
         type: "callout",
         id: nextId("src-callout"),
-        html: callout.map(inlineMarkdownToHtml).join("<br>"),
+        html: inlineMarkdownToHtml(callout.join("\n")),
       });
       continue;
     }
@@ -384,7 +461,7 @@ export function markdownToBlocks(markdown: string): Block[] {
         quote.push(lines[index].replace(/^>\s?/, ""));
         index += 1;
       }
-      blocks.push({ type: "quote", id: nextId("src-q"), html: quote.map(inlineMarkdownToHtml).join("<br>") });
+      blocks.push({ type: "quote", id: nextId("src-q"), html: inlineMarkdownToHtml(quote.join("\n")) });
       continue;
     }
     if (/^-\s\[[ xX]\]\s/.test(line)) {
@@ -431,7 +508,7 @@ export function markdownToBlocks(markdown: string): Block[] {
       paragraph.push(lines[index]);
       index += 1;
     }
-    const html = paragraph.map(inlineMarkdownToHtml).join("<br>");
+    const html = inlineMarkdownToHtml(paragraph.join("\n"));
     blocks.push({ type: blocks.length === 0 ? "lead" : "p", id: nextId("src-p"), html });
   }
   return blocks;
@@ -638,37 +715,103 @@ export function downloadTextFile(filename: string, content: string, mime: string
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * Independent HTML export never carries ciphertext references. Fields render
+ * as their visible outer label only; `data-secret` is stripped everywhere.
+ */
+export function stripSecretPayloadsForExport(html: string): string {
+  const source = html ?? "";
+  if (!source) return "";
+  if (!hasDom()) {
+    return maskInlineSecretSyntax(source.replace(/\sdata-secret\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, ""));
+  }
+  const template = document.createElement("template");
+  template.innerHTML = source;
+  for (const field of Array.from(template.content.querySelectorAll<HTMLElement>(`.${SECRET_FIELD_CLASS}`))) {
+    field.replaceWith(document.createTextNode(secretFieldLabelText(field)));
+  }
+  for (const carrier of Array.from(template.content.querySelectorAll("[data-secret]"))) {
+    carrier.removeAttribute("data-secret");
+  }
+  for (const mark of Array.from(template.content.querySelectorAll(".vein-secret-mark"))) {
+    mark.remove();
+  }
+  // Every remaining text node — raw examples in inline code, escaped/malformed
+  // tokens, and even a field label that looks like a token — is masked so no
+  // `](vein-secret:` fragment or ciphertext payload can survive in the export.
+  const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
+  let current = walker.nextNode();
+  while (current) {
+    const textNode = current as Text;
+    const masked = maskInlineSecretSyntax(textNode.nodeValue ?? "");
+    if (masked !== textNode.nodeValue) textNode.nodeValue = masked;
+    current = walker.nextNode();
+  }
+  for (const element of Array.from(template.content.querySelectorAll("*"))) {
+    for (const attribute of Array.from(element.attributes)) {
+      const masked = maskInlineSecretSyntax(attribute.value);
+      if (masked !== attribute.value) element.setAttribute(attribute.name, masked);
+    }
+  }
+  return template.innerHTML;
+}
+
+/**
+ * A removed secret's keystore entry is gone, so history snapshots must not
+ * resurrect fields that still reference it. Replace those fields with their
+ * visible label; every other field is left untouched.
+ */
+export function stripRemovedSecretFromInlineHtml(html: string, secretId: string): string {
+  const source = html ?? "";
+  if (!source || !secretId || !hasDom()) return source;
+  const template = document.createElement("template");
+  template.innerHTML = source;
+  let changed = false;
+  for (const field of Array.from(template.content.querySelectorAll<HTMLElement>(`.${SECRET_FIELD_CLASS}`))) {
+    const block = decodeSecretPayload(field.dataset.secret ?? "");
+    if (block?.id !== secretId) continue;
+    field.replaceWith(document.createTextNode(secretFieldLabelText(field)));
+    changed = true;
+  }
+  return changed ? sanitizeInlineHtml(template.innerHTML) : source;
+}
+
+function exportInlineHtml(html: string | undefined): string {
+  return stripSecretPayloadsForExport(html ?? "");
+}
+
 function exportBlockHtml(block: Block, orderedStart = 1): string {
   switch (block.type) {
     case "heading":
-      return `<h${block.level}>${escapeHtml(block.text)}</h${block.level}>`;
+      return `<h${block.level}>${escapeHtml(maskInlineSecretSyntax(block.text))}</h${block.level}>`;
     case "lead":
     case "p":
-      return `<p>${block.html || ""}</p>`;
+      return `<p>${exportInlineHtml(block.html)}</p>`;
     case "quote":
-      return `<blockquote>${block.html || ""}</blockquote>`;
+      return `<blockquote>${exportInlineHtml(block.html)}</blockquote>`;
     case "callout":
-      return `<aside class="callout">${block.html || ""}</aside>`;
+      return `<aside class="callout">${exportInlineHtml(block.html)}</aside>`;
     case "list": {
       const tag = block.ordered ? "ol" : "ul";
       const start = block.ordered && orderedStart !== 1 ? ` start="${orderedStart}"` : "";
       return `<${tag}${start}>${listItemsOf(block)
-        .map((item) => `<li>${item.html || ""}</li>`)
+        .map((item) => `<li>${exportInlineHtml(item.html)}</li>`)
         .join("")}</${tag}>`;
     }
     case "tasks":
       return `<ul class="tasks">${block.items
         .map(
           (item) =>
-            `<li><input type="checkbox" disabled${item.done ? " checked" : ""}> ${item.html || ""}</li>`,
+            `<li><input type="checkbox" disabled${item.done ? " checked" : ""}> ${exportInlineHtml(item.html)}</li>`,
         )
         .join("")}</ul>`;
     case "code":
-      return `<pre><code class="language-${escapeHtml(normalizeCodeLanguage(block.language))}">${escapeHtml(block.text || "")}</code></pre>`;
+      // Legacy `vein-secret` fences are masked even in the desktop export.
+      return renderExportCodeBlock(block.language, block.text || "");
     case "table":
-      return `<table><thead><tr>${(block.rows[0] ?? []).map((cell) => `<th>${escapeHtml(cell)}</th>`).join("")}</tr></thead><tbody>${block.rows
+      return `<table><thead><tr>${(block.rows[0] ?? []).map((cell) => `<th>${escapeHtml(maskInlineSecretSyntax(cell))}</th>`).join("")}</tr></thead><tbody>${block.rows
         .slice(1)
-        .map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`)
+        .map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(maskInlineSecretSyntax(cell))}</td>`).join("")}</tr>`)
         .join("")}</tbody></table>`;
     case "hr":
       return "<hr>";
@@ -681,6 +824,7 @@ function exportBlockHtml(block: Block, orderedStart = 1): string {
 export function buildExportHtml(title: string, blocks: Block[]): string {
   let previousKind = "";
   let nextOrdered = 1;
+  const safeTitle = maskInlineSecretSyntax(title.trim() || "未命名笔记");
   const body = blocks
     .map((block) => {
       if (block.type !== "list") {
@@ -703,7 +847,7 @@ export function buildExportHtml(title: string, blocks: Block[]): string {
     "<head>",
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<title>${escapeHtml(title.trim() || "未命名笔记")}</title>`,
+    `<title>${escapeHtml(safeTitle)}</title>`,
     "<style>",
     ":root{color-scheme:dark}",
     "body{max-width:680px;margin:0 auto;padding:48px 28px 64px;background:#17181A;color:#FEFFFF;font:14px/1.82 'Segoe UI','Microsoft YaHei UI',sans-serif}",
@@ -724,7 +868,7 @@ export function buildExportHtml(title: string, blocks: Block[]): string {
     "</style>",
     "</head>",
     "<body>",
-    `<h1>${escapeHtml(title.trim() || "未命名笔记")}</h1>`,
+    `<h1>${escapeHtml(safeTitle)}</h1>`,
     body || "<p></p>",
     "<footer>由知脉桌面端从当前笔记导出；这是静态快照，不包含脚本或远程资源。</footer>",
     "</body>",

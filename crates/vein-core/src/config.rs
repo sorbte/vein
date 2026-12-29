@@ -59,16 +59,18 @@ pub enum McpPermission {
     Create,
     Modify,
     Delete,
+    Encrypt,
 }
 
 impl McpPermission {
-    pub const ALL: [Self; 3] = [Self::Create, Self::Modify, Self::Delete];
+    pub const ALL: [Self; 4] = [Self::Create, Self::Modify, Self::Delete, Self::Encrypt];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Create => "create",
             Self::Modify => "modify",
             Self::Delete => "delete",
+            Self::Encrypt => "encrypt",
         }
     }
 }
@@ -79,6 +81,7 @@ pub struct McpPermissions {
     pub create: bool,
     pub modify: bool,
     pub delete: bool,
+    pub encrypt: bool,
 }
 
 impl McpPermissions {
@@ -86,6 +89,7 @@ impl McpPermissions {
         create: false,
         modify: false,
         delete: false,
+        encrypt: false,
     };
 
     pub const fn new(create: bool, modify: bool, delete: bool) -> Self {
@@ -93,7 +97,15 @@ impl McpPermissions {
             create,
             modify,
             delete,
+            encrypt: false,
         }
+    }
+
+    /// Add or remove the independent encrypted-secret capability. Kept as a
+    /// builder so existing three-argument callers keep their old behavior.
+    pub const fn with_encrypt(mut self, encrypt: bool) -> Self {
+        self.encrypt = encrypt;
+        self
     }
 
     pub fn from_list(list: &[McpPermission]) -> Self {
@@ -104,9 +116,9 @@ impl McpPermissions {
         permissions
     }
 
-    /// Canonical order: create, modify, delete, with duplicates removed.
+    /// Canonical order: create, modify, delete, encrypt, with duplicates removed.
     pub fn to_vec(self) -> Vec<McpPermission> {
-        let mut result = Vec::with_capacity(3);
+        let mut result = Vec::with_capacity(4);
         for permission in McpPermission::ALL {
             if self.allows(permission) {
                 result.push(permission);
@@ -120,6 +132,7 @@ impl McpPermissions {
             McpPermission::Create => self.create,
             McpPermission::Modify => self.modify,
             McpPermission::Delete => self.delete,
+            McpPermission::Encrypt => self.encrypt,
         }
     }
 
@@ -128,6 +141,7 @@ impl McpPermissions {
             McpPermission::Create => self.create = allowed,
             McpPermission::Modify => self.modify = allowed,
             McpPermission::Delete => self.delete = allowed,
+            McpPermission::Encrypt => self.encrypt = allowed,
         }
     }
 
@@ -437,8 +451,9 @@ allow_delete = true
 
     #[test]
     fn independent_permissions_roundtrip_for_every_combination() {
-        for bits in 0..8u8 {
-            let permissions = McpPermissions::new(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+        for bits in 0..16u8 {
+            let mut permissions = McpPermissions::new(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+            permissions.set(McpPermission::Encrypt, bits & 8 != 0);
             let temp = tempfile::tempdir().unwrap();
             let vault = temp.path().join("vault");
             fs::create_dir_all(vault.join(".vein")).unwrap();
@@ -550,5 +565,71 @@ allow_delete = true
                 expected
             );
         }
+    }
+
+    #[test]
+    fn encrypt_permission_defaults_off_for_old_configs_and_serializes_last() {
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        fs::create_dir_all(vault.join(".vein")).unwrap();
+        fs::write(
+            config_path(&vault),
+            r#"
+schema = 1
+timezone = "UTC"
+
+[mcp.stdio]
+enabled = true
+mode = "read-write"
+allow_delete = false
+permissions = ["create", "modify"]
+"#,
+        )
+        .unwrap();
+        let loaded = load_config(&vault).unwrap();
+        assert_eq!(
+            loaded.mcp.stdio.effective_permissions(),
+            McpPermissions::new(true, true, false)
+        );
+        assert!(!loaded.mcp.stdio.effective_permissions().encrypt);
+        assert_eq!(
+            McpPermissions::new(true, true, false)
+                .with_encrypt(true)
+                .to_vec(),
+            vec![
+                McpPermission::Create,
+                McpPermission::Modify,
+                McpPermission::Encrypt
+            ]
+        );
+        assert_eq!(
+            McpPermissions::new(true, true, true)
+                .with_encrypt(true)
+                .to_vec(),
+            vec![
+                McpPermission::Create,
+                McpPermission::Modify,
+                McpPermission::Delete,
+                McpPermission::Encrypt
+            ]
+        );
+
+        let mut config = VaultConfig::default();
+        config.mcp.stdio.enabled = true;
+        config
+            .mcp
+            .stdio
+            .set_permissions(McpPermissions::NONE.with_encrypt(true));
+        save_config(&vault, &config).unwrap();
+        let saved = fs::read_to_string(config_path(&vault)).unwrap();
+        assert!(
+            saved.contains("permissions = [\"encrypt\"]"),
+            "saved config: {saved}"
+        );
+        assert!(saved.contains("mode = \"read-only\""), "{saved}");
+        let reloaded = load_config(&vault).unwrap();
+        let permissions = reloaded.mcp.stdio.effective_permissions();
+        assert!(permissions.encrypt);
+        assert!(!permissions.create && !permissions.modify && !permissions.delete);
     }
 }

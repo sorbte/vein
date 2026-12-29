@@ -158,6 +158,8 @@ import {
   type WireNote,
 } from "./lib/backend";
 import { blocksToMarkdown, markdownToBlocks } from "./editor/markdown";
+import { pruneUnreferencedSecrets } from "./lib/secrets";
+import { runPendingSecretPrune } from "./lib/secretPrune";
 import {
   closeWindow,
   hideMainWindow,
@@ -502,6 +504,8 @@ export default function App() {
   const revisionsRef = useRef<Record<string, string>>({});
   const savePromisesRef = useRef<Map<string, Promise<void>>>(new Map());
   const dirtyBodiesRef = useRef<Set<string>>(new Set());
+  /** Secret ids whose fields were unencrypted; pruned only after a durable save. */
+  const pendingSecretRemovalsRef = useRef<Set<string>>(new Set());
   const toastTimerRef = useRef<number | null>(null);
   // Native mode replaces this from `vein_folders` during bootstrap. Demo /
   // preview mode seeds it from the seed folders so memory-only additions and
@@ -850,6 +854,36 @@ export default function App() {
     return () => media.removeEventListener("change", sync);
   }, []);
 
+  /**
+   * Deferred cleanup for unencrypted secret ids. Runs only after a successful
+   * save and only when no note is still dirty, so a keystore entry can never
+   * disappear while another unsaved note still references it.
+   */
+  async function prunePendingSecretsAfterSave(): Promise<void> {
+    if (!backendEnabledRef.current || !backendReadyRef.current) return;
+    const outcome = await runPendingSecretPrune(
+      pendingSecretRemovalsRef.current,
+      () => dirtyIdsRef.current.size,
+      pruneUnreferencedSecrets,
+    );
+    if (!outcome.attempted) return;
+    if (outcome.error) {
+      // The note save already succeeded; keep the pending ids for a later
+      // retry and never claim the keystore entry was removed.
+      console.error("Unable to prune unused secret entries", outcome.error);
+      return;
+    }
+    if (outcome.requested.length > 0) {
+      // A successful scan retires the whole requested batch (even ids the
+      // backend still saw referenced), avoiding a full-vault prune on every
+      // later save. Remove only this batch from the live set so ids added
+      // while the invoke was in flight stay pending.
+      const next = new Set(pendingSecretRemovalsRef.current);
+      for (const id of outcome.requested) next.delete(id);
+      pendingSecretRemovalsRef.current = next;
+    }
+  }
+
   async function persistDirtyIds(ids: string[], manual = false): Promise<void> {
     if (!backendEnabledRef.current || !backendReadyRef.current) return;
     for (const id of ids) {
@@ -896,6 +930,9 @@ export default function App() {
             // schedule one more save against the new returned revision.
             window.setTimeout(() => void persistDirtyIds([id]).catch(() => undefined), 120);
           }
+          // Only prune removed secret ids once this note is durable and no
+          // other dirty note could still reference the same id.
+          void prunePendingSecretsAfterSave();
           syncNoteLinkIdentity(id, saved);
           if (saved.warnings?.length) {
             toast(saved.warnings[0]);
@@ -1762,6 +1799,7 @@ export default function App() {
             finalVerification,
             "已归档并写入本地 Markdown；归档笔记只能取消归档或永久删除",
           );
+          void prunePendingSecretsAfterSave();
           // Archived notes no longer keep implicit folders alive in the core
           // listing; refresh so persisted/empty folder rows stay accurate.
           void refreshFoldersFromBackend();
@@ -2331,6 +2369,13 @@ export default function App() {
     }));
     invalidateVerification(id);
   };
+  const noteSecretUnreferenced = (secretId: string) => {
+    const id = secretId.trim();
+    if (!id) return;
+    // Removal is only a candidate until this note is durably saved. Pruning
+    // happens after a successful save with no other dirty notes.
+    pendingSecretRemovalsRef.current.add(id);
+  };
   const changeHeadingText = (blockId: string, text: string) => {
     const id = activeNote?.id;
     if (!id) return;
@@ -2801,6 +2846,9 @@ export default function App() {
         // revision this save returned instead of silently dropping them.
         window.setTimeout(() => void persistDirtyIds([noteId]).catch(() => undefined), 120);
       }
+      // The move also persists body edits; retire removed secret ids only once
+      // no other dirty note could still reference them.
+      void prunePendingSecretsAfterSave();
       syncNoteLinkIdentity(noteId, saved);
       if (saved.warnings?.length) toast(saved.warnings[0]);
     })();
@@ -3592,6 +3640,7 @@ export default function App() {
             onReloadFromDisk={requestReloadFromDisk}
             onUpdateTitle={changeTitle}
             onUpdateInlineHtml={changeInlineHtml}
+            onSecretUnreferenced={noteSecretUnreferenced}
             onUpdateHeadingText={changeHeadingText}
             onUpdateTaskHtml={changeTaskHtml}
             onToggleTask={toggleTask}

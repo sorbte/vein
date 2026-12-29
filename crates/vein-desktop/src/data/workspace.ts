@@ -1,5 +1,12 @@
 import type { RuntimePatrolRun } from "../lib/backend";
 import { folderLabelForId } from "../lib/folders";
+import {
+  canonicalizeSecretPayload,
+  SECRET_FIELD_CLASS,
+  SECRET_LABEL_CLASS,
+  SECRET_MARK_CLASS,
+  secretFieldLabelText,
+} from "../editor/secretMarkdown";
 
 export type HeadingLevel = 1 | 2 | 3;
 
@@ -554,6 +561,28 @@ export const sanitizeInlineHtml = (html: string): string => {
       code.className = "inline-code";
       code.textContent = el.textContent ?? "";
       return code;
+    }
+    if (tag === "SPAN" && el.classList.contains(SECRET_FIELD_CLASS)) {
+      // Rebuild encrypted fields from validated parts only: the ciphertext
+      // attribute never contains HTML, and the label is plain text. Anything
+      // else injected inside the field (markup, SVG, handlers) is discarded.
+      const label = secretFieldLabelText(el);
+      const secret = canonicalizeSecretPayload(el.getAttribute("data-secret") ?? "");
+      // An empty label is a valid encrypted field; only a missing/invalid
+      // ciphertext reference degrades to plain text.
+      if (!secret) return document.createTextNode(label);
+      const field = document.createElement("span");
+      field.className = SECRET_FIELD_CLASS;
+      field.setAttribute("data-secret", secret);
+      const mark = document.createElement("span");
+      mark.className = SECRET_MARK_CLASS;
+      mark.setAttribute("aria-hidden", "true");
+      mark.setAttribute("contenteditable", "false");
+      const text = document.createElement("span");
+      text.className = SECRET_LABEL_CLASS;
+      text.textContent = label;
+      field.append(mark, text);
+      return field;
     }
     const fragment = document.createDocumentFragment();
     for (const child of Array.from(el.childNodes)) {

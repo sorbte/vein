@@ -1,25 +1,35 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
-use super::block::SecretBlock;
+use super::block::{SecretBlock, extract_secret_blocks, is_forbidden_display_char};
 use super::crypto::{
     KEY_LEN, NONCE_LEN, block_aad, decode_blob, decode_nonce, encode_blob, key_fingerprint, open,
-    protect_for_path, random_key, random_nonce, seal, unprotect_key, wrap_aad,
+    protect_for_path, random_array, random_key, random_nonce, seal, unprotect_key, wrap_aad,
 };
 use super::{SECRET_ALG, SecretKind, SecretPolicy, validate_secret_id};
 use crate::error::{CoreError, Result, io_context};
 use crate::lock::VaultLock;
 use crate::platform;
+use crate::service::NoteService;
+use crate::store::{enumerate_note_paths, load_note_by_rel};
 
 const KEYSTORE_VERSION: u32 = 1;
 const LOCK_TIMEOUT_MS: u64 = 5_000;
+const BACKUP_FORMAT: &str = "vein-secret-backup";
+const BACKUP_VERSION: u32 = 1;
+const BACKUP_KDF: &str = "pbkdf2-hmac-sha256";
+const BACKUP_KDF_ITERATIONS: u32 = 600_000;
+const BACKUP_SALT_LEN: usize = 16;
+const MIN_BACKUP_PASSPHRASE_CHARS: usize = 12;
+const MAX_SECRET_DISPLAY_CHARS: usize = 160;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct KeyStoreStatus {
@@ -43,7 +53,33 @@ pub struct SecretSummary {
     pub label: String,
     pub created_at: String,
     pub updated_at: String,
-    pub policy: SecretPolicy,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct BackupEnvelope {
+    format: String,
+    version: u32,
+    kdf: String,
+    iterations: u32,
+    salt: String,
+    nonce: String,
+    ciphertext: String,
+}
+
+/// Plaintext payload encrypted inside a recovery backup. It contains the
+/// master key plus each secret's wrapped data key and metadata, never any note
+/// body. On import the master key is re-protected for the current keystore
+/// path and the wrapped data keys are verified against it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct BackupPayload {
+    keystore_version: u32,
+    fingerprint: String,
+    created_at: String,
+    #[serde(default)]
+    rotated_at: Option<String>,
+    master_key: String,
+    #[serde(default)]
+    secrets: BTreeMap<String, StoredSecret>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,6 +94,8 @@ struct StoredSecret {
     label: String,
     created_at: String,
     updated_at: String,
+    /// Legacy compatibility metadata only. It remains covered by the keystore
+    /// integrity hash for old files, but is never enforced as a policy.
     #[serde(default)]
     policy: SecretPolicy,
     wrapped_key: String,
@@ -74,8 +112,8 @@ struct KeyStoreFile {
     #[serde(default)]
     secrets: BTreeMap<String, StoredSecret>,
     /// Keyed BLAKE3 over the rest of the file, keyed by the master key. It
-    /// catches low-effort tampering such as flipping an allow_plaintext flag
-    /// in the JSON file without going through the program.
+    /// catches low-effort tampering such as flipping a legacy policy flag in
+    /// the JSON file without going through the program.
     #[serde(default)]
     integrity: String,
 }
@@ -211,7 +249,6 @@ fn summary(id: &str, secret: &StoredSecret) -> SecretSummary {
         label: secret.label.clone(),
         created_at: secret.created_at.clone(),
         updated_at: secret.updated_at.clone(),
-        policy: secret.policy.clone(),
     }
 }
 
@@ -233,6 +270,67 @@ fn validate_label(label: &str) -> Result<String> {
     Ok(trimmed.to_string())
 }
 
+/// Inline display text is visible Markdown, not a secret value. Derive a safe
+/// non-empty keystore label even when the caller supplies an empty or
+/// whitespace-only display string.
+fn label_from_display(display: &str) -> String {
+    let mut cleaned = String::with_capacity(display.len());
+    let mut pending_space = false;
+    for ch in display.chars() {
+        if ch.is_whitespace() {
+            pending_space = !cleaned.is_empty();
+            continue;
+        }
+        if ch.is_control() {
+            continue;
+        }
+        if pending_space {
+            cleaned.push(' ');
+            pending_space = false;
+        }
+        cleaned.push(ch);
+    }
+    let truncated: String = cleaned.trim().chars().take(160).collect();
+    let label = truncated.trim_end();
+    if label.is_empty() {
+        "加密秘密".to_string()
+    } else {
+        label.to_string()
+    }
+}
+
+/// Validate the visible outer display text of an inline secret field.
+///
+/// Empty text is allowed (metadata falls back to a safe non-empty label), but
+/// the field must stay on one line: CR/LF, other control characters and
+/// Unicode line separators are rejected. The 160-character limit matches the
+/// keystore label limit so the field remains usable everywhere.
+pub fn validate_secret_display_text(display: &str) -> Result<()> {
+    if display.chars().any(is_forbidden_display_char) {
+        return Err(CoreError::invalid_input(
+            "secret display text must be a single line without line breaks or control characters",
+        )
+        .with_details(serde_json::json!({ "field": "display_text" })));
+    }
+    if display.chars().count() > MAX_SECRET_DISPLAY_CHARS {
+        return Err(CoreError::invalid_input(format!(
+            "secret display text must be at most {MAX_SECRET_DISPLAY_CHARS} characters"
+        ))
+        .with_details(serde_json::json!({ "field": "display_text" })));
+    }
+    Ok(())
+}
+
+fn validate_secret_value(plaintext: &str) -> Result<()> {
+    if plaintext.is_empty() {
+        return Err(CoreError::invalid_input("secret value must not be empty"));
+    }
+    if plaintext.len() > 1024 * 1024 {
+        return Err(CoreError::invalid_input("secret value is limited to 1 MiB"));
+    }
+    Ok(())
+}
+
 fn new_secret_id() -> String {
     format!("sec_{}", ulid::Ulid::generate().to_string().to_lowercase())
 }
@@ -251,6 +349,140 @@ pub fn inspect_keystore_status(keystore_path: &Path) -> Result<KeyStoreStatus> {
     }
     let file = read_file(keystore_path)?;
     Ok(status_from_file(&file))
+}
+
+/// Atomically prune unreferenced secret entries from the existing keystore.
+///
+/// Requested ids are trimmed, empty values removed, and duplicates collapsed
+/// while preserving first-seen order. An empty request is a no-op that takes
+/// no lock and touches neither notes nor keystore.
+///
+/// For non-empty input this acquires the vault write lock
+/// (`VaultLock::acquire(..., 5_000)`) and holds it while:
+/// 1. enumerating and reading every persisted Markdown note;
+/// 2. collecting referenced ids from inline fields and legacy `vein-secret`
+///    fences with [`extract_secret_blocks`] (inline code spans are ignored);
+/// 3. unlocking the existing keystore; and
+/// 4. removing only requested ids that are not referenced by any note and
+///    atomically saving the keystore at most once.
+///
+/// Any enumeration, note read or keystore validation error returns before any
+/// write, leaving the keystore untouched. A missing keystore is never created.
+/// The returned vector contains every requested id that is no longer referenced
+/// by any note (including ids already absent from the keystore, or all
+/// unreferenced requested ids when no keystore exists). Requested ids that are
+/// still referenced are neither deleted nor returned.
+pub fn prune_unreferenced_secrets(
+    note: &NoteService,
+    config_dir: &Path,
+    ids: &[String],
+) -> Result<Vec<String>> {
+    prune_unreferenced_secrets_with_hook(note, config_dir, ids, || {})
+}
+
+/// Shared implementation with a test-only synchronization point that runs
+/// while the vault lock is still held, after all notes were scanned and before
+/// the keystore is opened or modified. Production callers pass a no-op closure.
+fn prune_unreferenced_secrets_with_hook<F: FnOnce()>(
+    note: &NoteService,
+    config_dir: &Path,
+    ids: &[String],
+    after_scan_before_delete: F,
+) -> Result<Vec<String>> {
+    let mut seen = HashSet::new();
+    let mut normalized = Vec::new();
+    for raw in ids {
+        let id = raw.trim().to_string();
+        if id.is_empty() {
+            continue;
+        }
+        if seen.insert(id.clone()) {
+            normalized.push(id);
+        }
+    }
+    if normalized.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let _guard = VaultLock::acquire(&note.vault_root, 5_000)?;
+    let paths = enumerate_note_paths(&note.vault_root, &note.config)?;
+    let mut referenced = HashSet::new();
+    for rel in &paths {
+        let loaded = load_note_by_rel(&note.vault_root, rel)?;
+        for block in extract_secret_blocks(&loaded.parsed.body) {
+            referenced.insert(block.id);
+        }
+    }
+    after_scan_before_delete();
+    let orphaned_requested: Vec<String> = normalized
+        .into_iter()
+        .filter(|id| !referenced.contains(id))
+        .collect();
+    let keystore_path = default_keystore_path(config_dir, &note.vault_root);
+    if !keystore_path.exists() {
+        return Ok(orphaned_requested);
+    }
+
+    let LoadedKeyStore { mut file, master } = load_unlocked(&keystore_path)?;
+    let orphaned: HashSet<&str> = orphaned_requested.iter().map(String::as_str).collect();
+    let before = file.secrets.len();
+    file.secrets.retain(|id, _| !orphaned.contains(id.as_str()));
+    if file.secrets.len() != before {
+        save_file(&keystore_path, &mut file, &master)?;
+    }
+    Ok(orphaned_requested)
+}
+
+fn check_backup_passphrase(passphrase: &str) -> Result<()> {
+    if passphrase.chars().count() < MIN_BACKUP_PASSPHRASE_CHARS {
+        return Err(CoreError::invalid_input(format!(
+            "backup passphrase must be at least {MIN_BACKUP_PASSPHRASE_CHARS} Unicode characters"
+        )));
+    }
+    Ok(())
+}
+
+fn backup_aad(version: u32) -> Vec<u8> {
+    format!("{BACKUP_FORMAT}:v{version}").into_bytes()
+}
+
+fn derive_backup_key(
+    passphrase: &str,
+    salt: &[u8],
+    iterations: u32,
+) -> Result<Zeroizing<[u8; KEY_LEN]>> {
+    let iterations = NonZeroU32::new(iterations)
+        .ok_or_else(|| CoreError::invalid_input("secret backup KDF iterations must be positive"))?;
+    let mut key = [0u8; KEY_LEN];
+    ring::pbkdf2::derive(
+        ring::pbkdf2::PBKDF2_HMAC_SHA256,
+        iterations,
+        salt,
+        passphrase.as_bytes(),
+        &mut key,
+    );
+    Ok(Zeroizing::new(key))
+}
+
+fn decode_exact_base64(encoded: &str, len: usize, label: &str) -> Result<Vec<u8>> {
+    let bytes = BASE64
+        .decode(encoded.trim())
+        .map_err(|_| CoreError::invalid_input(format!("{label} is not valid base64")))?;
+    if bytes.len() != len {
+        return Err(CoreError::invalid_input(format!(
+            "{label} has an invalid length"
+        )));
+    }
+    Ok(bytes)
+}
+
+fn validate_backup_timestamp(text: &str, field: &str) -> Result<()> {
+    if chrono::DateTime::parse_from_rfc3339(text.trim()).is_err() {
+        return Err(CoreError::invalid_input(format!(
+            "secret backup metadata `{field}` is not a valid RFC3339 timestamp"
+        )));
+    }
+    Ok(())
 }
 
 impl SecretStore {
@@ -337,12 +569,42 @@ impl SecretStore {
         plaintext: &str,
     ) -> Result<(SecretBlock, SecretSummary)> {
         let label = validate_label(label)?;
-        if plaintext.is_empty() {
-            return Err(CoreError::invalid_input("secret value must not be empty"));
-        }
-        if plaintext.len() > 1024 * 1024 {
-            return Err(CoreError::invalid_input("secret value is limited to 1 MiB"));
-        }
+        self.add_secret_record(kind, label, policy, plaintext)
+    }
+
+    /// Encrypt a value for an inline Markdown secret field with `Generic` kind.
+    /// The display text only seeds a safe non-empty metadata label; empty text
+    /// is allowed, while line breaks/control characters and overlong text are
+    /// rejected before any keystore mutation.
+    pub fn add_inline_secret(
+        &mut self,
+        display: &str,
+        plaintext: &str,
+    ) -> Result<(SecretBlock, SecretSummary)> {
+        self.add_inline_secret_with_kind(SecretKind::Generic, display, plaintext)
+    }
+
+    /// Same as [`Self::add_inline_secret`] while preserving an explicit kind for
+    /// CLI presentation. Display validation is identical for every kind.
+    pub fn add_inline_secret_with_kind(
+        &mut self,
+        kind: SecretKind,
+        display: &str,
+        plaintext: &str,
+    ) -> Result<(SecretBlock, SecretSummary)> {
+        validate_secret_display_text(display)?;
+        let label = label_from_display(display);
+        self.add_secret_record(kind, label, SecretPolicy::default(), plaintext)
+    }
+
+    fn add_secret_record(
+        &mut self,
+        kind: SecretKind,
+        label: String,
+        policy: SecretPolicy,
+        plaintext: &str,
+    ) -> Result<(SecretBlock, SecretSummary)> {
+        validate_secret_value(plaintext)?;
         let policy = policy.normalized()?;
         let id = new_secret_id();
         validate_secret_id(&id)?;
@@ -374,10 +636,44 @@ impl SecretStore {
         })
     }
 
+    /// Re-encrypt an existing secret with its existing data key and a fresh
+    /// nonce. The block id/version/algorithm remain unchanged and the keystore
+    /// is updated atomically under the vault lock.
+    pub fn update_secret(&mut self, id: &str, plaintext: &str) -> Result<SecretBlock> {
+        let id = id.trim().to_string();
+        validate_secret_id(&id)?;
+        validate_secret_value(plaintext)?;
+        self.mutate(move |file, master| {
+            let wrapped_key = file
+                .secrets
+                .get(&id)
+                .map(|secret| secret.wrapped_key.clone())
+                .ok_or_else(|| {
+                    CoreError::not_found(format!("secret `{id}` is not in this keystore"))
+                })?;
+            let dek = open_dek(master, &id, &wrapped_key)?;
+            let nonce = random_nonce()?;
+            let aad = block_aad(1, &id, SECRET_ALG);
+            let ciphertext = seal(&dek, &nonce, &aad, plaintext.as_bytes())?;
+            let block = SecretBlock {
+                v: 1,
+                id: id.clone(),
+                alg: SECRET_ALG.to_string(),
+                nonce: BASE64.encode(nonce),
+                ciphertext: BASE64.encode(ciphertext),
+            };
+            let secret = file.secrets.get_mut(&id).ok_or_else(|| {
+                CoreError::internal("secret disappeared while updating the keystore")
+            })?;
+            secret.updated_at = now();
+            Ok(block)
+        })
+    }
+
     /// Decrypt a Markdown secret block using the program-side keystore. The
     /// returned plaintext is wrapped in `Zeroizing<String>`; callers must not
-    /// put it in Markdown, logs, or MCP output unless their own policy allows
-    /// plaintext disclosure.
+    /// put it in Markdown, logs, or MCP output unless the user explicitly asks
+    /// to return it to the current conversation (`vein_secret_reveal`).
     pub fn decrypt_block(&self, block: &SecretBlock) -> Result<Zeroizing<String>> {
         block.validate_header()?;
         let secret = self.file.secrets.get(&block.id).ok_or_else(|| {
@@ -401,19 +697,6 @@ impl SecretStore {
         let text = String::from_utf8(plaintext)
             .map_err(|_| CoreError::invalid_input("secret plaintext is not valid UTF-8"))?;
         Ok(Zeroizing::new(text))
-    }
-
-    pub fn set_policy(&mut self, id: &str, policy: SecretPolicy) -> Result<SecretSummary> {
-        let policy = policy.normalized()?;
-        let id = id.trim().to_string();
-        self.mutate(move |file, _master| {
-            let secret = file.secrets.get_mut(&id).ok_or_else(|| {
-                CoreError::not_found(format!("secret `{id}` is not in this keystore"))
-            })?;
-            secret.policy = policy.clone();
-            secret.updated_at = now();
-            Ok(summary(&id, secret))
-        })
     }
 
     /// Remove a just-created secret entry. Used to roll back a failed CLI
@@ -456,6 +739,162 @@ impl SecretStore {
         Ok(status)
     }
 
+    /// Export an encrypted recovery backup JSON string. The backup contains
+    /// the master key, each secret's wrapped data key and metadata, and never
+    /// any note body. It is encrypted with a key derived from `passphrase`
+    /// using PBKDF2-HMAC-SHA256 and ChaCha20-Poly1305; the AEAD AAD binds the
+    /// backup format and version.
+    pub fn export_backup(&self, passphrase: &str) -> Result<String> {
+        check_backup_passphrase(passphrase)?;
+        let salt = random_array::<BACKUP_SALT_LEN>()?;
+        let nonce = random_nonce()?;
+        let mut payload = BackupPayload {
+            keystore_version: self.file.version,
+            fingerprint: self.file.fingerprint.clone(),
+            created_at: self.file.created_at.clone(),
+            rotated_at: self.file.rotated_at.clone(),
+            master_key: BASE64.encode(self.master.as_slice()),
+            secrets: self.file.secrets.clone(),
+        };
+        let payload_bytes = Zeroizing::new(
+            serde_json::to_vec(&payload)
+                .map_err(|_| CoreError::internal("failed to serialize secret backup payload"))?,
+        );
+        payload.master_key.zeroize();
+        let key = derive_backup_key(passphrase, &salt, BACKUP_KDF_ITERATIONS)?;
+        let ciphertext = seal(&key, &nonce, &backup_aad(BACKUP_VERSION), &payload_bytes)?;
+        let envelope = BackupEnvelope {
+            format: BACKUP_FORMAT.to_string(),
+            version: BACKUP_VERSION,
+            kdf: BACKUP_KDF.to_string(),
+            iterations: BACKUP_KDF_ITERATIONS,
+            salt: BASE64.encode(salt),
+            nonce: BASE64.encode(nonce),
+            ciphertext: BASE64.encode(ciphertext),
+        };
+        serde_json::to_string_pretty(&envelope)
+            .map_err(|_| CoreError::internal("failed to serialize secret backup envelope"))
+    }
+
+    /// Decrypt a recovery backup, validate its envelope, master key
+    /// fingerprint, wrapped data keys and metadata, then atomically replace
+    /// the keystore at `keystore_path`. The master key is re-protected with
+    /// the current path's system credential; notes are never touched.
+    pub fn import_backup(
+        keystore_path: &Path,
+        vault_root: &Path,
+        backup: &str,
+        passphrase: &str,
+    ) -> Result<KeyStoreStatus> {
+        check_backup_passphrase(passphrase)?;
+        let envelope: BackupEnvelope = serde_json::from_str(backup.trim()).map_err(|_| {
+            CoreError::invalid_input("secret backup is not a valid JSON backup envelope")
+        })?;
+        if envelope.format != BACKUP_FORMAT {
+            return Err(CoreError::invalid_input("unsupported secret backup format"));
+        }
+        if envelope.version != BACKUP_VERSION {
+            return Err(CoreError::invalid_input(format!(
+                "unsupported secret backup version {}",
+                envelope.version
+            )));
+        }
+        if envelope.kdf != BACKUP_KDF {
+            return Err(CoreError::invalid_input("unsupported secret backup KDF"));
+        }
+        if envelope.iterations != BACKUP_KDF_ITERATIONS {
+            return Err(CoreError::invalid_input(format!(
+                "unsupported secret backup KDF iterations {}",
+                envelope.iterations
+            )));
+        }
+        let salt = decode_exact_base64(&envelope.salt, BACKUP_SALT_LEN, "backup salt")?;
+        let nonce_bytes = decode_exact_base64(&envelope.nonce, NONCE_LEN, "backup nonce")?;
+        let nonce: [u8; NONCE_LEN] = nonce_bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| CoreError::invalid_input("backup nonce has an invalid length"))?;
+        let ciphertext = BASE64
+            .decode(envelope.ciphertext.trim())
+            .map_err(|_| CoreError::invalid_input("backup ciphertext is not valid base64"))?;
+        if ciphertext.len() <= 16 {
+            return Err(CoreError::invalid_input(
+                "backup ciphertext is too short to contain an authentication tag",
+            ));
+        }
+        let key = derive_backup_key(passphrase, &salt, envelope.iterations)?;
+        let plaintext = Zeroizing::new(
+            open(&key, &nonce, &backup_aad(envelope.version), &ciphertext).map_err(|_| {
+                CoreError::invalid_input(
+                    "failed to decrypt secret backup: wrong passphrase or corrupted backup",
+                )
+            })?,
+        );
+        let mut payload: BackupPayload = serde_json::from_slice(&plaintext)
+            .map_err(|_| CoreError::invalid_input("decrypted secret backup is not valid JSON"))?;
+        if payload.keystore_version != KEYSTORE_VERSION {
+            return Err(CoreError::invalid_input(format!(
+                "unsupported secret keystore version {} in backup",
+                payload.keystore_version
+            )));
+        }
+        validate_backup_timestamp(&payload.created_at, "created_at")?;
+        if let Some(rotated_at) = payload.rotated_at.as_deref() {
+            validate_backup_timestamp(rotated_at, "rotated_at")?;
+        }
+        let master_b64 = Zeroizing::new(std::mem::take(&mut payload.master_key));
+        let master_bytes = Zeroizing::new(
+            BASE64
+                .decode(master_b64.trim())
+                .map_err(|_| CoreError::invalid_input("backup master key is not valid base64"))?,
+        );
+        let master: Zeroizing<[u8; KEY_LEN]> =
+            Zeroizing::new(master_bytes.as_slice().try_into().map_err(|_| {
+                CoreError::invalid_input("backup master key has an invalid length")
+            })?);
+        if key_fingerprint(&master) != payload.fingerprint {
+            return Err(CoreError::invalid_input(
+                "secret backup master key fingerprint does not match its metadata",
+            ));
+        }
+        let raw_secrets = std::mem::take(&mut payload.secrets);
+        let mut secrets = BTreeMap::new();
+        for (id, mut record) in raw_secrets {
+            validate_secret_id(&id)?;
+            record.label = validate_label(&record.label)?;
+            validate_backup_timestamp(&record.created_at, "secret.created_at")?;
+            validate_backup_timestamp(&record.updated_at, "secret.updated_at")?;
+            record.policy = record.policy.normalized().map_err(|_| {
+                CoreError::invalid_input(format!(
+                    "secret backup entry `{id}` has invalid legacy policy metadata"
+                ))
+            })?;
+            open_dek(&master, &id, &record.wrapped_key).map_err(|_| {
+                CoreError::invalid_input(format!(
+                    "secret backup entry `{id}` has an unreadable wrapped data key"
+                ))
+            })?;
+            secrets.insert(id, record);
+        }
+        if let Some(parent) = keystore_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| io_context("failed to create secret keystore directory", err))?;
+        }
+        let _guard = VaultLock::acquire(vault_root, LOCK_TIMEOUT_MS)?;
+        let (scheme, blob) = protect_for_path(&master, keystore_path)?;
+        let mut file = KeyStoreFile {
+            version: KEYSTORE_VERSION,
+            fingerprint: payload.fingerprint,
+            key: ProtectedKey { scheme, blob },
+            created_at: payload.created_at,
+            rotated_at: payload.rotated_at,
+            secrets,
+            integrity: String::new(),
+        };
+        save_file(keystore_path, &mut file, &master)?;
+        Ok(status_from_file(&file))
+    }
+
     fn mutate<R>(
         &mut self,
         change: impl FnOnce(&mut KeyStoreFile, &[u8; KEY_LEN]) -> Result<R>,
@@ -469,5 +908,143 @@ impl SecretStore {
         self.file = file;
         self.master = master;
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    use super::{SecretStore, prune_unreferenced_secrets_with_hook};
+    use crate::clock::{Clock, SystemClock};
+    use crate::error::ErrorCode;
+    use crate::lock::VaultLock;
+    use crate::model::{Actor, CreateInput, UpdateInput, WriteContext};
+    use crate::secret::render_inline_secret;
+    use crate::service::NoteService;
+
+    #[test]
+    fn prune_holds_vault_lock_across_scan_and_delete_blocking_new_references() {
+        let root = tempfile::tempdir().unwrap();
+        let vault = root.path().join("vault");
+        let cache = root.path().join("cache");
+        let config_dir = root.path().join("config");
+        NoteService::init(&vault, Some("UTC".into()), Some(cache.clone())).unwrap();
+        let note = NoteService::open(&vault, Some(cache), Arc::new(SystemClock) as Arc<dyn Clock>)
+            .unwrap();
+        let keystore_path = super::default_keystore_path(&config_dir, &note.vault_root);
+        let mut store = SecretStore::init_or_open(&keystore_path, &note.vault_root).unwrap();
+        let (keep_block, keep) = store.add_inline_secret("保留引用", "keep-secret").unwrap();
+        let (orphan_block, orphan) = store
+            .add_inline_secret("孤儿引用", "orphan-secret")
+            .unwrap();
+        drop(store);
+
+        let keep_field = render_inline_secret("保留引用", &keep_block);
+        let orphan_field = render_inline_secret("孤儿引用", &orphan_block);
+        note.create(
+            CreateInput {
+                title: "Keep note".into(),
+                body: format!("正文 {keep_field}"),
+                ..CreateInput::default()
+            },
+            Actor::Human,
+        )
+        .unwrap();
+        let late = note
+            .create(
+                CreateInput {
+                    title: "Late reference note".into(),
+                    body: "初始正文".into(),
+                    ..CreateInput::default()
+                },
+                Actor::Human,
+            )
+            .unwrap()
+            .note;
+        let late_id = late.id.clone();
+        let late_revision = late.revision.clone();
+
+        let ids = vec![keep.id.clone(), orphan.id.clone()];
+        let (scan_tx, scan_rx) = mpsc::channel::<()>();
+        let (continue_tx, continue_rx) = mpsc::channel::<()>();
+        let note_for_prune = note.clone();
+        let config_for_prune = config_dir.clone();
+        let ids_for_prune = ids.clone();
+        let prune_thread = thread::spawn(move || {
+            prune_unreferenced_secrets_with_hook(
+                &note_for_prune,
+                &config_for_prune,
+                &ids_for_prune,
+                || {
+                    scan_tx.send(()).unwrap();
+                    continue_rx.recv().unwrap();
+                },
+            )
+        });
+
+        // The hook fires after the full note scan while the vault lock is held.
+        scan_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let busy = match VaultLock::acquire(&note.vault_root, 20) {
+            Ok(_) => panic!("vault lock must remain held by prune"),
+            Err(error) => error,
+        };
+        assert_eq!(busy.code, ErrorCode::Busy);
+
+        let (writer_started_tx, writer_started_rx) = mpsc::channel::<()>();
+        let (writer_done_tx, writer_done_rx) =
+            mpsc::channel::<crate::error::Result<crate::service::NoteView>>();
+        let note_for_writer = note.clone();
+        let late_id_for_writer = late_id.clone();
+        let late_revision_for_writer = late_revision.clone();
+        let orphan_field_for_writer = orphan_field.clone();
+        let writer = thread::spawn(move || {
+            writer_started_tx.send(()).unwrap();
+            let result = note_for_writer.update(
+                &late_id_for_writer,
+                &late_revision_for_writer,
+                UpdateInput {
+                    append: Some(format!(" {orphan_field_for_writer}")),
+                    ..UpdateInput::default()
+                },
+                &WriteContext::human(),
+            );
+            writer_done_tx.send(result).unwrap();
+        });
+        writer_started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        assert!(
+            writer_done_rx
+                .recv_timeout(Duration::from_millis(150))
+                .is_err(),
+            "a note writer must remain blocked while prune holds the vault lock"
+        );
+
+        continue_tx.send(()).unwrap();
+        let pruned = prune_thread.join().unwrap().unwrap();
+        assert_eq!(pruned, vec![orphan.id.clone()]);
+        let written = writer_done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(written.id, late_id);
+        writer.join().unwrap();
+
+        // The late writer only got the lock after prune committed. Its note now
+        // references an id whose key entry prune just removed, so the caller has
+        // to recreate the secret instead of racing an insert into the scan gap.
+        let reopened = SecretStore::open(&keystore_path, &note.vault_root).unwrap();
+        assert!(reopened.secret(&keep.id).is_some());
+        assert!(reopened.secret(&orphan.id).is_none());
+        assert_eq!(
+            &*reopened.decrypt_block(&keep_block).unwrap(),
+            "keep-secret"
+        );
+        let late_note = note.read_by_id(&late_id).unwrap();
+        assert!(late_note.body.contains(&orphan_field));
     }
 }

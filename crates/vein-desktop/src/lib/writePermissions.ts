@@ -9,12 +9,18 @@ export interface WritePermissionOption {
   hint: string;
 }
 
-export const WRITE_PERMISSION_ORDER: WritePermission[] = ["create", "modify", "delete"];
+export const WRITE_PERMISSION_ORDER: WritePermission[] = [
+  "create",
+  "modify",
+  "delete",
+  "encrypt",
+];
 
 export const WRITE_PERMISSION_OPTIONS: WritePermissionOption[] = [
   { value: "create", label: "创建", hint: "新建笔记" },
   { value: "modify", label: "修改", hint: "更新、核实、信任、移动" },
   { value: "delete", label: "删除", hint: "永久删除" },
+  { value: "encrypt", label: "加密", hint: "使用加密内容" },
 ];
 
 /** Keep the independent selection in canonical option order, without adding or
@@ -24,7 +30,7 @@ export function normalizePermissions(values: readonly string[]): WritePermission
   return WRITE_PERMISSION_ORDER.filter((permission) => selected.has(permission));
 }
 
-/** Toggle only the chosen checkbox; create, modify and delete are independent. */
+/** Toggle only the chosen checkbox; all four capabilities are independent. */
 export function toggleWritePermission(
   current: readonly WritePermission[],
   permission: WritePermission,
@@ -55,12 +61,17 @@ export function accessLabel(permissions: readonly WritePermission[]): string {
   if (normalized.length === 1) {
     if (normalized[0] === "create") return "仅创建";
     if (normalized[0] === "modify") return "仅修改";
-    return "仅删除";
+    if (normalized[0] === "delete") return "仅删除";
+    return "仅加密";
   }
-  if (normalized.length === 2 && normalized.includes("create") && normalized.includes("modify")) {
-    return "读写";
+  // Only create+modify earns the compact "读写" family; every extra capability
+  // is named explicitly so a three-item set is never mislabeled as full access.
+  if (normalized.includes("create") && normalized.includes("modify")) {
+    const extras: string[] = [];
+    if (normalized.includes("delete")) extras.push("可删除");
+    if (normalized.includes("encrypt")) extras.push("可加密");
+    return extras.length ? `读写·${extras.join("·")}` : "读写";
   }
-  if (normalized.length === 3) return "读写·可删除";
   return permissionSummary(normalized);
 }
 

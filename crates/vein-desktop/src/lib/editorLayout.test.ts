@@ -18,35 +18,43 @@ test("overflow moves trailing tools first and clamps invalid counts", () => {
   assert.deepEqual([...overflowedToolbarTools(0)], []);
   assert.deepEqual([...overflowedToolbarTools(1)], ["insertDivider"]);
   assert.deepEqual(
-    [...overflowedToolbarTools(4)].sort(),
-    ["insertDivider", "insertTable", "ol", "ul"].sort(),
+    [...overflowedToolbarTools(2)].sort(),
+    ["insertDivider", "insertTable"].sort(),
   );
-  assert.equal(overflowedToolbarTools(13).size, 13);
-  assert.equal(overflowedToolbarTools(99).size, 13);
+  assert.deepEqual(
+    [...overflowedToolbarTools(4)].sort(),
+    ["insertDivider", "insertSecret", "insertTable", "ol"].sort(),
+  );
+  assert.equal(overflowedToolbarTools(14).size, 14);
+  assert.equal(overflowedToolbarTools(99).size, 14);
   assert.deepEqual([...overflowedToolbarTools(-3)], []);
   assert.deepEqual([...overflowedToolbarTools(Number.NaN)], []);
 });
 
 test("toolbar natural widths cover full, compact and worst-label layouts", () => {
-  assert.equal(toolbarRequiredWidth(0, pickerWidths), 612);
-  assert.equal(toolbarRequiredWidth(4, pickerWidths), 522);
-  assert.equal(toolbarRequiredWidth(13, pickerWidths), 232);
-  assert.equal(toolbarRequiredWidth(1, pickerWidths), 612);
-  assert.ok(toolbarRequiredWidth(13, { blockPicker: 103, headingPicker: 79 }) <= EDITOR_TOOLBAR_MIN_WIDTH);
+  assert.equal(toolbarRequiredWidth(0, pickerWidths), 642);
+  assert.equal(toolbarRequiredWidth(4, pickerWidths), 552);
+  assert.equal(toolbarRequiredWidth(13, pickerWidths), 268);
+  assert.equal(toolbarRequiredWidth(14, pickerWidths), 232);
+  assert.equal(toolbarRequiredWidth(1, pickerWidths), 642);
+  assert.equal(toolbarRequiredWidth(2, pickerWidths), 612);
+  assert.equal(toolbarRequiredWidth(3, pickerWidths), 582);
+  assert.ok(toolbarRequiredWidth(14, { blockPicker: 103, headingPicker: 79 }) <= EDITOR_TOOLBAR_MIN_WIDTH);
 });
 
 test("overflow choice takes only as many trailing tools as the width needs", () => {
   assert.equal(chooseToolbarOverflow(700, pickerWidths).overflowCount, 0);
-  assert.equal(chooseToolbarOverflow(612, pickerWidths).overflowCount, 0);
-  assert.equal(chooseToolbarOverflow(611, pickerWidths).overflowCount, 2);
-  assert.equal(chooseToolbarOverflow(582, pickerWidths).overflowCount, 2);
-  assert.equal(chooseToolbarOverflow(581, pickerWidths).overflowCount, 3);
-  assert.equal(chooseToolbarOverflow(537, pickerWidths).overflowCount, 4);
-  assert.equal(chooseToolbarOverflow(522, pickerWidths).overflowCount, 4);
-  assert.equal(chooseToolbarOverflow(521, pickerWidths).overflowCount, 5);
-  assert.equal(chooseToolbarOverflow(260, pickerWidths).overflowCount, 13);
-  assert.equal(chooseToolbarOverflow(232, pickerWidths).overflowCount, 13);
-  assert.equal(chooseToolbarOverflow(0, pickerWidths).overflowCount, 13);
+  assert.equal(chooseToolbarOverflow(642, pickerWidths).overflowCount, 0);
+  assert.equal(chooseToolbarOverflow(641, pickerWidths).overflowCount, 2);
+  assert.equal(chooseToolbarOverflow(612, pickerWidths).overflowCount, 2);
+  assert.equal(chooseToolbarOverflow(611, pickerWidths).overflowCount, 3);
+  assert.equal(chooseToolbarOverflow(582, pickerWidths).overflowCount, 3);
+  assert.equal(chooseToolbarOverflow(581, pickerWidths).overflowCount, 4);
+  assert.equal(chooseToolbarOverflow(552, pickerWidths).overflowCount, 4);
+  assert.equal(chooseToolbarOverflow(521, pickerWidths).overflowCount, 6);
+  assert.equal(chooseToolbarOverflow(260, pickerWidths).overflowCount, 14);
+  assert.equal(chooseToolbarOverflow(232, pickerWidths).overflowCount, 14);
+  assert.equal(chooseToolbarOverflow(0, pickerWidths).overflowCount, 14);
 });
 
 test("rail budget uses final gutters and the compact/regular header measurements", () => {

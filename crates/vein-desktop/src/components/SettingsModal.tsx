@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent as ReactChangeEvent, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { Icon } from "./Icon";
 import { SettingsSelect, type SettingsSelectOption } from "./SettingsSelect";
 import { openSettingsPreview } from "../lib/desktop";
 import {
   backendOpenRuntimeConfig,
+  usesNativeBackend,
   vaultPickFolder,
   vaultProbe,
   type RuntimeDesktopSettings,
@@ -26,6 +27,14 @@ import {
   toggleWritePermission,
   type WritePermission,
 } from "../lib/writePermissions";
+import {
+  exportSecretKeyBackup,
+  importSecretKeyBackup,
+  nativeSecretBackendAvailable,
+  rotateSecretKey,
+  secretKeyStatus,
+  type SecretKeyStatusWire,
+} from "../lib/secrets";
 import type { NotificationItem, ThemePreference } from "../data/workspace";
 import type { GraphPreferences } from "../graph/types";
 import {
@@ -42,7 +51,7 @@ import {
   type NoteStylePatch,
 } from "../lib/noteStyle";
 
-export type SettingsTab = "mcp" | "inspect" | "data" | "graph" | "appearance" | "update";
+export type SettingsTab = "mcp" | "keys" | "inspect" | "data" | "graph" | "appearance" | "update";
 
 interface SettingsModalProps {
   tab: SettingsTab;
@@ -77,8 +86,9 @@ interface SettingsModalProps {
 
 type ScopeId = "review" | "links" | "index";
 type Scopes = Record<ScopeId, boolean>;
-type SubModal = "stdio" | "httpConfig" | "httpsConfig" | "httpListen" | "httpsListen" | "tls" | "patrol" | null;
+type SubModal = "stdio" | "httpConfig" | "httpsConfig" | "httpListen" | "httpsListen" | "tls" | "patrol" | "rotateKey" | "exportKey" | "importKey" | null;
 type EndpointProtocol = ClientConfigProtocol;
+type KeyOperation = "rotate" | "export" | "import";
 
 interface EndpointDraftState {
   enabled: boolean;
@@ -125,12 +135,62 @@ function Switch({ checked, label, onToggle }: { checked: boolean; label: string;
 
 const NAV: Array<{ id: SettingsTab; label: string; icon: string }> = [
   { id: "mcp", label: "AI 与 MCP", icon: "ic-tabler-share-outline" },
+  { id: "keys", label: "加密密钥", icon: "ic-tabler-lock-outline" },
   { id: "inspect", label: "巡检与通知", icon: "ic-tabler-clock-check-outline" },
   { id: "data", label: "数据与索引", icon: "ic-tabler-file-search-outline" },
   { id: "graph", label: "图谱", icon: "ic-tabler-share-outline" },
   { id: "appearance", label: "外观", icon: "ic-tabler-palette-outline" },
   { id: "update", label: "更新与关于", icon: "ic-tabler-download-outline" },
 ];
+
+/** Clearly-marked sample shown only in the browser demo, where no local
+ *  keystore exists; all key operations stay disabled in that mode. */
+const DEMO_KEY_STATUS: SecretKeyStatusWire = {
+  initialized: true,
+  fingerprint: "MK-9F3A6C218D0B",
+  protection: "windows-dpapi",
+  secrets_count: 3,
+  created_at: "2026-12-29 14:32",
+  rotated_at: null,
+};
+
+function isKeySubModal(kind: SubModal): boolean {
+  return kind === "rotateKey" || kind === "exportKey" || kind === "importKey";
+}
+
+function isWritePermission(value: string): value is WritePermission {
+  return value === "create" || value === "modify" || value === "delete" || value === "encrypt";
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function passphraseLength(value: string): number {
+  return Array.from(value).length;
+}
+
+function formatKeyTime(value?: string | null): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value.replace("T", " ").slice(0, 16);
+  }
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function protectionLabel(value?: string | null): string {
+  if (!value) return "本机凭据";
+  if (value === "windows-dpapi") return "系统凭据";
+  if (value === "device-file") return "设备密钥文件";
+  return value;
+}
+
+function keyBackupFilename(now = new Date()): string {
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `vein-key-backup-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}.veinkey`;
+}
 
 const INSPECT_SCOPE_IDS: ScopeId[] = ["review", "links", "index"];
 const INSPECT_SCOPE_OPTIONS: SettingsSelectOption[] = [
@@ -370,6 +430,23 @@ export function SettingsModal({
   const [vaultLocationBusy, setVaultLocationBusy] = useState(false);
   const [vaultLocationChecking, setVaultLocationChecking] = useState(false);
   const [vaultLocationError, setVaultLocationError] = useState("");
+  const [keyStatus, setKeyStatus] = useState<SecretKeyStatusWire | null>(null);
+  const [keyLoading, setKeyLoading] = useState(false);
+  const [keyLoadError, setKeyLoadError] = useState("");
+  const [keyBusy, setKeyBusy] = useState<KeyOperation | null>(null);
+  const [keyError, setKeyError] = useState("");
+  const [keyPassphrase, setKeyPassphrase] = useState("");
+  const [keyPassphraseConfirm, setKeyPassphraseConfirm] = useState("");
+  const [keyPassphraseVisible, setKeyPassphraseVisible] = useState(false);
+  const [keyImportFile, setKeyImportFile] = useState<{ name: string; text: string } | null>(null);
+  const [keyFileError, setKeyFileError] = useState("");
+  // Isolated design previews (`?state=`) and browser demos must not touch a
+  // real local keystore, even when running inside the Tauri shell.
+  const keyDemo = !nativeSecretBackendAvailable() || !usesNativeBackend();
+  const keyBusyRef = useRef<KeyOperation | null>(null);
+  keyBusyRef.current = keyBusy;
+  const keyLoadSeqRef = useRef(0);
+  const keyFileInputRef = useRef<HTMLInputElement | null>(null);
   const vaultLocationReturnFocusRef = useRef<HTMLElement | null>(null);
   const vaultLocationPanelRef = useRef<HTMLElement | null>(null);
   const hydratedRef = useRef(false);
@@ -414,6 +491,38 @@ export function SettingsModal({
     setTrayResident(background.tray_resident);
     setAutostart(background.autostart);
   };
+
+  const loadKeyStatus = async (): Promise<void> => {
+    if (keyDemo) return;
+    const seq = ++keyLoadSeqRef.current;
+    setKeyLoading(true);
+    setKeyLoadError("");
+    try {
+      const status = await secretKeyStatus();
+      if (!mountedRef.current || seq !== keyLoadSeqRef.current) return;
+      setKeyStatus(status);
+    } catch (error) {
+      if (!mountedRef.current || seq !== keyLoadSeqRef.current) return;
+      setKeyLoadError(`无法读取密钥库状态：${errorText(error)}`);
+    } finally {
+      if (mountedRef.current && seq === keyLoadSeqRef.current) setKeyLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tab !== "keys" || keyDemo) return;
+    void loadKeyStatus();
+  }, [tab, keyDemo]);
+
+  useEffect(() => {
+    if (isKeySubModal(subModal)) return;
+    setKeyError("");
+    setKeyPassphrase("");
+    setKeyPassphraseConfirm("");
+    setKeyPassphraseVisible(false);
+    setKeyImportFile(null);
+    setKeyFileError("");
+  }, [subModal]);
 
   useEffect(() => {
     if (tab !== "mcp") setDetailsOpen(false);
@@ -815,7 +924,8 @@ export function SettingsModal({
     setSubModal(kind);
   };
 
-  const closeSubModal = (restoreFocus = true) => {
+  const closeSubModal = (restoreFocus = true, force = false) => {
+    if (!force && isKeySubModal(subModal) && keyBusyRef.current) return;
     const trigger = subReturnFocusRef.current;
     subReturnFocusRef.current = null;
     setSubModal(null);
@@ -847,7 +957,13 @@ export function SettingsModal({
                   ? "#httpsBindAddr"
                   : subModal === "tls"
                     ? "#mcpTlsCert"
-                    : "#inspectCronInput";
+                    : subModal === "patrol"
+                      ? "#inspectCronInput"
+                      : subModal === "rotateKey"
+                        ? "#keyRotateConfirm"
+                        : subModal === "exportKey"
+                          ? "#keyExportPassphrase"
+                          : "#keyImportFileButton";
       const target = panel.querySelector<HTMLElement>(selector) ?? panel;
       target.focus({ preventScroll: true });
     });
@@ -1213,7 +1329,209 @@ export function SettingsModal({
     }
   };
 
+  // ---- Encrypted key management -------------------------------------------------
+  const openKeyRotate = (trigger?: HTMLElement) => {
+    setKeyError("");
+    openSubModal("rotateKey", trigger);
+  };
+
+  const openKeyExport = (trigger?: HTMLElement) => {
+    setKeyError("");
+    setKeyPassphrase("");
+    setKeyPassphraseConfirm("");
+    setKeyPassphraseVisible(false);
+    openSubModal("exportKey", trigger);
+  };
+
+  const openKeyImport = (trigger?: HTMLElement) => {
+    setKeyError("");
+    setKeyFileError("");
+    setKeyPassphrase("");
+    setKeyPassphraseVisible(false);
+    setKeyImportFile(null);
+    openSubModal("importKey", trigger);
+  };
+
+  const confirmRotateKey = async () => {
+    if (keyDemo || keyBusyRef.current || !keyStatus) return;
+    keyBusyRef.current = "rotate";
+    setKeyError("");
+    setKeyBusy("rotate");
+    try {
+      const status = await rotateSecretKey();
+      if (!mountedRef.current) return;
+      keyLoadSeqRef.current += 1;
+      setKeyLoading(false);
+      setKeyLoadError("");
+      setKeyStatus(status);
+      closeSubModal(true, true);
+      onToast(`已更换主密钥 · ${status.secrets_count ?? 0} 个秘密已重新包裹，笔记未改写`);
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setKeyError(`更换主密钥失败：${errorText(error)}`);
+    } finally {
+      keyBusyRef.current = null;
+      if (mountedRef.current) setKeyBusy(null);
+    }
+  };
+
+  const confirmExportKey = async () => {
+    if (keyDemo || keyBusyRef.current) return;
+    const length = passphraseLength(keyPassphrase);
+    if (length < 12) {
+      setKeyError(`恢复口令至少需要 12 个字符（当前 ${length} 个）。`);
+      return;
+    }
+    if (keyPassphrase !== keyPassphraseConfirm) {
+      setKeyError("两次输入的恢复口令不一致。");
+      return;
+    }
+    keyBusyRef.current = "export";
+    setKeyError("");
+    setKeyBusy("export");
+    try {
+      const backup = await exportSecretKeyBackup(keyPassphrase);
+      if (!mountedRef.current) return;
+      const filename = keyBackupFilename();
+      downloadTextFile(filename, backup, "application/json");
+      closeSubModal(true, true);
+      onToast(`已导出恢复备份 ${filename} · 请妥善保存恢复口令`);
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setKeyError(`导出恢复备份失败：${errorText(error)}`);
+    } finally {
+      keyBusyRef.current = null;
+      if (mountedRef.current) setKeyBusy(null);
+    }
+  };
+
+  const confirmImportKey = async () => {
+    if (keyDemo || keyBusyRef.current) return;
+    if (!keyImportFile) {
+      setKeyError("请选择恢复备份文件（.veinkey）。");
+      return;
+    }
+    if (!keyPassphrase) {
+      setKeyError("请输入恢复口令。");
+      return;
+    }
+    keyBusyRef.current = "import";
+    setKeyError("");
+    setKeyBusy("import");
+    try {
+      const status = await importSecretKeyBackup(keyImportFile.text, keyPassphrase);
+      if (!mountedRef.current) return;
+      keyLoadSeqRef.current += 1;
+      setKeyLoading(false);
+      setKeyLoadError("");
+      setKeyStatus(status);
+      closeSubModal(true, true);
+      onToast(`已导入恢复备份 · ${status.secrets_count ?? 0} 个秘密块已恢复`);
+    } catch (error) {
+      if (!mountedRef.current) return;
+      // The backend validates before replacing the keystore; keep this dialog
+      // open with the selected file so the user can correct the passphrase.
+      setKeyError(`导入恢复失败：${errorText(error)}`);
+    } finally {
+      keyBusyRef.current = null;
+      if (mountedRef.current) setKeyBusy(null);
+    }
+  };
+
+  const handleKeyFileChange = async (event: ReactChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    // Allow selecting the same file again after a failed attempt.
+    input.value = "";
+    setKeyError("");
+    setKeyFileError("");
+    if (!file) return;
+    try {
+      const text = await file.text();
+      if (!mountedRef.current) return;
+      if (!text.trim()) {
+        setKeyImportFile(null);
+        setKeyFileError("备份文件内容为空，请选择有效的 .veinkey 恢复备份。");
+        return;
+      }
+      setKeyImportFile({ name: file.name, text });
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setKeyImportFile(null);
+      setKeyFileError(`无法读取备份文件：${errorText(error)}`);
+    }
+  };
+
   // ---- MCP derived presentation -------------------------------------------------
+  const displayKeyStatus = keyDemo ? DEMO_KEY_STATUS : keyStatus;
+  const keyInProgress = keyBusy !== null;
+  const keyActionsDisabled = keyDemo || keyInProgress || !keyStatus;
+  // Import recovery must stay reachable even when status cannot be read: a
+  // corrupt or foreign keystore is exactly when the user needs to replace it.
+  const keyImportDisabled = keyDemo || keyInProgress;
+  const keyReadingPending =
+    keyLoading || (!keyDemo && !keyStatus && keyLoadError.length === 0);
+  const keyRotated = Boolean(displayKeyStatus?.rotated_at);
+  const keySecretsCount = displayKeyStatus?.secrets_count ?? 0;
+  const keyProtection = protectionLabel(displayKeyStatus?.protection);
+  const keyProtectionHint =
+    displayKeyStatus?.protection === "device-file"
+      ? "绑定本机设备密钥文件；换机或重装后用恢复备份。"
+      : "绑定当前系统账户；换机或重装后用恢复备份。";
+  const keyDescription = `保存在本机 JSON 密钥库中，由${keyProtection}保护；你不需要输入或记住密钥。已为 ${keySecretsCount} 个秘密块加密。`;
+  const keyBadge = keyDemo
+    ? "界面演示"
+    : keyReadingPending
+      ? "正在读取…"
+      : keyLoadError && !keyStatus
+        ? "读取失败"
+        : keyStatus
+          ? keyStatus.initialized
+            ? "已启用"
+            : "未启用"
+          : "未加载";
+  const keyActionButtons = (
+    <>
+      <button
+        className="page-action"
+        data-key-action="rotate"
+        type="button"
+        disabled={keyActionsDisabled}
+        title={keyDemo ? "界面演示：未连接本机密钥库" : !keyStatus ? "需要先读取密钥库状态" : undefined}
+        onClick={(event) => openKeyRotate(event.currentTarget)}
+      >
+        <Icon name="ic-tabler-repeat-outline" /><span>更换主密钥</span>
+      </button>
+      <button
+        className="page-action"
+        data-key-action="export"
+        type="button"
+        disabled={keyActionsDisabled}
+        title={keyDemo ? "界面演示：未连接本机密钥库" : !keyStatus ? "需要先读取密钥库状态" : undefined}
+        onClick={(event) => openKeyExport(event.currentTarget)}
+      >
+        <Icon name="ic-tabler-download-outline" /><span>导出恢复备份</span>
+      </button>
+      <button
+        className="page-action"
+        data-key-action="import"
+        type="button"
+        disabled={keyImportDisabled}
+        title={keyDemo ? "界面演示：未连接本机密钥库" : undefined}
+        onClick={(event) => openKeyImport(event.currentTarget)}
+      >
+        <Icon name="ic-tabler-arrow-back-up-outline" /><span>导入恢复</span>
+      </button>
+    </>
+  );
+  const keyPassphraseLength = passphraseLength(keyPassphrase);
+  const keyPassphraseShort = keyPassphraseLength > 0 && keyPassphraseLength < 12;
+  const keyConfirmEmpty = keyPassphraseConfirm.length === 0;
+  const keyConfirmMatches =
+    !keyConfirmEmpty && keyPassphraseConfirm === keyPassphrase && keyPassphraseLength >= 12;
+  const keyConfirmMismatch = !keyConfirmEmpty && (
+    keyPassphraseConfirm !== keyPassphrase || keyPassphraseLength < 12
+  );
   const effectiveHttp = runtime?.settings.http;
   const effectiveHttps = runtime?.settings.https;
   const httpRunning = runtime
@@ -1516,7 +1834,7 @@ export function SettingsModal({
                       <div className="setting-row" id="stdioModeRow">
                         <div className="setting-copy">
                           <h3 id="stdioModeLabel">stdio 写权限</h3>
-                          <p>三项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选或取消任一项都只影响该项。</p>
+                          <p>四项彼此独立，可任意勾选；只有勾选「加密」，AI 才能使用加密内容；全不选为只读；读取与检索始终允许。勾选或取消任一项都只影响该项。</p>
                         </div>
                         <SettingsSelect
                           id="stdioModeSelect"
@@ -1527,7 +1845,7 @@ export function SettingsModal({
                           emptyLabel="只读"
                           formatSummary={formatPermissionSelection}
                           onChange={(next) => {
-                            if (next === "create" || next === "modify" || next === "delete") {
+                            if (isWritePermission(next)) {
                               toggleStdioPermission(next);
                             }
                           }}
@@ -1564,7 +1882,7 @@ export function SettingsModal({
                       <div className="http-config-row" id="httpWriteModeRow">
                         <div className="setting-copy">
                           <h3 id="httpWriteModeLabel">HTTP 写权限</h3>
-                          <p>三项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选或取消任一项都只影响该项。</p>
+                          <p>四项彼此独立，可任意勾选；只有勾选「加密」，AI 才能使用加密内容；全不选为只读；读取与检索始终允许。勾选或取消任一项都只影响该项。</p>
                         </div>
                         <SettingsSelect
                           id="httpWriteModeSelect"
@@ -1575,7 +1893,7 @@ export function SettingsModal({
                           emptyLabel="只读"
                           formatSummary={formatPermissionSelection}
                           onChange={(next) => {
-                            if (next === "create" || next === "modify" || next === "delete") {
+                            if (isWritePermission(next)) {
                               toggleEndpointPermission("http", next);
                             }
                           }}
@@ -1666,7 +1984,7 @@ export function SettingsModal({
                       <div className="http-config-row" id="httpsWriteModeRow">
                         <div className="setting-copy">
                           <h3 id="httpsWriteModeLabel">HTTPS 写权限</h3>
-                          <p>三项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选或取消任一项都只影响该项。</p>
+                          <p>四项彼此独立，可任意勾选；只有勾选「加密」，AI 才能使用加密内容；全不选为只读；读取与检索始终允许。勾选或取消任一项都只影响该项。</p>
                         </div>
                         <SettingsSelect
                           id="httpsWriteModeSelect"
@@ -1677,7 +1995,7 @@ export function SettingsModal({
                           emptyLabel="只读"
                           formatSummary={formatPermissionSelection}
                           onChange={(next) => {
-                            if (next === "create" || next === "modify" || next === "delete") {
+                            if (isWritePermission(next)) {
                               toggleEndpointPermission("https", next);
                             }
                           }}
@@ -1784,6 +2102,126 @@ export function SettingsModal({
                     )}
                   </div>
                 ) : null}
+              </section>
+            ) : null}
+
+            {tab === "keys" ? (
+              <section className="settings-panel" data-settings-panel="keys" aria-label="加密密钥设置">
+                <div className="settings-panel-head">
+                  <h2 className="settings-panel-title">加密密钥</h2>
+                  <span className="settings-state" id="keyStatusBadge" title="读取当前笔记库的本机密钥库状态。">{keyBadge}</span>
+                </div>
+                {keyDemo ? (
+                  <p className="settings-inline-notice key-demo-notice" role="note">
+                    当前为界面演示，未连接本机密钥库；以下为设计示例，密钥操作已禁用。
+                  </p>
+                ) : null}
+                {keyLoadError ? (
+                  <div className="settings-inline-notice is-error key-load-error" role="alert">
+                    <span>{keyLoadError}</span>
+                    <button className="page-action" type="button" disabled={keyLoading} onClick={() => void loadKeyStatus()}>
+                      <span>{keyLoading ? "正在读取…" : "重试"}</span>
+                    </button>
+                  </div>
+                ) : null}
+                {!displayKeyStatus ? (
+                  <>
+                    <p className="settings-section-label">主密钥</p>
+                    <div className="settings-card key-state-card">
+                      <div className="setting-row key-hero" role="status">
+                        <span className="key-mark" aria-hidden="true">
+                          <Icon
+                            name={
+                              keyReadingPending
+                                ? "ic-tabler-lock-outline"
+                                : "ic-tabler-shield-exclamation-outline"
+                            }
+                          />
+                        </span>
+                        <div className="setting-copy">
+                          <h3>{keyReadingPending ? "正在读取密钥状态…" : "无法读取本机密钥库"}</h3>
+                          <p>
+                            {keyReadingPending
+                              ? "正在确认当前笔记库的密钥库与保护方式。"
+                              : "密钥库无法读取时可导入恢复备份覆盖；更换主密钥与导出恢复备份需先恢复读取。"}
+                          </p>
+                        </div>
+                        <span className={`key-status ${keyReadingPending ? "is-loading" : "is-error"}`}>
+                          {keyReadingPending ? "读取中" : "读取失败"}
+                        </span>
+                      </div>
+                      <div className="setting-row key-actions">
+                        <div className="setting-copy">
+                          <h3>导入恢复</h3>
+                          <p>
+                            可导入之前导出的 .veinkey 恢复备份，覆盖当前无法读取的密钥库；不会改写或删除笔记。
+                          </p>
+                        </div>
+                        <div className="key-buttons">{keyActionButtons}</div>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="settings-section-label">主密钥</p>
+                    <div className="settings-card">
+                      <div className="setting-row key-hero">
+                        <span className="key-mark" aria-hidden="true">
+                          <Icon name="ic-tabler-shield-check-outline" />
+                        </span>
+                        <div className="setting-copy">
+                          <h3>{keyRotated ? "主密钥已更换" : "主密钥已由系统自动生成"}</h3>
+                          <p>{keyDescription}</p>
+                        </div>
+                        <span className="key-status">{keyDemo ? "示例" : displayKeyStatus.initialized ? "已启用" : "未启用"}</span>
+                      </div>
+                      <div className="key-grid">
+                        <div className="key-fact">
+                          <span className="key-label">密钥指纹</span>
+                          <code className="key-mono" title={displayKeyStatus.fingerprint ?? undefined}>
+                            {displayKeyStatus.fingerprint || "—"}
+                          </code>
+                          <span className="key-hint">用于核对恢复备份；指纹不是密钥本身。</span>
+                        </div>
+                        <div className="key-fact">
+                          <span className="key-label">保护方式</span>
+                          <span className="key-value">
+                            <Icon name="ic-tabler-shield-check-outline" />
+                            {keyProtection}
+                          </span>
+                          <span className="key-hint">{keyProtectionHint}</span>
+                        </div>
+                        <div className="key-fact">
+                          <span className="key-label">创建时间</span>
+                          <span className="key-value">{formatKeyTime(displayKeyStatus.created_at)}</span>
+                        </div>
+                        <div className="key-fact">
+                          <span className="key-label">最近轮换</span>
+                          <span className="key-value">
+                            {displayKeyStatus.rotated_at ? formatKeyTime(displayKeyStatus.rotated_at) : "尚未轮换"}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="setting-row key-actions">
+                        <div className="setting-copy">
+                          <h3>更换与恢复</h3>
+                          <p>更换主密钥只重新包裹数据密钥，不重写笔记；恢复备份用于重装或换机。</p>
+                        </div>
+                        <div className="key-buttons">
+                          {keyActionButtons}
+                        </div>
+                      </div>
+                    </div>
+                    <p className="key-note">
+                      <Icon name="ic-tabler-shield-exclamation-outline" />
+                      <span>界面不展示真实密钥，也不提供无保护复制。恢复备份由恢复口令加密；忘记口令将无法恢复。</span>
+                    </p>
+                    <p className="key-note">
+                      <Icon name="ic-tabler-shield-check-outline" />
+                      <span>AI 默认不向对话返回明文；只有用户在 chat 中明确允许时才返回，不在程序界面配置。</span>
+                    </p>
+                  </>
+                )}
               </section>
             ) : null}
 
@@ -2414,6 +2852,292 @@ export function SettingsModal({
               <footer className="sub-modal-actions">
                 <button className="page-action" type="button" onClick={() => closeSubModal()}>取消</button>
                 <button className="page-action is-primary" id="subPatrolSave" type="button" disabled={subSaving} onClick={() => void savePatrolConfig()}>保存</button>
+              </footer>
+            </section>
+          ) : null}
+
+          {subModal === "rotateKey" ? (
+            <section className="app-modal settings-sub-modal sub-modal-key" id="subKeyRotateModal" data-submodal-panel="rotateKey" role="dialog" aria-modal="true" aria-labelledby="subKeyRotateTitle" aria-describedby="subKeyRotateDesc" tabIndex={-1} ref={subPanelRef}>
+              <header className="sub-modal-head">
+                <div>
+                  <h2 className="sub-modal-title" id="subKeyRotateTitle">更换主密钥？</h2>
+                  <p className="sub-modal-desc">只重新包裹，不重写笔记。</p>
+                </div>
+                <button
+                  className="modal-close-btn"
+                  type="button"
+                  aria-label="关闭更换主密钥"
+                  title="关闭 (Esc)"
+                  disabled={keyInProgress}
+                  onClick={() => closeSubModal()}
+                >
+                  <Icon name="ic-tabler-x-outline" />
+                </button>
+              </header>
+              <div className="sub-modal-body">
+                {keyError ? <p className="settings-inline-notice is-error" role="alert">{keyError}</p> : null}
+                <p className="key-sub-desc" id="subKeyRotateDesc">将生成新的主密钥，并只用它重新包裹现有的数据密钥。</p>
+                <ul className="key-bullet-list">
+                  <li>
+                    <Icon name="ic-tabler-circle-check-outline" />
+                    <span><strong>笔记不改写</strong>：Markdown 里的密文块保持原样，不需要重新保存。</span>
+                  </li>
+                  <li>
+                    <Icon name="ic-tabler-circle-check-outline" />
+                    <span><strong>内容不丢失</strong>：现有秘密会用新的主密钥重新包裹。</span>
+                  </li>
+                  <li>
+                    <Icon name="ic-tabler-circle-check-outline" />
+                    <span><strong>旧主密钥立即作废</strong>：更换后请重新导出恢复备份。</span>
+                  </li>
+                </ul>
+                <div className="key-callout">
+                  <Icon name="ic-tabler-shield-check-outline" />
+                  <p>这个操作不需要你输入或记住密钥，也不需要再次打开笔记。</p>
+                </div>
+              </div>
+              <footer className="sub-modal-actions">
+                <button className="page-action" type="button" disabled={keyInProgress} onClick={() => closeSubModal()}>取消</button>
+                <button
+                  className="page-action is-primary"
+                  id="keyRotateConfirm"
+                  type="button"
+                  disabled={keyInProgress || keyDemo || !keyStatus}
+                  aria-busy={keyBusy === "rotate"}
+                  onClick={() => void confirmRotateKey()}
+                >
+                  <span>{keyBusy === "rotate" ? "正在更换…" : "确认更换"}</span>
+                </button>
+              </footer>
+            </section>
+          ) : null}
+
+          {subModal === "exportKey" ? (
+            <section className="app-modal settings-sub-modal sub-modal-key" id="subKeyExportModal" data-submodal-panel="exportKey" role="dialog" aria-modal="true" aria-labelledby="subKeyExportTitle" aria-describedby="subKeyExportDesc" tabIndex={-1} ref={subPanelRef}>
+              <header className="sub-modal-head">
+                <div>
+                  <h2 className="sub-modal-title" id="subKeyExportTitle">导出恢复备份</h2>
+                  <p className="sub-modal-desc" id="subKeyExportDesc">用于重装、换机或密钥库损坏后的恢复。</p>
+                </div>
+                <button
+                  className="modal-close-btn"
+                  type="button"
+                  aria-label="关闭导出恢复备份"
+                  title="关闭 (Esc)"
+                  disabled={keyInProgress}
+                  onClick={() => closeSubModal()}
+                >
+                  <Icon name="ic-tabler-x-outline" />
+                </button>
+              </header>
+              <div className="sub-modal-body">
+                {keyError ? <p className="settings-inline-notice is-error" role="alert">{keyError}</p> : null}
+                <div className="key-callout">
+                  <Icon name="ic-tabler-shield-check-outline" />
+                  <p><strong>备份包含主密钥与数据密钥，不包含笔记正文。</strong>界面不会显示或复制任何真实密钥；知脉也不会保存恢复口令。</p>
+                </div>
+                <div className="sub-modal-field">
+                  <label className="sub-modal-field-label" htmlFor="keyExportPassphrase">恢复口令</label>
+                  <div className="token-input-line key-passphrase-line">
+                    <input
+                      className="setting-input key-passphrase-input"
+                      id="keyExportPassphrase"
+                      type={keyPassphraseVisible ? "text" : "password"}
+                      value={keyPassphrase}
+                      onChange={(event) => {
+                        setKeyPassphrase(event.target.value);
+                        if (keyError) setKeyError("");
+                      }}
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      placeholder="至少 12 个字符"
+                      aria-describedby="keyExportPassphraseHint"
+                      aria-invalid={keyPassphraseShort ? true : undefined}
+                      disabled={keyInProgress}
+                    />
+                    <button
+                      className="page-action token-icon-btn"
+                      type="button"
+                      aria-label={keyPassphraseVisible ? "隐藏恢复口令" : "显示恢复口令"}
+                      aria-pressed={keyPassphraseVisible}
+                      title={keyPassphraseVisible ? "隐藏恢复口令" : "显示恢复口令"}
+                      disabled={keyInProgress}
+                      onClick={() => setKeyPassphraseVisible((value) => !value)}
+                    >
+                      <Icon name="ic-tabler-eye-outline" />
+                    </button>
+                  </div>
+                  <p className={`key-field-hint${keyPassphraseShort ? " is-error" : ""}`} id="keyExportPassphraseHint">
+                    {keyPassphraseShort
+                      ? `至少需要 12 个字符（当前 ${keyPassphraseLength} 个）。`
+                      : "至少 12 个字符；请保存在密码管理器等安全位置。"}
+                  </p>
+                </div>
+                <div className="sub-modal-field">
+                  <label className="sub-modal-field-label" htmlFor="keyExportPassphraseConfirm">确认恢复口令</label>
+                  <div className="token-input-line key-passphrase-line">
+                    <input
+                      className="setting-input key-passphrase-input"
+                      id="keyExportPassphraseConfirm"
+                      type={keyPassphraseVisible ? "text" : "password"}
+                      value={keyPassphraseConfirm}
+                      onChange={(event) => {
+                        setKeyPassphraseConfirm(event.target.value);
+                        if (keyError) setKeyError("");
+                      }}
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      placeholder="再次输入恢复口令"
+                      aria-describedby="keyExportPassphraseConfirmHint"
+                      aria-invalid={keyConfirmMismatch ? true : undefined}
+                      disabled={keyInProgress}
+                    />
+                    <button
+                      className="page-action token-icon-btn"
+                      type="button"
+                      aria-label={keyPassphraseVisible ? "隐藏确认恢复口令" : "显示确认恢复口令"}
+                      aria-pressed={keyPassphraseVisible}
+                      title={keyPassphraseVisible ? "隐藏恢复口令" : "显示恢复口令"}
+                      disabled={keyInProgress}
+                      onClick={() => setKeyPassphraseVisible((value) => !value)}
+                    >
+                      <Icon name="ic-tabler-eye-outline" />
+                    </button>
+                  </div>
+                  <p
+                    className={`key-field-hint${keyConfirmMatches ? " is-ok" : keyConfirmMismatch ? " is-error" : ""}`}
+                    id="keyExportPassphraseConfirmHint"
+                  >
+                    {keyConfirmMatches ? (
+                      <>
+                        <Icon name="ic-tabler-circle-check-outline" />
+                        <span>两次输入一致</span>
+                      </>
+                    ) : keyConfirmEmpty
+                      ? "请再次输入恢复口令以确认。"
+                      : keyPassphraseConfirm !== keyPassphrase
+                        ? "两次输入的恢复口令不一致。"
+                        : "两次输入一致，但恢复口令至少需要 12 个字符。"}
+                  </p>
+                </div>
+              </div>
+              <footer className="sub-modal-actions">
+                <button className="page-action" type="button" disabled={keyInProgress} onClick={() => closeSubModal()}>取消</button>
+                <button
+                  className="page-action is-primary"
+                  id="keyExportConfirm"
+                  type="button"
+                  disabled={keyInProgress || keyDemo || !keyStatus}
+                  aria-busy={keyBusy === "export"}
+                  onClick={() => void confirmExportKey()}
+                >
+                  <Icon name="ic-tabler-download-outline" />
+                  <span>{keyBusy === "export" ? "正在导出…" : "导出备份"}</span>
+                </button>
+              </footer>
+            </section>
+          ) : null}
+
+          {subModal === "importKey" ? (
+            <section className="app-modal settings-sub-modal sub-modal-key" id="subKeyImportModal" data-submodal-panel="importKey" role="dialog" aria-modal="true" aria-labelledby="subKeyImportTitle" aria-describedby="subKeyImportDesc" tabIndex={-1} ref={subPanelRef}>
+              <header className="sub-modal-head">
+                <div>
+                  <h2 className="sub-modal-title" id="subKeyImportTitle">导入恢复备份</h2>
+                  <p className="sub-modal-desc" id="subKeyImportDesc">用恢复备份恢复本机的密钥库；不会改写或删除笔记。</p>
+                </div>
+                <button
+                  className="modal-close-btn"
+                  type="button"
+                  aria-label="关闭导入恢复备份"
+                  title="关闭 (Esc)"
+                  disabled={keyInProgress}
+                  onClick={() => closeSubModal()}
+                >
+                  <Icon name="ic-tabler-x-outline" />
+                </button>
+              </header>
+              <div className="sub-modal-body">
+                {keyError ? <p className="settings-inline-notice is-error" role="alert">{keyError}</p> : null}
+                <div className="key-callout is-warning">
+                  <Icon name="ic-tabler-shield-exclamation-outline" />
+                  <p><strong>导入会替换本机当前密钥库。</strong>如果本机已有其他秘密，请先在「加密密钥」里导出当前备份。笔记里的 Markdown 不会被改写或删除。</p>
+                </div>
+                <div className="sub-modal-field">
+                  <span className="sub-modal-field-label">恢复备份文件</span>
+                  <div className="key-file-picker">
+                    <Icon name="ic-tabler-file-outline" />
+                    <span
+                      className={`key-file-name${keyImportFile ? "" : " is-placeholder"}`}
+                      title={keyImportFile?.name}
+                    >
+                      {keyImportFile?.name ?? "尚未选择 .veinkey 备份文件"}
+                    </span>
+                    <input
+                      ref={keyFileInputRef}
+                      className="key-file-input"
+                      type="file"
+                      accept=".veinkey"
+                      aria-label="选择恢复备份文件"
+                      hidden
+                      onChange={(event) => void handleKeyFileChange(event)}
+                    />
+                    <button
+                      className="page-action"
+                      id="keyImportFileButton"
+                      type="button"
+                      disabled={keyInProgress}
+                      onClick={() => keyFileInputRef.current?.click()}
+                    >
+                      <span>选择文件…</span>
+                    </button>
+                  </div>
+                  {keyFileError ? <p className="key-field-hint is-error" role="alert">{keyFileError}</p> : null}
+                </div>
+                <div className="sub-modal-field">
+                  <label className="sub-modal-field-label" htmlFor="keyImportPassphrase">恢复口令</label>
+                  <div className="token-input-line key-passphrase-line">
+                    <input
+                      className="setting-input key-passphrase-input"
+                      id="keyImportPassphrase"
+                      type={keyPassphraseVisible ? "text" : "password"}
+                      value={keyPassphrase}
+                      onChange={(event) => {
+                        setKeyPassphrase(event.target.value);
+                        if (keyError) setKeyError("");
+                      }}
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="输入导出时设置的恢复口令"
+                      aria-describedby="keyImportPassphraseHint"
+                      disabled={keyInProgress}
+                    />
+                    <button
+                      className="page-action token-icon-btn"
+                      type="button"
+                      aria-label={keyPassphraseVisible ? "隐藏恢复口令" : "显示恢复口令"}
+                      aria-pressed={keyPassphraseVisible}
+                      title={keyPassphraseVisible ? "隐藏恢复口令" : "显示恢复口令"}
+                      disabled={keyInProgress}
+                      onClick={() => setKeyPassphraseVisible((value) => !value)}
+                    >
+                      <Icon name="ic-tabler-eye-outline" />
+                    </button>
+                  </div>
+                  <p className="key-field-hint" id="keyImportPassphraseHint">输入导出恢复备份时设置的恢复口令。</p>
+                </div>
+              </div>
+              <footer className="sub-modal-actions">
+                <button className="page-action" type="button" disabled={keyInProgress} onClick={() => closeSubModal()}>取消</button>
+                <button
+                  className="page-action is-primary"
+                  id="keyImportConfirm"
+                  type="button"
+                  disabled={keyInProgress || keyDemo}
+                  aria-busy={keyBusy === "import"}
+                  onClick={() => void confirmImportKey()}
+                >
+                  <span>{keyBusy === "import" ? "正在恢复…" : "导入并恢复"}</span>
+                </button>
               </footer>
             </section>
           ) : null}

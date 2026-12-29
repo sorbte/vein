@@ -25,6 +25,7 @@ export type ToolbarToolId =
   | "tasks"
   | "ul"
   | "ol"
+  | "insertSecret"
   | "insertTable"
   | "insertDivider";
 
@@ -40,7 +41,9 @@ export const TOOLBAR_OVERFLOW_GROUPS: readonly ToolbarToolGroup[] = [
   { label: "编辑历史", tools: ["undo", "redo", "clearFormat"] },
   { label: "文字格式", tools: ["bold", "italic", "strike", "code"] },
   { label: "块快捷操作", tools: ["quote", "tasks", "ul", "ol"] },
-  { label: "插入", tools: ["insertTable", "insertDivider"] },
+  // The lock stays visible longer than the table / divider pickers when the
+  // toolbar tightens; all three remain reachable through the overflow menu.
+  { label: "插入", tools: ["insertSecret", "insertTable", "insertDivider"] },
 ];
 
 export const TOOLBAR_MOVABLE_TOOLS: readonly ToolbarToolId[] = TOOLBAR_OVERFLOW_GROUPS.flatMap(
@@ -89,7 +92,7 @@ export function toolbarRequiredWidth(overflowCount: number, widths: ToolbarPicke
   if (history > 0) width += iconGroupWidth(history) + SEPARATOR_WIDTH;
   if (format > 0) width += iconGroupWidth(format) + SEPARATOR_WIDTH * 2;
   if (headingQuick > 0) width += TOOL_GROUP_GAP + iconGroupWidth(headingQuick);
-  // The link picker stays in the insert group; table and divider may move.
+  // The link picker stays in the insert group; secret, table and divider may move.
   width += TOOL_WIDTH;
   if (insert > 0) width += TOOL_GROUP_GAP + iconGroupWidth(insert);
   // The heading picker and link picker are always present, so this separator

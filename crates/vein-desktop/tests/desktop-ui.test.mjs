@@ -137,6 +137,34 @@ async function setInput(selector, value) {
   await sleep(20);
 }
 
+async function setTextarea(selector, value) {
+  await evaluate(`(() => {
+    const input = document.querySelector(${JSON.stringify(selector)});
+    if (!input) throw new Error("missing textarea ${selector}");
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+    setter.call(input, ${JSON.stringify(value)});
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await sleep(20);
+}
+
+async function selectLeadPrefix(length = 4) {
+  return evaluate(`(() => {
+    const editor = document.querySelector("#blocks .doc-lede");
+    if (!editor) throw new Error("missing lead paragraph");
+    editor.focus();
+    const text = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT).nextNode();
+    if (!text) throw new Error("missing lead text");
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, Math.min(${length}, text.nodeValue.length));
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return range.toString();
+  })()`);
+}
+
 async function keydown(selector, key, options = {}) {
   await evaluate(`(() => {
     const element = ${selector === null ? "document.activeElement" : `document.querySelector(${JSON.stringify(selector)})`};
@@ -651,11 +679,11 @@ test("write-permission multi-select keeps every option label readable beside its
     };
   })()`);
 
-  assert.equal(menu.options.length, 3);
+  assert.equal(menu.options.length, 4);
   assert.equal(menu.triggerWidth, menu.menuWidth);
   assert.equal(menu.menuScroll, menu.menuClient);
   assert.equal(menu.overflowX, 0);
-  assert.deepEqual(menu.options.map((option) => option.label), ["创建", "修改", "删除"]);
+  assert.deepEqual(menu.options.map((option) => option.label), ["创建", "修改", "删除", "加密"]);
   for (const option of menu.options) {
     assert.ok(option.hint, `${option.label} should keep its hint`);
     assert.ok(
@@ -697,8 +725,16 @@ test("toggling a write permission changes only that permission", async () => {
     });
   };
 
-  // Start from all three selected. Unchecking create must leave modify and
-  // delete selected; neither adding nor removing one permission implies another.
+  assert.equal(await selectedValues(), "create,modify");
+  // Encrypt permission is independent too: selecting it names it explicitly
+  // and unselecting it restores the original read-write set.
+  await toggle("encrypt", "create,modify,encrypt");
+  assert.equal(await summary(), "创建、修改、加密");
+  assert.equal(await evaluate(`document.getElementById("stdioModeSelectTrigger").title`), "创建、修改、加密");
+  await toggle("encrypt", "create,modify");
+
+  // Unchecking create must leave modify and delete selected; neither adding
+  // nor removing one permission implies another.
   await toggle("delete", "create,modify,delete");
   await toggle("create", "modify,delete");
   assert.equal(await summary(), "修改、删除");
@@ -717,4 +753,1890 @@ test("toggling a write permission changes only that permission", async () => {
   assert.equal(await evaluate(`document.getElementById("stdioModeSelectTrigger").getAttribute("aria-expanded")`), "true");
   assert.equal(await evaluate(`document.getElementById("stdioModeSelectMenu").hidden`), false);
   await assertNoRuntimeErrors();
+});
+
+test("encrypted keys settings renders the demo card after AI 与 MCP and disables key operations", async () => {
+  await gotoFresh();
+  await evaluate(`document.querySelector('.nav-item[data-view="settings"]').click()`);
+  await waitFor(`Boolean(document.querySelector(".settings-modal .settings-nav-item"))`, { label: "desktop settings modal" });
+  const navLabels = await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).map((el) => el.textContent.trim())`);
+  assert.deepEqual(navLabels, ["AI 与 MCP", "加密密钥", "巡检与通知", "数据与索引", "图谱", "外观", "更新与关于"]);
+  await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).find((el) => el.textContent.includes("加密密钥"))?.click()`);
+  await waitFor(`document.querySelector(".settings-nav-item.is-active")?.textContent?.includes("加密密钥")`, { label: "encrypted keys settings tab" });
+  await waitFor(`Boolean(document.querySelector('[data-settings-panel="keys"] .key-hero'))`, { label: "encrypted keys card" });
+
+  const keys = await evaluate(`(() => {
+    const modal = document.querySelector(".settings-modal");
+    const panel = modal.querySelector('[data-settings-panel="keys"]');
+    const buttons = Array.from(panel.querySelectorAll(".key-buttons .page-action"));
+    return {
+      title: panel.querySelector(".key-hero h3")?.textContent?.trim(),
+      status: panel.querySelector(".key-status")?.textContent?.trim(),
+      badge: document.getElementById("keyStatusBadge")?.textContent?.trim(),
+      demoNotice: panel.querySelector(".key-demo-notice")?.textContent?.trim() ?? "",
+      description: panel.querySelector(".key-hero .setting-copy p")?.textContent?.trim(),
+      facts: Array.from(panel.querySelectorAll(".key-fact")).map((el) => ({
+        label: el.querySelector(".key-label")?.textContent?.trim(),
+        value: (el.querySelector(".key-mono") ?? el.querySelector(".key-value"))?.textContent?.trim(),
+      })),
+      buttons: buttons.map((button) => ({ label: button.textContent.trim(), disabled: button.disabled })),
+      notes: Array.from(panel.querySelectorAll(".key-note")).map((el) => el.textContent.trim()),
+      overflowX: modal.scrollWidth - modal.clientWidth,
+    };
+  })()`);
+
+  assert.equal(keys.title, "主密钥已由系统自动生成");
+  assert.equal(keys.status, "示例");
+  assert.equal(keys.badge, "界面演示");
+  assert.match(keys.demoNotice, /未连接本机密钥库/);
+  assert.match(keys.description, /已为 3 个秘密块加密/);
+  assert.deepEqual(keys.facts.map((fact) => fact.label), ["密钥指纹", "保护方式", "创建时间", "最近轮换"]);
+  assert.equal(keys.facts[1].value, "系统凭据");
+  assert.equal(keys.facts[3].value, "尚未轮换");
+  assert.deepEqual(keys.buttons.map((button) => button.label), ["更换主密钥", "导出恢复备份", "导入恢复"]);
+  assert.ok(keys.buttons.every((button) => button.disabled), "browser demo must not fake keystore operations");
+  assert.match(keys.notes[0], /界面不展示真实密钥/);
+  assert.match(keys.notes[1], /AI 默认不向对话返回明文/);
+  assert.equal(keys.overflowX, 0);
+  await assertNoRuntimeErrors();
+});
+
+test("insert secret popup prefills the selection, restores it on Esc and reports demo-backend errors inline", async () => {
+  await gotoFresh();
+  await enterEdit();
+  const selected = await selectLeadPrefix(4);
+  assert.equal(selected.length, 4);
+
+  let lock = await rect("#insertSecretBtn");
+  await movePointer(lock.cx, lock.cy, 2);
+  await clickPoint(lock.cx, lock.cy);
+  await waitFor(`Boolean(document.getElementById("secretInsertPopover"))`, { label: "secret insert popup" });
+  await waitFor(`document.activeElement?.id === "secretInsertDisplay"`, { label: "insert display focus" });
+  const opened = await evaluate(`(() => ({
+    display: document.getElementById("secretInsertDisplay")?.value,
+    placeholder: document.getElementById("secretInsertDisplay")?.placeholder,
+    secret: document.getElementById("secretInsertPlaintext")?.value,
+    secretPlaceholder: document.getElementById("secretInsertPlaintext")?.placeholder,
+    title: document.getElementById("secretInsertTitle")?.textContent?.trim(),
+    hint: document.getElementById("secretInsertHint")?.textContent?.trim(),
+    labels: Array.from(document.querySelectorAll("#secretInsertPopover .secret-pop-label")).map((el) => el.textContent.trim()),
+    actions: Array.from(document.querySelectorAll("#secretInsertPopover .secret-pop-actions button")).map((el) => el.textContent.trim()),
+    hasTypeOrPolicy: Boolean(document.querySelector("#secretInsertPopover select, #secretInsertPopover [role=combobox]")),
+    backdrops: document.querySelectorAll(".app-modal-backdrop, .dialog-backdrop, .search-backdrop").length,
+  }))()`);
+  assert.deepEqual(opened, {
+    display: selected,
+    placeholder: "输入自定义显示文本…",
+    secret: "",
+    secretPlaceholder: "输入要加密保存的内容…",
+    title: "插入加密内容",
+    hint: "选中文字会成为显示文本；未选中时可自定义显示文本。",
+    labels: ["显示文本", "加密内容"],
+    actions: ["取消", "加密并插入"],
+    hasTypeOrPolicy: false,
+    backdrops: 0,
+  });
+
+  // Esc closes the popup and restores the editor selection it captured.
+  await keydown(null, "Escape");
+  await waitFor(`!document.getElementById("secretInsertPopover")`, { label: "insert popup closes on Esc" });
+  const restored = await evaluate(`({
+    text: window.getSelection()?.toString() ?? "",
+    activeClass: document.activeElement?.className ?? "",
+  })`);
+  assert.equal(restored.text, selected);
+  assert.match(restored.activeClass, /\bdoc-lede\b/);
+
+  // Reopen with the same selection: the shared popup still prefills it.
+  lock = await rect("#insertSecretBtn");
+  await movePointer(lock.cx, lock.cy, 2);
+  await clickPoint(lock.cx, lock.cy);
+  await waitFor(`Boolean(document.getElementById("secretInsertPopover"))`, { label: "insert popup reopened" });
+  assert.equal(await evaluate(`document.getElementById("secretInsertDisplay")?.value`), selected);
+  await setInput("#secretInsertDisplay", "登录口令");
+  await setTextarea("#secretInsertPlaintext", "s3cr3t!");
+  await evaluate(`document.getElementById("secretInsertConfirm").click()`);
+  await waitFor(`!document.getElementById("secretInsertError")?.hidden`, { label: "inline demo-backend error" });
+  const failed = await evaluate(`(() => ({
+    error: document.getElementById("secretInsertError")?.textContent?.trim(),
+    fieldCount: document.querySelectorAll("#blocks .vein-secret-field").length,
+    stillOpen: Boolean(document.getElementById("secretInsertPopover")),
+    display: document.getElementById("secretInsertDisplay")?.value,
+    secret: document.getElementById("secretInsertPlaintext")?.value,
+    confirmDisabled: document.getElementById("secretInsertConfirm")?.disabled,
+    invalid: document.getElementById("secretInsertDisplay")?.getAttribute("aria-invalid"),
+  }))()`);
+  assert.match(failed.error, /加密功能仅在桌面应用中可用/);
+  assert.equal(failed.fieldCount, 0, "demo mode must not fake a created field");
+  assert.equal(failed.stillOpen, true);
+  assert.equal(failed.display, "登录口令");
+  assert.equal(failed.secret, "s3cr3t!");
+  assert.equal(failed.confirmDisabled, false);
+  assert.equal(failed.invalid, "true");
+
+  await evaluate(`document.getElementById("secretInsertCancel").click()`);
+  await waitFor(`!document.getElementById("secretInsertPopover")`, { label: "insert popup cancelled" });
+  assert.equal(await evaluate(`window.getSelection()?.toString() ?? ""`), selected);
+
+  // With a collapsed caret (no selection) the same popup leaves display text
+  // empty so the user can enter a custom label.
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .doc-lede");
+    editor.focus();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  lock = await rect("#insertSecretBtn");
+  await movePointer(lock.cx, lock.cy, 2);
+  await clickPoint(lock.cx, lock.cy);
+  await waitFor(`Boolean(document.getElementById("secretInsertPopover"))`, { label: "insert popup without a selection" });
+  assert.equal(await evaluate(`document.getElementById("secretInsertDisplay")?.value`), "");
+  assert.equal(await evaluate(`document.getElementById("secretInsertDisplay")?.placeholder`), "输入自定义显示文本…");
+  await keydown(null, "Escape");
+  await waitFor(`!document.getElementById("secretInsertPopover")`, { label: "custom-display popup closes" });
+  await assertNoRuntimeErrors();
+});
+
+test("inline encrypted fields insert, edit/copy, update Markdown, edit outer text directly and unencrypt via hover actions", async () => {
+  await gotoFresh();
+  await enterEdit();
+  // Mock only the Tauri secret invokes after the app mounted in demo mode, so
+  // the real UI paths for create/decrypt/update can be exercised; removal is
+  // deferred and must not invoke secret_remove at all.
+  await evaluate(`(() => {
+    window.__secretCalls = [];
+    window.__secretStore = new Map();
+    window.__allowTauri = false;
+    Object.defineProperty(globalThis, "isTauri", {
+      configurable: true,
+      get: () => Boolean(window.__allowTauri),
+    });
+    let seq = 0;
+    const b64url = (text) => btoa(text).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
+    window.__TAURI_INTERNALS__ = {
+      invoke: async (cmd, args) => {
+        if (!String(cmd).startsWith("secret_")) {
+          // Only the secret backend is under test; other shell commands a
+          // transient desktop-shell check might probe stay inert.
+          if (cmd === "window_is_maximized") return false;
+          return null;
+        }
+        window.__secretCalls.push({ cmd, args });
+        if (cmd === "secret_create") {
+          seq += 1;
+          const id = "sec_test_" + seq;
+          window.__secretStore.set(id, args.plaintext);
+          return { v: 1, id, alg: "chacha20-poly1305", nonce: b64url("nonce-" + seq), ciphertext: b64url("cipher-" + args.plaintext + "-" + seq) };
+        }
+        if (cmd === "secret_decrypt") {
+          if (!window.__secretStore.has(args.block.id)) throw "密钥库里没有这个秘密";
+          return window.__secretStore.get(args.block.id);
+        }
+        if (cmd === "secret_update") {
+          seq += 1;
+          window.__secretStore.set(args.block.id, args.plaintext);
+          return { ...args.block, nonce: b64url("nonce-" + seq), ciphertext: b64url("cipher-" + args.plaintext + "-" + seq) };
+        }
+        if (cmd === "secret_remove") {
+          window.__secretStore.delete(args.id);
+          return null;
+        }
+        if (cmd === "secret_prune") {
+          // Mock backend: only ids absent after scanning would be returned.
+          const cleared = [];
+          for (const id of Array.isArray(args.ids) ? args.ids : []) {
+            if (window.__secretStore.has(id)) {
+              window.__secretStore.delete(id);
+              cleared.push(id);
+            }
+          }
+          return cleared;
+        }
+        throw "unexpected command: " + cmd;
+      },
+    };
+  })()`);
+
+  const leadBefore = await evaluate(`document.querySelector("#blocks .doc-lede")?.textContent ?? ""`);
+  const selected = await selectLeadPrefix(4);
+  assert.ok(selected.length > 0);
+  assert.ok(leadBefore.startsWith(selected));
+  const lock = await rect("#insertSecretBtn");
+  await movePointer(lock.cx, lock.cy, 2);
+  await clickPoint(lock.cx, lock.cy);
+  await waitFor(`Boolean(document.getElementById("secretInsertPopover"))`, { label: "secret insert popup" });
+  await setInput("#secretInsertDisplay", "登录口令");
+  await setTextarea("#secretInsertPlaintext", "s3cr3t!");
+  // isTauri() is only true for the synchronous secret invoke, so unrelated
+  // shell-aware components stay in their demo-mode path.
+  await evaluate(`(() => {
+    window.__allowTauri = true;
+    try { document.getElementById("secretInsertConfirm").click(); } finally { window.__allowTauri = false; }
+  })()`);
+  await waitFor(`!document.getElementById("secretInsertPopover") && Boolean(document.querySelector("#blocks .vein-secret-field"))`, {
+    label: "secret field inserted",
+  });
+
+  const readField = () =>
+    evaluate(`(() => {
+      const field = document.querySelector("#blocks .vein-secret-field");
+      if (!field) return null;
+      const payload = field.dataset.secret ?? "";
+      const padded = payload.replace(/-/g, "+").replace(/_/g, "/") + "===".slice(0, (4 - (payload.length % 4)) % 4);
+      const body = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(padded), (char) => char.charCodeAt(0))));
+      return {
+        payload,
+        body,
+        label: field.querySelector(".vein-secret-label")?.textContent,
+        markHidden: field.querySelector(".vein-secret-mark")?.getAttribute("aria-hidden"),
+        markEditable: field.querySelector(".vein-secret-mark")?.getAttribute("contenteditable"),
+        fieldEditable: field.getAttribute("contenteditable"),
+        labelEditable: field.querySelector(".vein-secret-label")?.getAttribute("contenteditable"),
+        leadText: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+        leadHtml: document.querySelector("#blocks .doc-lede")?.innerHTML ?? "",
+        calls: window.__secretCalls,
+      };
+    })()`);
+  const inserted = await readField();
+  const nonce1 = Buffer.from("nonce-1").toString("base64url");
+  const cipher1 = Buffer.from("cipher-s3cr3t!-1").toString("base64url");
+  assert.equal(inserted.label, "登录口令");
+  assert.deepEqual(inserted.body, {
+    v: 1,
+    id: "sec_test_1",
+    alg: "chacha20-poly1305",
+    nonce: nonce1,
+    ciphertext: cipher1,
+  });
+  assert.equal(
+    inserted.payload,
+    Buffer.from(
+      `{"v":1,"id":"sec_test_1","alg":"chacha20-poly1305","nonce":"${nonce1}","ciphertext":"${cipher1}"}`,
+    ).toString("base64url"),
+  );
+  assert.equal(inserted.markHidden, "true");
+  assert.equal(inserted.markEditable, "false");
+  assert.equal(inserted.fieldEditable, null, "the whole field must stay editable");
+  assert.equal(inserted.labelEditable, null, "the label must accept typing without leaving edit mode");
+  assert.equal(inserted.leadText, `登录口令${leadBefore.slice(selected.length)}`, "the selected source text is replaced");
+  assert.equal(inserted.leadHtml.includes("data-secret"), true);
+  assert.deepEqual(inserted.calls, [{ cmd: "secret_create", args: { display: "登录口令", plaintext: "s3cr3t!" } }]);
+  assert.equal(await evaluate(`window.__secretStore.get("sec_test_1")`), "s3cr3t!");
+  assert.equal(await evaluate(`document.getElementById("blocks").textContent.includes("s3cr3t!")`), false);
+
+  // Undoing a successful insertion removes the field visually but must never
+  // enqueue/delete its keystore entry: only an explicit remove action may.
+  await keydown(null, "z", { code: "KeyZ", ctrlKey: true });
+  await waitFor(`document.querySelectorAll("#blocks .vein-secret-field").length === 0`, {
+    label: "undo removes the inserted field",
+  });
+  assert.equal(
+    await evaluate(`window.__secretCalls.some((call) => call.cmd === "secret_remove" || call.cmd === "secret_prune")`),
+    false,
+    "undoing an insert must not prune or delete its secret entry",
+  );
+  assert.equal(await evaluate(`window.__secretStore.has("sec_test_1")`), true);
+  await keydown(null, "Z", { code: "KeyZ", ctrlKey: true, shiftKey: true });
+  await waitFor(`document.querySelector("#blocks .vein-secret-field")?.dataset.secret === ${JSON.stringify(inserted.payload)}`, {
+    label: "redo restores the inserted field",
+  });
+  assert.equal(
+    await evaluate(`window.__secretCalls.some((call) => call.cmd === "secret_remove" || call.cmd === "secret_prune")`),
+    false,
+  );
+  assert.equal(await evaluate(`document.querySelector("#blocks .vein-secret-label")?.textContent`), "登录口令");
+
+  await evaluate(`Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: async (text) => { window.__uiCopied = text; } },
+    configurable: true,
+  })`);
+  const copyMarkdown = async () => {
+    await evaluate(`window.__uiCopied = undefined`);
+    await evaluate(`document.getElementById("moreBtn").click()`);
+    await waitFor(`!document.getElementById("moreMenu")?.hidden`, { label: "more menu for Markdown copy" });
+    await evaluate(`Array.from(document.querySelectorAll("#moreMenu .menu-item")).find((el) => el.textContent.includes("复制 Markdown"))?.click()`);
+    await waitFor(`typeof window.__uiCopied === "string"`, { label: "copied Markdown" });
+    return evaluate(`window.__uiCopied`);
+  };
+  const markdown = await copyMarkdown();
+  assert.ok(markdown.includes(`[登录口令](vein-secret:${inserted.payload})`), markdown);
+  assert.equal(markdown.includes("s3cr3t!"), false, "plaintext must never enter Markdown");
+  assert.equal(markdown.includes("data-secret"), false);
+
+  // Hover toolbar only over the field and only two icon actions.
+  let fieldRect = await rect("#blocks .vein-secret-field");
+  await movePointer(fieldRect.cx, fieldRect.cy, 3);
+  await waitFor(`Boolean(document.getElementById("secretHoverBar"))`, { label: "secret hover toolbar" });
+  const hover = await evaluate(`(() => ({
+    buttons: Array.from(document.querySelectorAll("#secretHoverBar button")).map((button) => ({
+      id: button.id,
+      label: button.getAttribute("aria-label"),
+    })),
+    linkBar: Boolean(document.getElementById("linkHoverBar")),
+  }))()`);
+  assert.deepEqual(hover.buttons, [
+    { id: "secretHoverEdit", label: "编辑加密内容" },
+    { id: "secretHoverRemove", label: "移除加密" },
+  ]);
+  assert.equal(hover.linkBar, false);
+
+  const openEditFromHover = async () => {
+    const bar = await rect("#secretHoverEdit");
+    await movePointer(bar.cx, bar.cy, 3);
+    await evaluate(`window.__allowTauri = true`);
+    try {
+      await clickPoint(bar.cx, bar.cy);
+      await waitFor(`Boolean(document.getElementById("secretEditPopover"))`, { label: "secret edit popup" });
+      await waitFor(`document.getElementById("secretEditPlaintext")?.disabled === false`, { label: "decrypted secret textarea" });
+    } finally {
+      await evaluate(`window.__allowTauri = false`);
+    }
+  };
+  await openEditFromHover();
+  assert.equal(await evaluate(`document.getElementById("secretEditPlaintext").value`), "s3cr3t!");
+  assert.equal(await evaluate(`document.getElementById("secretEditTitle")?.textContent?.trim()`), "编辑加密内容");
+  assert.equal(await evaluate(`Boolean(document.getElementById("secretHoverBar"))`), false, "hover bar hides while editing");
+  assert.equal(await evaluate(`document.querySelectorAll("#secretEditPopover select, #secretEditPopover [role=combobox]").length`), 0);
+
+  await evaluate(`window.__uiCopied = undefined`);
+  await evaluate(`document.getElementById("secretEditCopy").click()`);
+  await waitFor(`window.__uiCopied === "s3cr3t!"`, { label: "copied decrypted secret" });
+  await waitFor(`document.querySelector("#secretEditCopy")?.textContent?.trim() === "已复制"`, { label: "copied state label" });
+  assert.equal(await evaluate(`document.getElementById("secretEditCopy")?.getAttribute("aria-label")`), "已复制加密内容");
+
+  // Cancel discards textarea edits and never calls updateSecret.
+  await setTextarea("#secretEditPlaintext", "discard-me");
+  await keydown(null, "Escape");
+  await waitFor(`!document.getElementById("secretEditPopover")`, { label: "edit popup closes on Esc" });
+  assert.match(await evaluate(`document.activeElement?.className ?? ""`), /\bdoc-lede\b/, "Esc restores the editor focus");
+  assert.equal(await evaluate(`window.__secretCalls.some((call) => call.cmd === "secret_update")`), false);
+  assert.equal(await evaluate(`document.querySelector("#blocks .vein-secret-field")?.dataset.secret`), inserted.payload);
+
+  // Reopen: the plaintext is decrypted again, then saved through updateSecret.
+  await movePointer(40, 700, 3);
+  await sleep(240);
+  fieldRect = await rect("#blocks .vein-secret-field");
+  await movePointer(fieldRect.cx, fieldRect.cy, 3);
+  await waitFor(`Boolean(document.getElementById("secretHoverBar"))`, { label: "secret hover toolbar reopened" });
+  await openEditFromHover();
+  assert.equal(await evaluate(`document.getElementById("secretEditPlaintext").value`), "s3cr3t!");
+  await setTextarea("#secretEditPlaintext", "new-pass-2");
+  await evaluate(`(() => {
+    window.__allowTauri = true;
+    try { document.getElementById("secretEditSave").click(); } finally { window.__allowTauri = false; }
+  })()`);
+  await waitFor(`!document.getElementById("secretEditPopover")`, { label: "edit popup closes after save" });
+  await waitFor(`document.querySelector("#blocks .vein-secret-field")?.dataset.secret !== ${JSON.stringify(inserted.payload)}`, {
+    label: "ciphertext reference updated",
+  });
+  const updated = await readField();
+  const nonce2 = Buffer.from("nonce-2").toString("base64url");
+  const cipher2 = Buffer.from("cipher-new-pass-2-2").toString("base64url");
+  assert.equal(updated.label, "登录口令", "saving re-encrypted content keeps the outer display text");
+  assert.deepEqual(updated.body, {
+    v: 1,
+    id: "sec_test_1",
+    alg: "chacha20-poly1305",
+    nonce: nonce2,
+    ciphertext: cipher2,
+  });
+  assert.equal(updated.leadText.includes("new-pass-2"), false, "plaintext never enters the editor DOM");
+  const updateCall = updated.calls.filter((call) => call.cmd === "secret_update").pop();
+  assert.equal(updateCall.args.plaintext, "new-pass-2");
+  assert.equal(updateCall.args.block.id, "sec_test_1");
+  assert.equal(updateCall.args.block.ciphertext, cipher1, "the existing ciphertext reference is sent for re-encryption");
+  assert.equal(await evaluate(`window.__secretStore.get("sec_test_1")`), "new-pass-2");
+  assert.match(await evaluate(`document.getElementById("toast")?.textContent?.trim() ?? ""`), /已保存加密内容/);
+
+  const markdownAfterUpdate = await copyMarkdown();
+  assert.ok(markdownAfterUpdate.includes(`[登录口令](vein-secret:${updated.payload})`), markdownAfterUpdate);
+  assert.equal(markdownAfterUpdate.includes("new-pass-2"), false);
+  assert.equal(markdownAfterUpdate.includes("s3cr3t!"), false);
+
+  // Read mode supports the same hover toolbar and edit popup.
+  await evaluate(`document.querySelector('.mode-btn[data-mode="read"]').click()`);
+  await waitFor(`document.querySelector(".paper")?.getAttribute("data-mode") === "read"`, { label: "read mode" });
+  await sleep(320);
+  await movePointer(40, 700, 3);
+  fieldRect = await rect("#blocks .vein-secret-field");
+  await movePointer(fieldRect.cx, fieldRect.cy, 3);
+  await waitFor(`Boolean(document.getElementById("secretHoverBar"))`, { label: "read-mode secret hover toolbar" });
+  await openEditFromHover();
+  assert.equal(await evaluate(`document.getElementById("secretEditPlaintext").value`), "new-pass-2");
+  await evaluate(`document.getElementById("secretEditCancel").click()`);
+  await waitFor(`!document.getElementById("secretEditPopover")`, { label: "read-mode edit popup closes" });
+  await evaluate(`document.querySelector('.mode-btn[data-mode="edit"]').click()`);
+  await waitFor(`document.querySelector(".paper")?.getAttribute("data-mode") === "edit"`, { label: "edit mode restored" });
+  await sleep(320);
+
+  // Clicking the outer label edits it natively: no re-encryption, payload intact.
+  await movePointer(40, 700, 3);
+  await sleep(260);
+  const labelRect = await rect("#blocks .vein-secret-label");
+  const callsBeforeLabelEdit = await evaluate(`window.__secretCalls.length`);
+  const payloadBeforeLabelEdit = await evaluate(`document.querySelector("#blocks .vein-secret-field")?.dataset.secret`);
+  await movePointer(labelRect.cx, labelRect.cy, 3);
+  await clickPoint(labelRect.cx, labelRect.cy);
+  await sleep(120);
+  await send("Input.insertText", { text: "X" });
+  await waitFor(`document.querySelector("#blocks .vein-secret-label")?.textContent.includes("X")`, { label: "outer label typed" });
+  const edited = await evaluate(`(() => ({
+    label: document.querySelector("#blocks .vein-secret-label")?.textContent,
+    payload: document.querySelector("#blocks .vein-secret-field")?.dataset.secret,
+    calls: window.__secretCalls.length,
+    fieldCount: document.querySelectorAll("#blocks .vein-secret-field").length,
+    editOpen: Boolean(document.getElementById("secretEditPopover")),
+  }))()`);
+  assert.ok(edited.label.includes("X"), edited.label);
+  assert.equal(edited.payload, payloadBeforeLabelEdit, "typing the outer label must not touch the ciphertext");
+  assert.equal(edited.calls, callsBeforeLabelEdit, "outer label typing must not decrypt or re-encrypt");
+  assert.equal(edited.fieldCount, 1);
+  assert.equal(edited.editOpen, false, "clicking the field text never opens the edit popup");
+
+  // Repeated sanitising while typing keeps the payload and writes the new
+  // label into Markdown; independent HTML export must never carry the payload.
+  const markdownAfterLabelEdit = await copyMarkdown();
+  assert.ok(
+    markdownAfterLabelEdit.includes(`[${edited.label}](vein-secret:${payloadBeforeLabelEdit})`),
+    markdownAfterLabelEdit,
+  );
+  assert.equal(markdownAfterLabelEdit.includes("data-secret"), false);
+  assert.equal(markdownAfterLabelEdit.includes("new-pass-2"), false);
+
+  await evaluate(`(() => {
+    window.__exportedBlob = null;
+    window.__originalCreateObjectURL = URL.createObjectURL;
+    window.__originalRevokeObjectURL = URL.revokeObjectURL;
+    window.__originalAnchorClick = HTMLAnchorElement.prototype.click;
+    URL.createObjectURL = (blob) => { window.__exportedBlob = blob; return "blob:vein-ui-export"; };
+    URL.revokeObjectURL = () => {};
+    HTMLAnchorElement.prototype.click = () => {};
+  })()`);
+  await evaluate(`document.getElementById("moreBtn").click()`);
+  await waitFor(`!document.getElementById("moreMenu")?.hidden`, { label: "more menu for HTML export" });
+  await evaluate(`Array.from(document.querySelectorAll("#moreMenu .menu-item")).find((el) => el.textContent.includes("导出为独立 HTML"))?.click()`);
+  await waitFor(`window.__exportedBlob instanceof Blob`, { label: "exported HTML blob" });
+  const exported = await evaluate(`window.__exportedBlob.text()`);
+  assert.ok(exported.includes(edited.label), "exported HTML keeps only the visible outer label");
+  assert.equal(exported.includes("data-secret"), false, "exported HTML drops the secret attribute");
+  assert.equal(exported.includes(payloadBeforeLabelEdit), false, "exported HTML never carries the ciphertext payload");
+  assert.equal(exported.includes("vein-secret"), false);
+  assert.equal(exported.includes("new-pass-2"), false);
+  assert.equal(exported.includes("s3cr3t!"), false);
+  await evaluate(`(() => {
+    URL.createObjectURL = window.__originalCreateObjectURL;
+    URL.revokeObjectURL = window.__originalRevokeObjectURL;
+    HTMLAnchorElement.prototype.click = window.__originalAnchorClick;
+    window.__exportedBlob = null;
+  })()`);
+
+  // Remove = unencrypt without confirmation: the field becomes plain text
+  // immediately, but the keystore entry stays pending until a successful
+  // note save confirms no persisted note references it. Demo mode never runs
+  // the backend prune.
+  await movePointer(40, 700, 3);
+  await sleep(260);
+  fieldRect = await rect("#blocks .vein-secret-field");
+  await movePointer(fieldRect.cx, fieldRect.cy, 3);
+  await waitFor(`Boolean(document.getElementById("secretHoverBar"))`, { label: "hover toolbar before remove" });
+  const removeButton = await rect("#secretHoverRemove");
+  await movePointer(removeButton.cx, removeButton.cy, 3);
+  await clickPoint(removeButton.cx, removeButton.cy);
+  await waitFor(`document.querySelectorAll("#blocks .vein-secret-field").length === 0`, { label: "field unencrypted" });
+  await waitFor(`/密钥库条目会在笔记保存后清理/.test(document.getElementById("toast")?.textContent ?? "")`, {
+    label: "deferred cleanup toast",
+  });
+  const removed = await evaluate(`(() => ({
+    text: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+    html: document.querySelector("#blocks .doc-lede")?.innerHTML ?? "",
+    fieldCount: document.querySelectorAll("#blocks .vein-secret-field").length,
+    storeHas: window.__secretStore.has("sec_test_1"),
+    storeValue: window.__secretStore.get("sec_test_1"),
+    deleteCalls: window.__secretCalls.filter((entry) => entry.cmd === "secret_remove" || entry.cmd === "secret_prune"),
+    calls: window.__secretCalls.length,
+    toast: document.getElementById("toast")?.textContent?.trim() ?? "",
+  }))()`);
+  assert.ok(removed.text.includes(edited.label), removed.text);
+  assert.equal(removed.fieldCount, 0);
+  assert.equal(removed.html.includes("data-secret"), false);
+  assert.equal(removed.storeHas, true, "a removed field must not delete its key before the note is durably saved");
+  assert.equal(removed.storeValue, "new-pass-2");
+  assert.deepEqual(removed.deleteCalls, [], "remove must not call secret_remove or secret_prune directly");
+  assert.equal(removed.calls, callsBeforeLabelEdit, "remove itself performs no secret backend call");
+  assert.match(removed.toast, /已解除加密，保留显示文本；密钥库条目会在笔记保存后清理/);
+  assert.equal(await evaluate(`Boolean(document.getElementById("secretEditPopover"))`), false);
+  assert.equal(await evaluate(`document.querySelectorAll(".app-modal-backdrop, .dialog-backdrop, .search-backdrop").length`), 0);
+  // Undo must never resurrect the removed field (history snapshots with the id
+  // were scrubbed); no backend call happens either.
+  await keydown(null, "z", { code: "KeyZ", ctrlKey: true });
+  await sleep(160);
+  const afterUndo = await evaluate(`(() => ({
+    fieldCount: document.querySelectorAll("#blocks .vein-secret-field").length,
+    html: document.querySelector("#blocks")?.innerHTML ?? "",
+    calls: window.__secretCalls.length,
+  }))()`);
+  assert.equal(afterUndo.fieldCount, 0, "undo must not restore a removed field");
+  assert.equal(afterUndo.html.includes("data-secret"), false);
+  assert.equal(afterUndo.calls, removed.calls, "undo must not call the secret backend");
+  await evaluate(`delete globalThis.isTauri; delete window.__TAURI_INTERNALS__; delete window.__allowTauri;`);
+  await assertNoRuntimeErrors();
+});
+
+test("secret field sanitising strips injected markup, protects cross-field selections and removes without immediate keystore calls", async () => {
+  await gotoFresh();
+  await enterEdit();
+  const payload = Buffer.from(
+    '{"v":1,"id":"sec_test_ui","alg":"chacha20-poly1305","nonce":"bm9uY2U","ciphertext":"Y2lwaGVy"}',
+  ).toString("base64url");
+  const injected =
+    `<span class="vein-secret-field" data-secret="${payload}" onclick="window.__secretXss = 1" contenteditable="false">` +
+    `<span class="vein-secret-mark" aria-hidden="true" contenteditable="false"><img src="data:," onclick="window.__secretXss = 2"></span>` +
+    `<b>注入</b><span class="vein-secret-label">测试<strong>字段</strong><svg><circle r="1"></circle></svg></span>` +
+    `<script>window.__secretXss = 3</script></span>`;
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .doc-lede");
+    if (!editor) throw new Error("missing lead paragraph");
+    window.__secretXss = undefined;
+    editor.innerHTML = ${JSON.stringify(`前文 ${injected} 后文`)};
+    editor.focus();
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await sleep(80);
+  const remount = async () => {
+    await evaluate(`document.querySelector('.mode-btn[data-mode="read"]').click()`);
+    await waitFor(`document.querySelector(".paper")?.getAttribute("data-mode") === "read"`, { label: "read mode for sanitize remount" });
+    await sleep(320);
+    await evaluate(`document.querySelector('.mode-btn[data-mode="edit"]').click()`);
+    await waitFor(`document.querySelector(".paper")?.getAttribute("data-mode") === "edit"`, { label: "edit mode for sanitize remount" });
+    await sleep(320);
+  };
+  const readSanitized = () =>
+    evaluate(`(() => {
+      const field = document.querySelector("#blocks .vein-secret-field");
+      return {
+        outerHTML: field?.outerHTML ?? "",
+        payload: field?.dataset.secret ?? "",
+        label: field?.querySelector(".vein-secret-label")?.textContent ?? "",
+        marks: field?.querySelectorAll(".vein-secret-mark").length ?? 0,
+        labels: field?.querySelectorAll(".vein-secret-label").length ?? 0,
+        injected: Boolean(field?.querySelector("img, svg, script, b, strong")),
+        fieldEditable: field?.getAttribute("contenteditable"),
+        fieldOnclick: field?.getAttribute("onclick"),
+        markEditable: field?.querySelector(".vein-secret-mark")?.getAttribute("contenteditable"),
+        markHidden: field?.querySelector(".vein-secret-mark")?.getAttribute("aria-hidden"),
+        leadText: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+        xss: window.__secretXss,
+      };
+    })()`);
+
+  await remount();
+  const sanitized = await readSanitized();
+  assert.equal(sanitized.payload, payload);
+  assert.equal(sanitized.label, "测试字段");
+  assert.equal(sanitized.marks, 1);
+  assert.equal(sanitized.labels, 1);
+  assert.equal(sanitized.injected, false, "injected markup inside a field must be stripped");
+  assert.equal(sanitized.fieldEditable, null, "the field wrapper must not become non-editable");
+  assert.equal(sanitized.fieldOnclick, null);
+  assert.equal(sanitized.markEditable, "false");
+  assert.equal(sanitized.markHidden, "true");
+  assert.equal(sanitized.leadText, "前文 测试字段 后文");
+  assert.equal(sanitized.xss, undefined);
+  await remount();
+  const sanitizedAgain = await readSanitized();
+  assert.equal(sanitizedAgain.outerHTML, sanitized.outerHTML, "sanitising/remounting must be idempotent");
+
+  // Visual styling comes from secrets.css: lock mark via mask, underlined text
+  // and no card background on the field.
+  const visual = await evaluate(`(() => {
+    const field = document.querySelector("#blocks .vein-secret-field");
+    const markStyle = getComputedStyle(field.querySelector(".vein-secret-mark"));
+    const labelStyle = getComputedStyle(field.querySelector(".vein-secret-label"));
+    const fieldStyle = getComputedStyle(field);
+    const mark = field.querySelector(".vein-secret-mark").getBoundingClientRect();
+    return {
+      display: fieldStyle.display,
+      background: fieldStyle.backgroundColor,
+      markMask: markStyle.maskImage || markStyle.webkitMaskImage || "",
+      markWidth: Math.round(mark.width),
+      labelUnderline: labelStyle.textDecorationLine,
+      labelCursor: labelStyle.cursor,
+    };
+  })()`);
+  assert.equal(visual.display, "inline-flex");
+  assert.equal(visual.background, "rgba(0, 0, 0, 0)");
+  assert.notEqual(visual.markMask, "none");
+  assert.ok(visual.markMask.includes("data:image/svg+xml"), visual.markMask);
+  assert.equal(visual.markWidth, 13);
+  assert.match(visual.labelUnderline, /underline/);
+  assert.equal(visual.labelCursor, "text");
+
+  // Edit in demo mode: decryptSecret rejects and the failure stays inline.
+  let fieldRect = await rect("#blocks .vein-secret-field");
+  await movePointer(fieldRect.cx, fieldRect.cy, 3);
+  await waitFor(`Boolean(document.getElementById("secretHoverBar"))`, { label: "hover toolbar for failing edit" });
+  const editButton = await rect("#secretHoverEdit");
+  await movePointer(editButton.cx, editButton.cy, 3);
+  await clickPoint(editButton.cx, editButton.cy);
+  await waitFor(`Boolean(document.getElementById("secretEditPopover"))`, { label: "edit popup in demo mode" });
+  await waitFor(`!document.getElementById("secretEditError")?.hidden`, { label: "inline decrypt error" });
+  const failedEdit = await evaluate(`(() => ({
+    error: document.getElementById("secretEditError")?.textContent?.trim(),
+    textareaDisabled: document.getElementById("secretEditPlaintext")?.disabled,
+    textareaInvalid: document.getElementById("secretEditPlaintext")?.getAttribute("aria-invalid"),
+    saveDisabled: document.getElementById("secretEditSave")?.disabled,
+    copyDisabled: document.getElementById("secretEditCopy")?.disabled,
+    saveLabel: document.getElementById("secretEditSave")?.textContent?.trim(),
+    payload: document.querySelector("#blocks .vein-secret-field")?.dataset.secret,
+    fieldCount: document.querySelectorAll("#blocks .vein-secret-field").length,
+    backdrops: document.querySelectorAll(".app-modal-backdrop, .dialog-backdrop, .search-backdrop").length,
+  }))()`);
+  assert.match(failedEdit.error, /无法解密：加密功能仅在桌面应用中可用/);
+  assert.equal(failedEdit.textareaDisabled, true);
+  assert.equal(failedEdit.textareaInvalid, "true");
+  assert.equal(failedEdit.saveDisabled, true);
+  assert.equal(failedEdit.copyDisabled, true);
+  assert.equal(failedEdit.saveLabel, "保存");
+  assert.equal(failedEdit.payload, payload, "a failed decrypt never changes the ciphertext reference");
+  assert.equal(failedEdit.fieldCount, 1);
+  assert.equal(failedEdit.backdrops, 0);
+
+  await keydown(null, "Escape");
+  await waitFor(`!document.getElementById("secretEditPopover")`, { label: "failed edit popup closes on Esc" });
+  assert.equal(await evaluate(`document.querySelector("#blocks .vein-secret-field")?.dataset.secret`), payload);
+
+  // Selections that cross the encrypted field from outside to outside must be
+  // rejected by every inline operation that would delete or rebuild the range.
+  const initialLeadText = "前文 测试字段 后文";
+  const selectAcrossField = async () => {
+    await evaluate(`(() => {
+      const editor = document.querySelector("#blocks .doc-lede");
+      editor.focus();
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    })()`);
+    const selected = await evaluate(`window.getSelection()?.toString() ?? ""`);
+    // Selection.toString() inserts visual newlines around the inline-flex
+    // field; collapse whitespace for the comparison only.
+    return selected.replace(/\s+/g, " ").trim();
+  };
+  const readProtectedField = () =>
+    evaluate(`(() => ({
+      fieldCount: document.querySelectorAll("#blocks .vein-secret-field").length,
+      payload: document.querySelector("#blocks .vein-secret-field")?.dataset.secret,
+      leadText: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+      leadHtml: document.querySelector("#blocks .doc-lede")?.innerHTML ?? "",
+    }))()`);
+  const assertFieldIntact = async (reason) => {
+    const state = await readProtectedField();
+    assert.equal(state.fieldCount, 1, reason);
+    assert.equal(state.payload, payload, reason);
+    assert.equal(state.leadText, initialLeadText, reason);
+    assert.equal(state.leadHtml.includes("<strong>"), false, reason);
+  };
+
+  assert.equal(await selectAcrossField(), initialLeadText, "the selection spans from before to after the field");
+  await evaluate(`document.querySelector('[data-tool-id="clearFormat"]').click()`);
+  await waitFor(`/加密字段内仅支持纯文本编辑/.test(document.getElementById("toast")?.textContent ?? "")`, {
+    label: "clear-format rejection toast",
+  });
+  await assertFieldIntact("clear format must not rewrite a cross-field selection");
+
+  assert.equal(await selectAcrossField(), initialLeadText);
+  await evaluate(`document.querySelector('[data-tool-id="bold"]').click()`);
+  await sleep(80);
+  await assertFieldIntact("bold must not wrap/rewrite a cross-field selection");
+
+  assert.equal(await selectAcrossField(), initialLeadText);
+  await evaluate(`document.querySelector('.editor-insert-group button[aria-label="插入链接"]')?.click()`);
+  await waitFor(`/无法插入链接/.test(document.getElementById("toast")?.textContent ?? "")`, {
+    label: "cross-field link rejection",
+  });
+  assert.equal(await evaluate(`document.getElementById("insertLinkPopover")?.hidden`), true);
+  await assertFieldIntact("inserting a link must reject a range that crosses the field");
+
+  assert.equal(await selectAcrossField(), initialLeadText);
+  await evaluate(`document.getElementById("insertSecretBtn").click()`);
+  await waitFor(`/不能在链接、行内代码或加密字段内插入加密内容/.test(document.getElementById("toast")?.textContent ?? "")`, {
+    label: "cross-field insert-secret rejection",
+  });
+  assert.equal(await evaluate(`Boolean(document.getElementById("secretInsertPopover"))`), false);
+  await assertFieldIntact("inserting a new secret must reject a range that crosses an existing field");
+
+  assert.equal(await selectAcrossField(), initialLeadText);
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .doc-lede");
+    const data = new DataTransfer();
+    data.setData("text/plain", "破坏内容");
+    const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+    editor.dispatchEvent(event);
+    return event.defaultPrevented;
+  })()`);
+  await waitFor(`/所选内容包含加密字段/.test(document.getElementById("toast")?.textContent ?? "")`, {
+    label: "cross-field paste rejection",
+  });
+  await assertFieldIntact("pasting across the field must not delete it or drop its payload");
+
+  // Pasting inside the outer label stays plain text even when it looks like
+  // Markdown or another encrypted token; line breaks fold to spaces.
+  const pasted = await evaluate(`(() => {
+    const label = document.querySelector("#blocks .vein-secret-label");
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const data = new DataTransfer();
+    data.setData("text/plain", ${JSON.stringify("**B** [假](vein-secret:bad)\n第二行")});
+    const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+    label.dispatchEvent(event);
+    return { prevented: event.defaultPrevented };
+  })()`);
+  assert.equal(pasted.prevented, true);
+  await waitFor(`document.querySelector("#blocks .vein-secret-label")?.textContent.includes("**B**")`, {
+    label: "plain-text paste inside label",
+  });
+  const afterPaste = await evaluate(`(() => {
+    const field = document.querySelector("#blocks .vein-secret-field");
+    const label = field?.querySelector(".vein-secret-label");
+    return {
+      label: label?.textContent,
+      labelHtml: label?.innerHTML ?? "",
+      labelChildren: label?.querySelectorAll("*").length ?? 0,
+      fieldCount: document.querySelectorAll("#blocks .vein-secret-field").length,
+      payload: field?.dataset.secret,
+      leadText: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+      leadHtml: document.querySelector("#blocks .doc-lede")?.innerHTML ?? "",
+    };
+  })()`);
+  assert.equal(afterPaste.label, "测试字段**B** [假](vein-secret:bad) 第二行");
+  assert.equal(afterPaste.labelChildren, 0, "pasted Markdown must not create elements inside the label");
+  assert.equal(afterPaste.labelHtml.includes("<strong>"), false);
+  assert.equal(afterPaste.labelHtml.includes("</"), false);
+  assert.equal(afterPaste.fieldCount, 1);
+  assert.equal(afterPaste.payload, payload);
+  assert.equal(afterPaste.leadText, `前文 ${afterPaste.label} 后文`);
+  assert.equal(afterPaste.leadHtml.includes("<strong>"), false);
+
+  // Remove in demo mode succeeds without any Tauri call: the field becomes its
+  // outer plain text immediately while keystore cleanup is deferred to a save.
+  await movePointer(40, 700, 3);
+  await sleep(260);
+  fieldRect = await rect("#blocks .vein-secret-field");
+  await movePointer(fieldRect.cx, fieldRect.cy, 3);
+  await waitFor(`Boolean(document.getElementById("secretHoverBar"))`, {
+    label: "hover toolbar before deferred-cleanup removal",
+  });
+  const finalRemove = await rect("#secretHoverRemove");
+  await movePointer(finalRemove.cx, finalRemove.cy, 3);
+  await clickPoint(finalRemove.cx, finalRemove.cy);
+  await waitFor(`document.querySelectorAll("#blocks .vein-secret-field").length === 0`, {
+    label: "unencrypted field becomes plain text",
+  });
+  await waitFor(`/密钥库条目会在笔记保存后清理/.test(document.getElementById("toast")?.textContent ?? "")`, {
+    label: "deferred cleanup toast",
+  });
+  const removed = await evaluate(`(() => ({
+    fieldCount: document.querySelectorAll("#blocks .vein-secret-field").length,
+    payloadAttrs: document.querySelector("#blocks")?.innerHTML.includes("data-secret") ?? false,
+    leadText: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+    toast: document.getElementById("toast")?.textContent?.trim() ?? "",
+    editOpen: Boolean(document.getElementById("secretEditPopover")),
+    backdrops: document.querySelectorAll(".app-modal-backdrop, .dialog-backdrop, .search-backdrop").length,
+  }))()`);
+  assert.equal(removed.fieldCount, 0);
+  assert.equal(removed.payloadAttrs, false);
+  assert.equal(removed.leadText, `前文 ${afterPaste.label} 后文`);
+  assert.match(removed.toast, /已解除加密，保留显示文本；密钥库条目会在笔记保存后清理/);
+  assert.equal(removed.editOpen, false);
+  assert.equal(removed.backdrops, 0);
+  await assertNoRuntimeErrors();
+});
+
+test("pasting a secret Markdown token renders an editable field, while token-shaped code stays literal", async () => {
+  const payload = Buffer.from(
+    '{"v":1,"id":"sec_paste_01","alg":"chacha20-poly1305","nonce":"bm9uY2U","ciphertext":"Y2lwaGVy"}',
+  ).toString("base64url");
+  const token = `[粘贴字段](vein-secret:${payload})`;
+  const pasteInto = async (selector, text) => {
+    const prevented = await evaluate(`(() => {
+      const editor = document.querySelector(${JSON.stringify(selector)});
+      if (!editor) throw new Error("missing editor ${selector}");
+      editor.focus();
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const data = new DataTransfer();
+      data.setData("text/plain", ${JSON.stringify(text)});
+      const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+      editor.dispatchEvent(event);
+      return event.defaultPrevented;
+    })()`);
+    await sleep(60);
+    return prevented;
+  };
+
+  await gotoFresh();
+  await enterEdit();
+  assert.equal(await pasteInto("#blocks .block-p", token), true);
+  await waitFor(`Boolean(document.querySelector("#blocks .block-p .vein-secret-field"))`, {
+    label: "field rendered from pasted Markdown token",
+  });
+  const pastedField = await evaluate(`(() => {
+    const field = document.querySelector("#blocks .block-p .vein-secret-field");
+    return {
+      tag: field?.tagName,
+      label: field?.querySelector(".vein-secret-label")?.textContent,
+      payload: field?.dataset.secret,
+      marks: field?.querySelectorAll(".vein-secret-mark").length ?? 0,
+      fieldEditable: field?.getAttribute("contenteditable"),
+      markEditable: field?.querySelector(".vein-secret-mark")?.getAttribute("contenteditable"),
+    };
+  })()`);
+  assert.equal(pastedField.tag, "SPAN");
+  assert.equal(pastedField.label, "粘贴字段");
+  assert.equal(pastedField.payload, payload);
+  assert.equal(pastedField.marks, 1);
+  assert.equal(pastedField.fieldEditable, null);
+  assert.equal(pastedField.markEditable, "false");
+
+  await evaluate(`Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: async (text) => { window.__uiCopied = text; } },
+    configurable: true,
+  })`);
+  await evaluate(`window.__uiCopied = undefined`);
+  await evaluate(`document.getElementById("moreBtn").click()`);
+  await waitFor(`!document.getElementById("moreMenu")?.hidden`, { label: "more menu for pasted-field Markdown" });
+  await evaluate(`Array.from(document.querySelectorAll("#moreMenu .menu-item")).find((el) => el.textContent.includes("复制 Markdown"))?.click()`);
+  await waitFor(`typeof window.__uiCopied === "string"`, { label: "copied Markdown after token paste" });
+  const markdown = await evaluate(`window.__uiCopied`);
+  assert.ok(markdown.includes(token), markdown);
+  assert.equal(markdown.includes("data-secret"), false);
+  await assertNoRuntimeErrors();
+
+  // A token inside inline code must stay literal code text, not a field.
+  await gotoFresh();
+  await enterEdit();
+  const codeText = `\`[唯一字段](vein-secret:${payload})\``;
+  assert.equal(await pasteInto("#blocks .block-p", codeText), true);
+  await waitFor(
+    `Array.from(document.querySelectorAll("#blocks .block-p code.inline-code")).some((code) => code.textContent.includes("唯一字段"))`,
+    { label: "inline code with literal secret token" },
+  );
+  const codeState = await evaluate(`(() => ({
+    fieldCount: document.querySelectorAll("#blocks .vein-secret-field").length,
+    codeText: Array.from(document.querySelectorAll("#blocks .block-p code.inline-code")).find((code) => code.textContent.includes("唯一字段"))?.textContent,
+  }))()`);
+  assert.equal(codeState.fieldCount, 0, "a token-shaped string in inline code must not become a field");
+  assert.equal(codeState.codeText, `[唯一字段](vein-secret:${payload})`);
+  await assertNoRuntimeErrors();
+});
+
+test("empty display labels load, survive sanitising/remount and stay empty Markdown fields", async () => {
+  const payload = Buffer.from(
+    '{"v":1,"id":"sec_empty_01","alg":"chacha20-poly1305","nonce":"bm9uY2U","ciphertext":"Y2lwaGVy"}',
+  ).toString("base64url");
+  const pasteInto = async (selector, text) => {
+    const prevented = await evaluate(`(() => {
+      const editor = document.querySelector(${JSON.stringify(selector)});
+      if (!editor) throw new Error("missing editor ${selector}");
+      editor.focus();
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const data = new DataTransfer();
+      data.setData("text/plain", ${JSON.stringify(text)});
+      const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+      editor.dispatchEvent(event);
+      return event.defaultPrevented;
+    })()`);
+    await sleep(60);
+    return prevented;
+  };
+  const installClipboard = async () => {
+    await evaluate(`Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (text) => { window.__uiCopied = text; } },
+      configurable: true,
+    })`);
+  };
+  const copyMarkdown = async () => {
+    await evaluate(`window.__uiCopied = undefined`);
+    await evaluate(`document.getElementById("moreBtn").click()`);
+    await waitFor(`!document.getElementById("moreMenu")?.hidden`, { label: "more menu for empty-label Markdown" });
+    await evaluate(`Array.from(document.querySelectorAll("#moreMenu .menu-item")).find((el) => el.textContent.includes("复制 Markdown"))?.click()`);
+    await waitFor(`typeof window.__uiCopied === "string"`, { label: "copied empty-label Markdown" });
+    return evaluate(`window.__uiCopied`);
+  };
+  const remount = async () => {
+    await evaluate(`document.querySelector('.mode-btn[data-mode="read"]').click()`);
+    await waitFor(`document.querySelector(".paper")?.getAttribute("data-mode") === "read"`, { label: "read mode for empty-label remount" });
+    await sleep(320);
+    await evaluate(`document.querySelector('.mode-btn[data-mode="edit"]').click()`);
+    await waitFor(`document.querySelector(".paper")?.getAttribute("data-mode") === "edit"`, { label: "edit mode for empty-label remount" });
+    await sleep(320);
+  };
+  const readEmptyField = () =>
+    evaluate(`(() => {
+      const fields = document.querySelectorAll("#blocks .block-p .vein-secret-field");
+      const field = fields[0];
+      const label = field?.querySelector(".vein-secret-label");
+      return {
+        fieldCount: fields.length,
+        label: label?.textContent,
+        payload: field?.dataset.secret,
+        labelChildren: label?.querySelectorAll("*").length ?? 0,
+        labelDisplay: label ? getComputedStyle(label).display : "",
+        labelWidth: Math.round(label?.getBoundingClientRect().width ?? 0),
+        placeholder: label ? getComputedStyle(label, "::before").content : "",
+        fieldWidth: Math.round(field?.getBoundingClientRect().width ?? 0),
+        text: field?.parentElement?.textContent ?? "",
+        html: field?.parentElement?.innerHTML ?? "",
+      };
+    })()`);
+
+  await gotoFresh();
+  await enterEdit();
+  await installClipboard();
+  assert.equal(await pasteInto("#blocks .block-p", `[](vein-secret:${payload})`), true);
+  await waitFor(`Boolean(document.querySelector("#blocks .block-p .vein-secret-field"))`, {
+    label: "empty-label token renders as a field",
+  });
+  let empty = await readEmptyField();
+  assert.equal(empty.fieldCount, 1);
+  assert.equal(empty.label, "");
+  assert.equal(empty.payload, payload);
+  assert.equal(empty.labelChildren, 0);
+  assert.ok(empty.labelDisplay !== "inline", "the empty label must not collapse as an inline box");
+  assert.ok(empty.labelWidth > 0, "empty label keeps a clickable placeholder area");
+  assert.ok(empty.placeholder.includes("加密内容"), empty.placeholder);
+  assert.ok(empty.fieldWidth > 0, "empty-label field keeps a clickable lock/label area");
+  assert.equal(empty.html.includes("data-secret"), true);
+  let markdown = await copyMarkdown();
+  assert.ok(markdown.includes(`[](vein-secret:${payload})`), markdown);
+  await remount();
+  empty = await readEmptyField();
+  assert.equal(empty.fieldCount, 1, "sanitising/remounting must not discard an empty-label field");
+  assert.equal(empty.label, "");
+  assert.equal(empty.payload, payload);
+  const beforeSecondRemount = empty.html;
+  await remount();
+  assert.equal((await readEmptyField()).html, beforeSecondRemount, "empty-label field rebuild must be idempotent");
+
+  // The empty label keeps a clickable placeholder area; typing into it gives
+  // the field a new outer label without touching its ciphertext reference.
+  const emptyLabelRect = await rect("#blocks .block-p .vein-secret-label");
+  await movePointer(emptyLabelRect.cx, emptyLabelRect.cy, 2);
+  await clickPoint(emptyLabelRect.cx, emptyLabelRect.cy);
+  await send("Input.insertText", { text: "补回文案" });
+  await waitFor(`document.querySelector("#blocks .block-p .vein-secret-label")?.textContent.includes("补回文案")`, {
+    label: "typing into an empty-label field",
+  });
+  const retyped = await readEmptyField();
+  assert.equal(retyped.label, "补回文案");
+  assert.equal(retyped.payload, payload);
+
+  // Clearing an existing outer label stays a field and serialises as `[](...)`.
+  await gotoFresh();
+  await enterEdit();
+  await installClipboard();
+  assert.equal(await pasteInto("#blocks .block-p", `[将被清空](vein-secret:${payload})`), true);
+  await waitFor(`document.querySelector("#blocks .block-p .vein-secret-label")?.textContent === "将被清空"`, {
+    label: "labelled field before clearing",
+  });
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .block-p");
+    const label = editor.querySelector(".vein-secret-label");
+    label.textContent = "";
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await sleep(80);
+  await remount();
+  const cleared = await readEmptyField();
+  assert.equal(cleared.fieldCount, 1, "clearing the outer label must not destroy the encrypted field");
+  assert.equal(cleared.label, "");
+  assert.equal(cleared.payload, payload);
+  assert.equal(cleared.text.includes("将被清空"), false);
+  markdown = await copyMarkdown();
+  assert.ok(markdown.includes(`[](vein-secret:${payload})`), markdown);
+  assert.equal(markdown.includes("将被清空"), false);
+  await assertNoRuntimeErrors();
+});
+
+test("Markdown serialization guards a field after odd trailing backslashes without leaking its payload", async () => {
+  await gotoFresh();
+  await enterEdit();
+  const payload = Buffer.from(
+    '{"v":1,"id":"sec_bs_01","alg":"chacha20-poly1305","nonce":"bm9uY2U","ciphertext":"Y2lwaGVy"}',
+  ).toString("base64url");
+  const fieldHtml =
+    `<span class="vein-secret-field" data-secret="${payload}">` +
+    `<span class="vein-secret-mark" aria-hidden="true" contenteditable="false"></span>` +
+    `<span class="vein-secret-label">转义字段</span></span>`;
+  const token = `[转义字段](vein-secret:${payload})`;
+  await evaluate(`Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: async (text) => { window.__uiCopied = text; } },
+    configurable: true,
+  })`);
+  const copyMarkdown = async () => {
+    await evaluate(`window.__uiCopied = undefined`);
+    await evaluate(`document.getElementById("moreBtn").click()`);
+    await waitFor(`!document.getElementById("moreMenu")?.hidden`, { label: "more menu for backslash Markdown" });
+    await evaluate(`Array.from(document.querySelectorAll("#moreMenu .menu-item")).find((el) => el.textContent.includes("复制 Markdown"))?.click()`);
+    await waitFor(`typeof window.__uiCopied === "string"`, { label: "copied backslash Markdown" });
+    return evaluate(`window.__uiCopied`);
+  };
+  for (const count of [1, 2, 3, 4]) {
+    await evaluate(`(() => {
+      const editor = document.querySelector("#blocks .block-p");
+      editor.innerHTML = ${JSON.stringify(`前文${"\\".repeat(count)}${fieldHtml}`)};
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await sleep(60);
+    const markdown = await copyMarkdown();
+    const line = markdown.split("\n").find((entry) => entry.includes("转义字段"));
+    const guardedSlashes = count % 2 === 1 ? count + 1 : count;
+    assert.equal(line, `前文${"\\".repeat(guardedSlashes)}${token}`, `trailing backslashes=${count}: ${markdown}`);
+    // The payload exists only inside the recognized field token, never as
+    // text escaped out of the token by the preceding backslashes.
+    assert.equal(line.split(payload).length - 1, 1);
+  }
+  await assertNoRuntimeErrors();
+});
+
+test("desktop HTML export masks ciphertext in headings, table cells, inline code and code fences", async () => {
+  await gotoFresh();
+  await enterEdit();
+  const payload = Buffer.from(
+    '{"v":1,"id":"sec_export_01","alg":"chacha20-poly1305","nonce":"bm9uY2U","ciphertext":"Y2lwaGVy"}',
+  ).toString("base64url");
+  const tokens = {
+    heading: `[标题显示](vein-secret:${payload})`,
+    table: `[单元格显示](vein-secret:${payload})`,
+    inlineCode: `[代码显示](vein-secret:${payload})`,
+    codeBlock: `[代码块显示](vein-secret:${payload})`,
+    real: `[真实字段](vein-secret:${payload})`,
+  };
+  const markdown = [
+    `## 普通标题与 ${tokens.heading}`,
+    "",
+    "| 普通列 | 加密列 |",
+    "| --- | --- |",
+    `| 普通数据 ${tokens.table} | 值 |`,
+    "",
+    `行内代码 \`${tokens.inlineCode}\` 与真实字段 ${tokens.real} 后文`,
+    "",
+    "```markdown",
+    `示例 ${tokens.codeBlock} 结束`,
+    "```",
+    "",
+    "```vein-secret",
+    '{"v":1,"id":"sec_legacy","alg":"chacha20-poly1305","nonce":"bm9uY2U","ciphertext":"LEAKME-legacy"}',
+    "```",
+    "",
+    "```rust",
+    'fn main() { println!("普通代码"); }',
+    "```",
+  ].join("\n");
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .block-p");
+    if (!editor) throw new Error("missing paragraph");
+    editor.focus();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const data = new DataTransfer();
+    data.setData("text/plain", ${JSON.stringify(markdown)});
+    const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+    editor.dispatchEvent(event);
+  })()`);
+  await waitFor(
+    `Array.from(document.querySelectorAll("#blocks h2")).some((el) => el.textContent.includes("普通标题与")) && Array.from(document.querySelectorAll("#blocks table th")).some((el) => el.textContent.includes("加密列")) && Array.from(document.querySelectorAll("#blocks .block-code")).some((el) => el.textContent.includes("普通代码")) && Array.from(document.querySelectorAll("#blocks .block-code")).some((el) => el.textContent.includes("sec_legacy"))`,
+    { label: "pasted export fixture blocks" },
+  );
+  assert.equal(
+    await evaluate(`document.querySelectorAll("#blocks .vein-secret-field .vein-secret-label").length`),
+    1,
+    "only the real paragraph field outside inline code becomes an editable field",
+  );
+  assert.equal(await evaluate(`document.querySelector("#blocks .vein-secret-label")?.textContent`), "真实字段");
+  // A raw token in the note title is also unrendered source text and must be
+  // masked in both <title> and the visible <h1>.
+  await evaluate(`(() => {
+    const title = document.querySelector(".doc-title");
+    if (!title) throw new Error("missing title");
+    title.textContent = ${JSON.stringify(`导出标题 ${tokens.heading}`)};
+  })()`);
+
+  await evaluate(`(() => {
+    window.__exportedBlob = null;
+    window.__originalCreateObjectURL = URL.createObjectURL;
+    window.__originalRevokeObjectURL = URL.revokeObjectURL;
+    window.__originalAnchorClick = HTMLAnchorElement.prototype.click;
+    URL.createObjectURL = (blob) => { window.__exportedBlob = blob; return "blob:vein-ui-export"; };
+    URL.revokeObjectURL = () => {};
+    HTMLAnchorElement.prototype.click = () => {};
+  })()`);
+  await evaluate(`document.getElementById("moreBtn").click()`);
+  await waitFor(`!document.getElementById("moreMenu")?.hidden`, { label: "more menu for masked export" });
+  await evaluate(`Array.from(document.querySelectorAll("#moreMenu .menu-item")).find((el) => el.textContent.includes("导出为独立 HTML"))?.click()`);
+  await waitFor(`window.__exportedBlob instanceof Blob`, { label: "masked export HTML blob" });
+  const exported = await evaluate(`window.__exportedBlob.text()`);
+
+  // Heading, table and inline-code examples keep only their display text.
+  assert.ok(exported.includes("<title>导出标题 标题显示</title>"), exported);
+  assert.ok(exported.includes("<h1>导出标题 标题显示</h1>"), exported);
+  assert.ok(exported.includes("<h2>普通标题与 标题显示</h2>"), exported);
+  assert.ok(exported.includes("<th>普通列</th><th>加密列</th>"), exported);
+  assert.ok(exported.includes("<td>普通数据 单元格显示</td><td>值</td>"), exported);
+  assert.ok(exported.includes('<code class="inline-code">代码显示</code>'), exported);
+  assert.ok(exported.includes("行内代码 ") && exported.includes("与真实字段 真实字段 后文"), exported);
+  // Regular markdown code masks the inline-token example; the legacy secret
+  // fence is a placeholder; ordinary code keeps its text and escaping.
+  assert.ok(exported.includes('<pre><code class="language-markdown">示例 代码块显示 结束</code></pre>'), exported);
+  assert.ok(
+    exported.includes('<p class="secret-placeholder">此处原有一块加密内容，独立 HTML 导出不包含密文。</p>'),
+    exported,
+  );
+  assert.ok(
+    exported.includes('<pre><code class="language-rust">fn main() { println!(&quot;普通代码&quot;); }</code></pre>'),
+    exported,
+  );
+  assert.equal(exported.includes("](vein-secret:"), false);
+  assert.equal(exported.includes("vein-secret:"), false);
+  assert.equal(exported.includes(payload), false, "the inline token payload must never be exported");
+  assert.equal(exported.includes("LEAKME-legacy"), false, "the legacy fence body must never be exported");
+  await evaluate(`(() => {
+    URL.createObjectURL = window.__originalCreateObjectURL;
+    URL.revokeObjectURL = window.__originalRevokeObjectURL;
+    HTMLAnchorElement.prototype.click = window.__originalAnchorClick;
+    window.__exportedBlob = null;
+  })()`);
+  await assertNoRuntimeErrors();
+});
+
+test("multi-backtick and multiline code spans keep tokens literal while real fields still render", async () => {
+  await gotoFresh();
+  await enterEdit();
+  const payload = Buffer.from(
+    '{"v":1,"id":"sec_span_01","alg":"chacha20-poly1305","nonce":"bm9uY2U","ciphertext":"Y2lwaGVy"}',
+  ).toString("base64url");
+  const example = `[示例](vein-secret:${payload})`;
+  const field = (label) => `[${label}](vein-secret:${payload})`;
+  const markdown = [
+    "``跨行 `示例` " + example,
+    "仍为代码`` 后文 " + field("真实"),
+    "",
+    "前文 ``内含 ` 单反引号与 " + example + " 后`` " + field("多行字段"),
+    "",
+    "未闭合 ` 之后 " + field("未闭合后字段"),
+    "",
+    "转义反引号 \\` 之后 " + field("转义反引号后"),
+    "",
+    "普通第一行 " + field("多行真一"),
+    "普通第二行 " + field("多行真二"),
+    "",
+    "> 引用 ``跨行 " + example,
+    "> 仍为代码`` 后文 " + field("引用字段"),
+  ].join("\n");
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .block-p");
+    if (!editor) throw new Error("missing paragraph");
+    editor.focus();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const data = new DataTransfer();
+    data.setData("text/plain", ${JSON.stringify(markdown)});
+    const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+    editor.dispatchEvent(event);
+  })()`);
+  await waitFor(
+    `Array.from(document.querySelectorAll("#blocks .vein-secret-field .vein-secret-label")).map((el) => el.textContent).join("|") === ${JSON.stringify(
+      ["真实", "多行字段", "未闭合后字段", "转义反引号后", "多行真一", "多行真二", "引用字段"].join("|"),
+    )}`,
+    { label: "seven real fields rendered from multiline markdown" },
+  );
+  const labels = await evaluate(
+    `Array.from(document.querySelectorAll("#blocks .vein-secret-field .vein-secret-label")).map((el) => el.textContent)`,
+  );
+  assert.deepEqual(labels, ["真实", "多行字段", "未闭合后字段", "转义反引号后", "多行真一", "多行真二", "引用字段"]);
+  assert.equal(labels.includes("示例"), false, "tokens inside code spans must not become fields");
+
+  const codeTexts = await evaluate(
+    `Array.from(document.querySelectorAll("#blocks code.inline-code")).map((el) => el.textContent)`,
+  );
+  assert.ok(
+    codeTexts.includes(`跨行 \`示例\` ${example} 仍为代码`),
+    `multiline double-backtick span must stay literal code: ${JSON.stringify(codeTexts)}`,
+  );
+  assert.ok(codeTexts.includes(`内含 \` 单反引号与 ${example} 后`), JSON.stringify(codeTexts));
+  assert.ok(codeTexts.includes(`跨行 ${example} 仍为代码`), JSON.stringify(codeTexts));
+  assert.equal(
+    codeTexts.some((text) => text.includes("未闭合") || text.includes("转义反引号")),
+    false,
+    "an unmatched or escaped backtick opener is literal, not a code span",
+  );
+
+  const layout = await evaluate(`(() => {
+    const states = {};
+    const forLabel = (text) => Array.from(document.querySelectorAll("#blocks .vein-secret-label")).find((el) => el.textContent === text);
+    const p1 = forLabel("真实")?.closest(".block-p, .doc-lede");
+    states.firstCodeParagraphHtml = p1?.innerHTML ?? "";
+    const p2 = forLabel("多行字段")?.closest(".block-p, .doc-lede");
+    states.multiTickParagraphHtml = p2?.innerHTML ?? "";
+    const p3 = forLabel("未闭合后字段")?.closest(".block-p, .doc-lede");
+    states.unmatchedText = p3?.textContent ?? "";
+    const p4 = forLabel("转义反引号后")?.closest(".block-p, .doc-lede");
+    states.escapedText = p4?.textContent ?? "";
+    const p5 = forLabel("多行真一")?.closest(".block-p, .doc-lede");
+    states.plainMultilineHtml = p5?.innerHTML ?? "";
+    states.plainMultilineText = p5?.textContent ?? "";
+    const quote = forLabel("引用字段")?.closest(".block-quote");
+    states.quoteHtml = quote?.innerHTML ?? "";
+    states.quoteText = quote?.textContent ?? "";
+    return states;
+  })()`);
+  assert.ok(layout.firstCodeParagraphHtml.includes('<code class="inline-code">'), JSON.stringify(layout));
+  assert.equal(
+    layout.firstCodeParagraphHtml.includes("<br>"),
+    false,
+    "the line break inside the code span becomes a space, not a <br>",
+  );
+  assert.ok(layout.multiTickParagraphHtml.includes(`内含 \` 单反引号`), layout.multiTickParagraphHtml);
+  assert.ok(layout.unmatchedText.includes("未闭合 ` 之后 未闭合后字段"), layout.unmatchedText);
+  assert.ok(layout.escapedText.includes("转义反引号 \\` 之后 转义反引号后"), layout.escapedText);
+  assert.ok(layout.plainMultilineHtml.includes("<br>"), "ordinary multi-line paragraphs keep their <br>");
+  assert.ok(layout.plainMultilineText.includes("多行真一") && layout.plainMultilineText.includes("多行真二"));
+  assert.ok(layout.quoteHtml.includes('<code class="inline-code">'), layout.quoteHtml);
+  assert.equal(layout.quoteHtml.includes("<br>"), false, "the multiline code span inside a quote consumes the line break");
+  assert.ok(layout.quoteText.includes("引用字段"));
+
+  // Serialization with the new scanner keeps multi-backtick code spans intact
+  // (including inner backticks and the literal token), and emits real fields
+  // only outside code spans.
+  await evaluate(`Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: async (text) => { window.__uiCopied = text; } },
+    configurable: true,
+  })`);
+  await evaluate(`window.__uiCopied = undefined`);
+  await evaluate(`document.getElementById("moreBtn").click()`);
+  await waitFor(`!document.getElementById("moreMenu")?.hidden`, { label: "more menu for code-span Markdown" });
+  await evaluate(`Array.from(document.querySelectorAll("#moreMenu .menu-item")).find((el) => el.textContent.includes("复制 Markdown"))?.click()`);
+  await waitFor(`typeof window.__uiCopied === "string"`, { label: "copied code-span Markdown" });
+  const serializedMarkdown = await evaluate(`window.__uiCopied`);
+  const firstLine = serializedMarkdown.split("\n").find((line) => line.includes(`[真实](vein-secret:${payload})`));
+  assert.equal(
+    firstLine,
+    `\`\`跨行 \`示例\` ${example} 仍为代码\`\` 后文 [真实](vein-secret:${payload})`,
+    serializedMarkdown,
+  );
+  const multiLine = serializedMarkdown.split("\n").find((line) => line.includes(`[多行字段](vein-secret:${payload})`));
+  assert.equal(
+    multiLine,
+    `前文 \`\`内含 \` 单反引号与 ${example} 后\`\` [多行字段](vein-secret:${payload})`,
+    serializedMarkdown,
+  );
+  await assertNoRuntimeErrors();
+});
+
+test("display labels enforce 160 code points and single-line controls in insert and direct edits", async () => {
+  await gotoFresh();
+  await enterEdit();
+  const selected = await selectLeadPrefix(4);
+  assert.ok(selected.length > 0);
+  const lock = await rect("#insertSecretBtn");
+  await movePointer(lock.cx, lock.cy, 2);
+  await clickPoint(lock.cx, lock.cy);
+  await waitFor(`Boolean(document.getElementById("secretInsertPopover"))`, { label: "insert popup for label limits" });
+  assert.equal(await evaluate(`document.getElementById("secretInsertDisplay")?.maxLength`), 160);
+  // Simulate a programmatic overlong value past the input's maxLength guard;
+  // the submit validation must still reject it (before trim and before API).
+  await evaluate(`document.getElementById("secretInsertDisplay")?.removeAttribute("maxlength")`);
+  const overlong = "A".repeat(161);
+  await setInput("#secretInsertDisplay", overlong);
+  await setTextarea("#secretInsertPlaintext", "内容");
+  await evaluate(`document.getElementById("secretInsertConfirm").click()`);
+  await waitFor(`!document.getElementById("secretInsertError")?.hidden`, { label: "overlong display error" });
+  const formState = await evaluate(`(() => ({
+    error: document.getElementById("secretInsertError")?.textContent?.trim(),
+    fieldCount: document.querySelectorAll("#blocks .vein-secret-field").length,
+    popupOpen: Boolean(document.getElementById("secretInsertPopover")),
+    displayLength: Array.from(document.getElementById("secretInsertDisplay")?.value ?? "").length,
+    disabled: document.getElementById("secretInsertConfirm")?.disabled,
+  }))()`);
+  assert.match(formState.error, /显示文本最多 160 个字符/);
+  assert.equal(formState.fieldCount, 0);
+  assert.equal(formState.popupOpen, true);
+  assert.equal(formState.displayLength, 161, "the validation sees the untrimmed raw value");
+  assert.equal(formState.disabled, false);
+
+  await gotoFresh();
+  await enterEdit();
+  const payload = Buffer.from(
+    '{"v":1,"id":"sec_limit_01","alg":"chacha20-poly1305","nonce":"bm9uY2U","ciphertext":"Y2lwaGVy"}',
+  ).toString("base64url");
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .block-p");
+    editor.focus();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const data = new DataTransfer();
+    data.setData("text/plain", ${JSON.stringify(`[初始](vein-secret:${payload})`)});
+    const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+    editor.dispatchEvent(event);
+  })()`);
+  await waitFor(`Boolean(document.querySelector("#blocks .block-p .vein-secret-field"))`, {
+    label: "field for label-limit editing",
+  });
+  await evaluate(`Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: async (text) => { window.__uiCopied = text; } },
+    configurable: true,
+  })`);
+  const copyMarkdown = async () => {
+    await evaluate(`window.__uiCopied = undefined`);
+    await evaluate(`document.getElementById("moreBtn").click()`);
+    await waitFor(`!document.getElementById("moreMenu")?.hidden`, { label: "more menu for label-limit Markdown" });
+    await evaluate(`Array.from(document.querySelectorAll("#moreMenu .menu-item")).find((el) => el.textContent.includes("复制 Markdown"))?.click()`);
+    await waitFor(`typeof window.__uiCopied === "string"`, { label: "copied label-limit Markdown" });
+    return evaluate(`window.__uiCopied`);
+  };
+  const remount = async () => {
+    await evaluate(`document.querySelector('.mode-btn[data-mode="read"]').click()`);
+    await waitFor(`document.querySelector(".paper")?.getAttribute("data-mode") === "read"`, { label: "read mode for label-limit remount" });
+    await sleep(320);
+    await evaluate(`document.querySelector('.mode-btn[data-mode="edit"]').click()`);
+    await waitFor(`document.querySelector(".paper")?.getAttribute("data-mode") === "edit"`, { label: "edit mode for label-limit remount" });
+    await sleep(320);
+  };
+  const readLabel = () =>
+    evaluate(`(() => {
+      const field = document.querySelector("#blocks .block-p .vein-secret-field");
+      const label = field?.querySelector(".vein-secret-label");
+      return {
+        text: label?.textContent ?? "",
+        codePoints: Array.from(label?.textContent ?? "").length,
+        payload: field?.dataset.secret,
+        fieldCount: document.querySelectorAll("#blocks .vein-secret-field").length,
+      };
+    })()`);
+
+  // Simulated direct input with 161 characters: the input fallback truncates
+  // to 160, keeps the payload, and shows the visible limit toast.
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .block-p");
+    const label = editor.querySelector(".vein-secret-label");
+    label.textContent = "A".repeat(161);
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await waitFor(`Array.from(document.querySelector("#blocks .vein-secret-label")?.textContent ?? "").length === 160`, {
+    label: "outer label truncated to 160",
+  });
+  await waitFor(`/显示文本最多 160 个字符/.test(document.getElementById("toast")?.textContent ?? "")`, {
+    label: "label limit toast",
+  });
+  let labelState = await readLabel();
+  assert.equal(labelState.text, "A".repeat(160));
+  assert.equal(labelState.codePoints, 160);
+  assert.equal(labelState.payload, payload);
+  assert.equal(labelState.fieldCount, 1);
+  await remount();
+  labelState = await readLabel();
+  assert.equal(labelState.text, "A".repeat(160), "reload/remount must keep the defensive truncation");
+  assert.equal(labelState.payload, payload, "truncating a label must never drop the ciphertext reference");
+  let markdown = await copyMarkdown();
+  assert.ok(markdown.includes(`[${"A".repeat(160)}](vein-secret:${payload})`), markdown);
+  assert.equal(markdown.includes("A".repeat(161)), false);
+
+  // Typing one more character at the 160 limit is blocked/folded by the
+  // beforeinput guard (or the input fallback) and stays serializable.
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .block-p");
+    editor.focus();
+    const label = editor.querySelector(".vein-secret-label");
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await send("Input.insertText", { text: "X" });
+  await sleep(160);
+  labelState = await readLabel();
+  assert.equal(labelState.codePoints, 160, "a 161st character must not remain in the label");
+  assert.equal(labelState.text, "A".repeat(160));
+  assert.equal(labelState.payload, payload);
+
+  // Controls, line breaks and Unicode line separators fold to spaces; the
+  // field and payload survive input, remount and Markdown round-trip.
+  const controlLabel = "前\u0007中\u2028后\n尾";
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .block-p");
+    const label = editor.querySelector(".vein-secret-label");
+    label.textContent = ${JSON.stringify(controlLabel)};
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await waitFor(`document.querySelector("#blocks .vein-secret-label")?.textContent === "前 中 后 尾"`, {
+    label: "control characters folded to spaces",
+  });
+  labelState = await readLabel();
+  assert.equal(labelState.text, "前 中 后 尾");
+  assert.equal(labelState.payload, payload);
+  await remount();
+  labelState = await readLabel();
+  assert.equal(labelState.text, "前 中 后 尾");
+  assert.equal(labelState.payload, payload);
+  assert.equal(labelState.fieldCount, 1);
+  markdown = await copyMarkdown();
+  assert.ok(markdown.includes(`[前 中 后 尾](vein-secret:${payload})`), markdown);
+  assert.equal(/[\u0007\u2028]/.test(markdown), false);
+  await assertNoRuntimeErrors();
+});
+
+test("the insert-secret lock follows the toolbar overflow and opens the anchored popup from the more menu", async () => {
+  await gotoFresh();
+  await enterEdit();
+  const selected = await selectLeadPrefix(4);
+  await evaluate(`(() => {
+    const toolbar = document.getElementById("editorToolbar");
+    toolbar.style.flex = "0 0 360px";
+    toolbar.style.width = "360px";
+    window.dispatchEvent(new Event("resize"));
+  })()`);
+  await waitFor(
+    `Boolean(document.getElementById("toolbarOverflowBtn")) && !document.getElementById("insertSecretBtn")`,
+    { label: "secret lock moved into toolbar overflow" },
+  );
+  const overflowButton = await rect("#toolbarOverflowBtn");
+  await movePointer(overflowButton.cx, overflowButton.cy, 2);
+  await clickPoint(overflowButton.cx, overflowButton.cy);
+  await waitFor(
+    `!document.getElementById("toolbarMoreMenu")?.hidden && Boolean(document.getElementById("insertSecretOverflowBtn"))`,
+    { label: "overflow menu exposes the secret lock" },
+  );
+  assert.equal(
+    await evaluate(`document.getElementById("insertSecretOverflowBtn")?.getAttribute("aria-label")`),
+    "插入加密内容",
+  );
+  const overflowSecret = await rect("#insertSecretOverflowBtn");
+  await movePointer(overflowSecret.cx, overflowSecret.cy, 3);
+  await clickPoint(overflowSecret.cx, overflowSecret.cy);
+  await waitFor(`Boolean(document.getElementById("secretInsertPopover"))`, {
+    label: "insert popup opened from overflow menu",
+  });
+  assert.equal(
+    await evaluate(`document.getElementById("secretInsertDisplay")?.value`),
+    selected,
+    "the captured editor selection survives opening the overflow menu",
+  );
+  await keydown(null, "Escape");
+  await waitFor(`!document.getElementById("secretInsertPopover")`, { label: "overflow-opened insert popup closes" });
+  assert.equal(await evaluate(`window.getSelection()?.toString() ?? ""`), selected);
+
+  await evaluate(`(() => {
+    const toolbar = document.getElementById("editorToolbar");
+    toolbar.removeAttribute("style");
+    window.dispatchEvent(new Event("resize"));
+  })()`);
+  await waitFor(`Boolean(document.getElementById("insertSecretBtn"))`, { label: "secret lock back on the toolbar" });
+  await assertNoRuntimeErrors();
+});
+
+test("unreadable key status keeps import recovery reachable and only refreshes after a valid import", async () => {
+  await gotoFresh();
+  await evaluate(`document.querySelector('.nav-item[data-view="settings"]').click()`);
+  await waitFor(`Boolean(document.querySelector(".settings-modal .settings-nav-item"))`, { label: "desktop settings modal" });
+
+  // Simulate the Tauri shell after boot and mock only the key commands. A
+  // failing status read is the real-world corrupt/foreign-keystore case.
+  await evaluate(`(() => {
+    window.__uiKeyCalls = [];
+    window.__uiKeyState = { importFails: true };
+    let callbackId = 0;
+    window.isTauri = true;
+    window.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: "main" } },
+      transformCallback: () => {
+        callbackId += 1;
+        return callbackId;
+      },
+      unregisterCallback: () => {},
+      invoke: async (cmd, args) => {
+        window.__uiKeyCalls.push({ cmd, args });
+        if (cmd === "window_is_maximized") return false;
+        if (cmd === "plugin:event|listen") {
+          callbackId += 1;
+          return callbackId;
+        }
+        if (cmd === "plugin:event|unlisten") return null;
+        if (cmd === "secret_key_status") {
+          throw new Error("密钥库无法解锁：当前系统凭据不匹配");
+        }
+        if (cmd === "secret_key_import") {
+          if (window.__uiKeyState.importFails) {
+            throw new Error("failed to decrypt secret backup: wrong passphrase or corrupted backup");
+          }
+          return {
+            initialized: true,
+            fingerprint: "MK-7C4E19B2A6D0",
+            protection: "windows-dpapi",
+            secrets_count: 1,
+            created_at: "2026-12-29 14:32",
+            rotated_at: null,
+          };
+        }
+        throw new Error("unexpected command: " + cmd);
+      },
+    };
+  })()`);
+
+  await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).find((el) => el.textContent.includes("加密密钥"))?.click()`);
+  await waitFor(`document.querySelector(".settings-nav-item.is-active")?.textContent?.includes("加密密钥")`, { label: "encrypted keys settings tab" });
+  await waitFor(`/无法读取密钥库状态/.test(document.querySelector('[data-settings-panel="keys"] .key-load-error')?.textContent ?? "")`, {
+    label: "unreadable key status notice",
+  });
+
+  const failed = await evaluate(`(() => {
+    const panel = document.querySelector('[data-settings-panel="keys"]');
+    const action = (name) => panel.querySelector('[data-key-action="' + name + '"]');
+    return {
+      badge: document.getElementById("keyStatusBadge")?.textContent?.trim(),
+      error: panel.querySelector(".key-load-error")?.textContent?.trim() ?? "",
+      title: panel.querySelector(".key-state-card .key-hero h3")?.textContent?.trim(),
+      copy: panel.querySelector(".key-state-card .key-hero .setting-copy p")?.textContent?.trim(),
+      rotateDisabled: action("rotate")?.disabled,
+      exportDisabled: action("export")?.disabled,
+      importDisabled: action("import")?.disabled,
+      importLabel: action("import")?.textContent?.trim(),
+      statusCalls: window.__uiKeyCalls.filter((call) => call.cmd === "secret_key_status").length,
+    };
+  })()`);
+  assert.equal(failed.badge, "读取失败");
+  assert.match(failed.error, /无法读取密钥库状态/);
+  assert.equal(failed.title, "无法读取本机密钥库");
+  assert.match(failed.copy, /密钥库无法读取时可导入恢复备份覆盖/);
+  assert.equal(failed.rotateDisabled, true, "rotate needs a readable key status");
+  assert.equal(failed.exportDisabled, true, "export needs a readable key status");
+  assert.equal(failed.importDisabled, false, "import recovery must remain available without a readable key status");
+  assert.equal(failed.importLabel, "导入恢复");
+  assert.ok(failed.statusCalls >= 1, "opening the keys tab reads native key status");
+
+  await evaluate(`document.querySelector('[data-settings-panel="keys"] [data-key-action="import"]').click()`);
+  await waitFor(`Boolean(document.getElementById("subKeyImportModal"))`, { label: "import recovery dialog from failed status" });
+  await evaluate(`(() => {
+    const input = document.querySelector('#subKeyImportModal input[type="file"]');
+    if (!input) throw new Error("missing import file input");
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(
+      ['{"format":"vein-key-backup","version":1}'],
+      "vein-key-backup-2026-12-29.veinkey",
+      { type: "application/json" },
+    ));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await waitFor(`document.querySelector('#subKeyImportModal .key-file-name')?.textContent?.includes("vein-key-backup-2026-12-29.veinkey")`, {
+    label: "selected backup filename",
+  });
+  await setInput("#keyImportPassphrase", "test-passphrase-2026");
+  await evaluate(`document.getElementById("keyImportConfirm").click()`);
+  await waitFor(`/导入恢复失败/.test(document.querySelector("#subKeyImportModal .settings-inline-notice.is-error")?.textContent ?? "")`, {
+    label: "inline import failure",
+  });
+  const importFailed = await evaluate(`(() => ({
+    modalOpen: Boolean(document.getElementById("subKeyImportModal")),
+    error: document.querySelector("#subKeyImportModal .settings-inline-notice.is-error")?.textContent?.trim() ?? "",
+    fileName: document.querySelector("#subKeyImportModal .key-file-name")?.textContent?.trim(),
+    passphrase: document.getElementById("keyImportPassphrase")?.value,
+    importCalls: window.__uiKeyCalls.filter((call) => call.cmd === "secret_key_import").length,
+    failedStatusCard: Boolean(document.querySelector('[data-settings-panel="keys"] .key-state-card')),
+  }))()`);
+  assert.equal(importFailed.modalOpen, true, "a failed import must keep the dialog open");
+  assert.match(importFailed.error, /导入恢复失败/);
+  assert.equal(importFailed.fileName, "vein-key-backup-2026-12-29.veinkey");
+  assert.equal(importFailed.passphrase, "test-passphrase-2026", "the passphrase stays available for correction");
+  assert.equal(importFailed.importCalls, 1);
+  assert.equal(importFailed.failedStatusCard, true, "background key status stays unchanged after a failed import");
+
+  await evaluate(`window.__uiKeyState.importFails = false`);
+  await evaluate(`document.getElementById("keyImportConfirm").click()`);
+  await waitFor(`!document.getElementById("subKeyImportModal")`, { label: "import recovery dialog closes after success" });
+  await waitFor(`document.getElementById("keyStatusBadge")?.textContent?.trim() === "已启用"`, { label: "restored key status badge" });
+  await waitFor(`Boolean(document.querySelector('[data-settings-panel="keys"] .key-grid'))`, { label: "restored key card" });
+  await waitFor(`/已导入恢复备份/.test(document.getElementById("toast")?.textContent ?? "")`, { label: "import success toast" });
+
+  const restored = await evaluate(`(() => {
+    const panel = document.querySelector('[data-settings-panel="keys"]');
+    return {
+      fingerprint: panel.querySelector(".key-mono")?.textContent?.trim(),
+      description: panel.querySelector(".key-hero .setting-copy p")?.textContent?.trim(),
+      badge: document.getElementById("keyStatusBadge")?.textContent?.trim(),
+      errorGone: !panel.querySelector(".key-load-error"),
+      importDisabled: panel.querySelector('[data-key-action="import"]')?.disabled,
+      importCalls: window.__uiKeyCalls.filter((call) => call.cmd === "secret_key_import").length,
+      importedBackup: window.__uiKeyCalls.find((call) => call.cmd === "secret_key_import")?.args?.backup,
+    };
+  })()`);
+  assert.equal(restored.fingerprint, "MK-7C4E19B2A6D0");
+  assert.match(restored.description, /已为 1 个秘密块加密/);
+  assert.equal(restored.badge, "已启用");
+  assert.equal(restored.errorGone, true);
+  assert.equal(restored.importDisabled, false);
+  assert.equal(restored.importCalls, 2);
+  assert.equal(restored.importedBackup, '{"format":"vein-key-backup","version":1}');
+  await assertNoRuntimeErrors();
+});
+
+test("native autosave retries deferred secret cleanup only after the note is durable", async () => {
+  const mockSource = await readFile(path.join(packageRoot, "tests", "desktop-ui-backend-mock.js"), "utf8");
+  const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", { source: mockSource });
+  try {
+    await gotoFresh();
+    await waitFor(`Boolean(window.__backend) && Boolean(document.querySelector(".paper"))`, {
+      timeout: 15000,
+      label: "native-mock app mount",
+    });
+    await enterEdit();
+    assert.equal(await evaluate(`typeof window.__allowTauri`), "undefined", "native mode must not need the dynamic isTauri override");
+    assert.match(await evaluate(`document.querySelector("#blocks .doc-lede")?.textContent ?? ""`), /保存前的正文/);
+    assert.equal(
+      await evaluate(`document.querySelector("#blocks .doc-lede")?.getAttribute("contenteditable")`),
+      "true",
+    );
+
+    const selected = await selectLeadPrefix(4);
+    assert.ok(selected.length > 0);
+    const lock = await rect("#insertSecretBtn");
+    await movePointer(lock.cx, lock.cy, 2);
+    await clickPoint(lock.cx, lock.cy);
+    await waitFor(`Boolean(document.getElementById("secretInsertPopover"))`, { label: "insert popup in native mock" });
+    await setInput("#secretInsertDisplay", "保存口令");
+    await setTextarea("#secretInsertPlaintext", "持久化内容");
+    await evaluate(`document.getElementById("secretInsertConfirm").click()`);
+    await waitFor(
+      `!document.getElementById("secretInsertPopover") && Boolean(document.querySelector("#blocks .vein-secret-field"))`,
+      { label: "secret field inserted in native mock" },
+    );
+    const created = await evaluate(`(() => ({
+      id: window.__backend.secrets.size === 1 ? Array.from(window.__backend.secrets.keys())[0] : null,
+      calls: window.__backend.calls.map((entry) => entry.cmd),
+      fieldCount: document.querySelectorAll("#blocks .vein-secret-field").length,
+      fieldPayload: document.querySelector("#blocks .vein-secret-field")?.dataset.secret,
+    }))()`);
+    assert.equal(created.fieldCount, 1);
+    assert.equal(created.id, "sec_backend_1");
+    assert.deepEqual(created.calls, ["secret_create"]);
+
+    // Autosave persists the encrypted token while the field is still present.
+    await waitFor(
+      `window.__backend.calls.some((entry) => entry.cmd === "vein_save" && typeof entry.args.request.markdown === "string" && entry.args.request.markdown.includes("vein-secret:"))`,
+      { timeout: 6000, label: "autosave persisted the encrypted field" },
+    );
+    const savedWithField = await evaluate(`(() => ({
+      markdown: window.__backend.notes[0].markdown,
+      storeHas: window.__backend.secrets.has("sec_backend_1"),
+      pruneCount: window.__backend.calls.filter((entry) => entry.cmd === "secret_prune").length,
+      removeCount: window.__backend.calls.filter((entry) => entry.cmd === "secret_remove").length,
+    }))()`);
+    assert.ok(savedWithField.markdown.includes("vein-secret:"), savedWithField.markdown);
+    assert.equal(savedWithField.storeHas, true);
+    assert.equal(savedWithField.pruneCount, 0);
+    assert.equal(savedWithField.removeCount, 0);
+
+    // Remove the field, then force the next autosave to conflict. The key must
+    // survive: at this moment the persisted Markdown still references it.
+    await movePointer(40, 700, 3);
+    await sleep(260);
+    const fieldRect = await rect("#blocks .vein-secret-field");
+    await movePointer(fieldRect.cx, fieldRect.cy, 3);
+    await waitFor(`Boolean(document.getElementById("secretHoverBar"))`, { label: "hover toolbar in native mock" });
+    const removeButton = await rect("#secretHoverRemove");
+    await movePointer(removeButton.cx, removeButton.cy, 3);
+    await evaluate(`window.__backend.failSave = true`);
+    await clickPoint(removeButton.cx, removeButton.cy);
+    await waitFor(`document.querySelectorAll("#blocks .vein-secret-field").length === 0`, {
+      label: "field unencrypted in native mock",
+    });
+    const removed = await evaluate(`(() => ({
+      storeHas: window.__backend.secrets.has("sec_backend_1"),
+      calls: window.__backend.calls.map((entry) => entry.cmd),
+      persisted: window.__backend.notes[0].markdown,
+      text: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+    }))()`);
+    assert.equal(removed.storeHas, true, "remove must keep the key until a save succeeds");
+    assert.equal(removed.calls.includes("secret_remove"), false, "the editor never calls removeSecret directly");
+    assert.equal(removed.calls.includes("secret_prune"), false, "no prune before the save finishes");
+    assert.ok(removed.persisted.includes("vein-secret:"), "persisted Markdown still references the secret");
+    assert.ok(removed.text.includes("保存口令"), removed.text);
+
+    await waitFor(`/保存冲突/.test(document.getElementById("toast")?.textContent ?? "")`, {
+      timeout: 6000,
+      label: "conflicting autosave reports failure",
+    });
+    const afterFailure = await evaluate(`(() => ({
+      storeHas: window.__backend.secrets.has("sec_backend_1"),
+      calls: window.__backend.calls.map((entry) => entry.cmd),
+      persisted: window.__backend.notes[0].markdown,
+    }))()`);
+    assert.equal(afterFailure.storeHas, true, "a failed save must not prune the keystore entry");
+    assert.equal(afterFailure.calls.includes("secret_prune"), false);
+    assert.equal(afterFailure.calls.includes("secret_remove"), false);
+    assert.ok(afterFailure.persisted.includes("vein-secret:"), "failed save left persisted Markdown untouched");
+
+    // Manual retry saves successfully; only then does prune run and return the
+    // unreferenced id, which App removes from its pending set and the keystore.
+    await evaluate(`window.__backend.failSave = false`);
+    await evaluate(`document.getElementById("moreBtn").click()`);
+    await waitFor(`!document.getElementById("moreMenu")?.hidden`, { label: "more menu for manual save" });
+    await evaluate(`Array.from(document.querySelectorAll("#moreMenu .menu-item")).find((el) => el.textContent.includes("保存当前修改"))?.click()`);
+    await waitFor(`window.__backend.calls.some((entry) => entry.cmd === "secret_prune")`, {
+      timeout: 6000,
+      label: "deferred secret_prune after successful manual save",
+    });
+    await waitFor(`!window.__backend.secrets.has("sec_backend_1")`, {
+      label: "keystore entry pruned after durable save",
+    });
+    const final = await evaluate(`(() => {
+      const calls = window.__backend.calls;
+      const saveIndex = calls.map((entry, index) => (entry.cmd === "vein_save" ? index : -1)).filter((index) => index >= 0).pop();
+      const pruneIndex = calls.findIndex((entry) => entry.cmd === "secret_prune");
+      const pruneCalls = calls.filter((entry) => entry.cmd === "secret_prune");
+      return {
+        saveIndex,
+        pruneIndex,
+        pruneIds: pruneCalls.map((entry) => entry.args.ids),
+        lastSaveMarkdown: calls[saveIndex].args.request.markdown ?? "",
+        storeHas: window.__backend.secrets.has("sec_backend_1"),
+        persisted: window.__backend.notes.map((entry) => entry.markdown).join("\\n"),
+        removeCalls: calls.filter((entry) => entry.cmd === "secret_remove").length,
+      };
+    })()`);
+    assert.ok(final.saveIndex >= 0 && final.pruneIndex > final.saveIndex, JSON.stringify(final));
+    assert.deepEqual(final.pruneIds, [["sec_backend_1"]]);
+    assert.equal(final.storeHas, false);
+    assert.equal(final.lastSaveMarkdown.includes("vein-secret:"), false);
+    assert.equal(final.persisted.includes("vein-secret:"), false);
+    assert.equal(final.removeCalls, 0);
+    await assertNoRuntimeErrors();
+  } finally {
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  }
+});
+
+test("a successful prune retires still-referenced ids from the pending queue without repeating scans", async () => {
+  const mockSource = await readFile(path.join(packageRoot, "tests", "desktop-ui-backend-mock.js"), "utf8");
+  const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", { source: mockSource });
+  try {
+    await gotoFresh();
+    await waitFor(`Boolean(window.__backend) && Boolean(document.querySelector(".paper"))`, {
+      timeout: 15000,
+      label: "native-mock app mount for retained prune",
+    });
+    await enterEdit();
+    const selected = await selectLeadPrefix(4);
+    assert.ok(selected.length > 0);
+    const lock = await rect("#insertSecretBtn");
+    await movePointer(lock.cx, lock.cy, 2);
+    await clickPoint(lock.cx, lock.cy);
+    await waitFor(`Boolean(document.getElementById("secretInsertPopover"))`, { label: "insert popup for retained prune" });
+    await setInput("#secretInsertDisplay", "保持引用");
+    await setTextarea("#secretInsertPlaintext", "保持内容");
+    await evaluate(`document.getElementById("secretInsertConfirm").click()`);
+    await waitFor(
+      `!document.getElementById("secretInsertPopover") && Boolean(document.querySelector("#blocks .vein-secret-field"))`,
+      { label: "field inserted before kept-reference prune" },
+    );
+    // Simulate a backend scan that still finds the id referenced somewhere:
+    // success returns an empty cleared list and keeps the keystore entry.
+    await evaluate(`window.__backend.keepPrune = true`);
+
+    await movePointer(40, 700, 3);
+    await sleep(260);
+    const fieldRect = await rect("#blocks .vein-secret-field");
+    await movePointer(fieldRect.cx, fieldRect.cy, 3);
+    await waitFor(`Boolean(document.getElementById("secretHoverBar"))`, { label: "hover toolbar before retained prune remove" });
+    const removeButton = await rect("#secretHoverRemove");
+    await movePointer(removeButton.cx, removeButton.cy, 3);
+    await clickPoint(removeButton.cx, removeButton.cy);
+    await waitFor(`document.querySelectorAll("#blocks .vein-secret-field").length === 0`, {
+      label: "field removed before kept-reference prune",
+    });
+    await waitFor(`window.__backend.calls.some((entry) => entry.cmd === "secret_prune")`, {
+      timeout: 6000,
+      label: "first deferred secret_prune with still-referenced id",
+    });
+    const first = await evaluate(`(() => {
+      const calls = window.__backend.calls;
+      return {
+        pruneCalls: calls.filter((entry) => entry.cmd === "secret_prune").map((entry) => entry.args.ids),
+        saveCount: calls.filter((entry) => entry.cmd === "vein_save").length,
+        storeHas: window.__backend.secrets.has("sec_backend_1"),
+        removeCalls: calls.filter((entry) => entry.cmd === "secret_remove").length,
+      };
+    })()`);
+    assert.deepEqual(first.pruneCalls, [["sec_backend_1"]]);
+    assert.equal(first.storeHas, true, "a still-referenced id reported as not cleared stays in the keystore");
+    assert.equal(first.removeCalls, 0);
+    assert.ok(first.saveCount >= 1);
+
+    // Another successful save must not scan the full vault again for the same
+    // id: the successful invoke already retired the requested batch.
+    await evaluate(`(() => {
+      const editor = document.querySelector("#blocks .doc-lede");
+      editor.focus();
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    })()`);
+    await send("Input.insertText", { text: "续" });
+    await waitFor(
+      `window.__backend.calls.filter((entry) => entry.cmd === "vein_save").length > ${first.saveCount}`,
+      { timeout: 6000, label: "second autosave after retiring the pending batch" },
+    );
+    await sleep(450);
+    const second = await evaluate(`(() => ({
+      pruneCalls: window.__backend.calls.filter((entry) => entry.cmd === "secret_prune").map((entry) => entry.args.ids),
+      saveCount: window.__backend.calls.filter((entry) => entry.cmd === "vein_save").length,
+      storeHas: window.__backend.secrets.has("sec_backend_1"),
+      text: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+    }))()`);
+    assert.ok(second.saveCount > first.saveCount);
+    assert.deepEqual(
+      second.pruneCalls,
+      [["sec_backend_1"]],
+      "a successful prune retires the batch even when the backend returned no cleared ids",
+    );
+    assert.equal(second.storeHas, true, "the still-referenced keystore entry must remain available");
+    assert.ok(second.text.includes("保持引用"), second.text);
+    await assertNoRuntimeErrors();
+  } finally {
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  }
 });

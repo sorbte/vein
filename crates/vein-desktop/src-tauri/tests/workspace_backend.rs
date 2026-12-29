@@ -964,7 +964,11 @@ fn runtime_http_endpoints_serialize_snapshot_and_persist_split_toml() {
     );
     assert_eq!(
         saved.settings.https.permissions,
-        Some(McpPermission::ALL.to_vec())
+        Some(vec![
+            McpPermission::Create,
+            McpPermission::Modify,
+            McpPermission::Delete,
+        ])
     );
     assert_eq!(saved.settings.https.write_mode, McpWriteMode::ReadWrite);
     assert!(saved.settings.https.write_enabled);
@@ -1106,10 +1110,12 @@ fn stdio_permissions_are_independent_serialized_and_migrated_fail_closed() {
     assert_eq!(json["stdioAllowDelete"], false);
     assert_eq!(json["stdioMode"], "read-write");
 
-    // Every subset of create/modify/delete is stored, serialized and enforced
-    // independently. The legacy mode / allow_delete fields are only mirrors.
-    for bits in 0..8u8 {
-        let permissions = McpPermissions::new(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+    // Every subset of create/modify/delete/encrypt is stored, serialized and
+    // enforced independently. The legacy mode / allow_delete fields are only
+    // mirrors, and encrypt never expands them.
+    for bits in 0..16u8 {
+        let permissions = McpPermissions::new(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0)
+            .with_encrypt(bits & 8 != 0);
         let snapshot = backend.set_stdio(true, permissions).unwrap();
         assert!(snapshot.stdio_enabled);
         assert_eq!(snapshot.stdio_permissions, permissions.to_vec());

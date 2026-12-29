@@ -17,6 +17,7 @@ use vein_core::model::{
     Actor, CreateInput, NoteKind, NoteMetadata, NoteStatus, Patch, TrustInput, TrustInvalidReason,
     TrustState, UpdateInput, VerifyInput, WriteContext, assess_trust,
 };
+use vein_core::secret::{KeyStoreStatus, SecretBlock, SecretStore, default_keystore_path};
 use vein_core::service::{NoteService, ReadResult};
 use vein_core::store::{enumerate_note_paths, load_note_by_rel};
 use vein_runtime::settings::{DesktopSettings, NavigationTarget, RuntimePaths};
@@ -1344,6 +1345,118 @@ impl DesktopBackend {
         Ok(self.runtime_snapshot_inner())
     }
 
+    /// Location of this vault's program-side JSON keystore. It always lives in
+    /// the user's Vein config directory, never in the vault or in Markdown.
+    fn secret_keystore_path(&self) -> PathBuf {
+        default_keystore_path(self.config_dir(), self.vault_root())
+    }
+
+    /// Ensure the current vault's keystore exists (auto-generating the system
+    /// master key on first use) and return its non-sensitive status.
+    pub fn secret_key_status(&self) -> Result<KeyStoreStatus, String> {
+        let path = self.secret_keystore_path();
+        let store = SecretStore::init_or_open(&path, self.vault_root())
+            .map_err(|err| format!("无法打开密钥库：{}", format_core_error(&err)))?;
+        Ok(store.status())
+    }
+
+    pub fn secret_key_rotate(&self) -> Result<KeyStoreStatus, String> {
+        let path = self.secret_keystore_path();
+        let mut store = SecretStore::open(&path, self.vault_root())
+            .map_err(|err| format!("无法打开密钥库：{}", format_core_error(&err)))?;
+        store
+            .rotate_master_key()
+            .map_err(|err| format!("无法更换主密钥：{}", format_core_error(&err)))
+    }
+
+    /// Return the passphrase-encrypted `.veinkey` backup text without writing
+    /// it to disk; the trusted frontend owns the download destination.
+    pub fn secret_key_export(&self, passphrase: &str) -> Result<String, String> {
+        let path = self.secret_keystore_path();
+        let store = SecretStore::init_or_open(&path, self.vault_root())
+            .map_err(|err| format!("无法打开密钥库：{}", format_core_error(&err)))?;
+        store
+            .export_backup(passphrase)
+            .map_err(|err| format!("无法导出恢复备份：{}", format_core_error(&err)))
+    }
+
+    /// Validate the backup and passphrase, then atomically replace this vault's
+    /// keystore with freshly protected keys. Notes are never touched here.
+    pub fn secret_key_import(
+        &self,
+        backup: &str,
+        passphrase: &str,
+    ) -> Result<KeyStoreStatus, String> {
+        let path = self.secret_keystore_path();
+        SecretStore::import_backup(&path, self.vault_root(), backup, passphrase)
+            .map_err(|err| format!("无法导入恢复备份：{}", format_core_error(&err)))
+    }
+
+    /// Encrypt a value into a fresh secret block registered in this vault's
+    /// keystore; only the ciphertext reference is returned to the caller.
+    pub fn secret_create(&self, display: &str, plaintext: &str) -> Result<SecretBlock, String> {
+        let path = self.secret_keystore_path();
+        let mut store = SecretStore::init_or_open(&path, self.vault_root())
+            .map_err(|err| format!("无法打开密钥库：{}", format_core_error(&err)))?;
+        let (block, _summary) = store
+            .add_inline_secret(display, plaintext)
+            .map_err(|err| format!("无法加密秘密内容：{}", format_core_error(&err)))?;
+        Ok(block)
+    }
+
+    /// Decrypt for the trusted in-app editor popup. The plaintext must never be
+    /// written into Markdown, logs, or MCP output by this layer.
+    pub fn secret_decrypt(&self, block: &SecretBlock) -> Result<String, String> {
+        let path = self.secret_keystore_path();
+        let store = SecretStore::open(&path, self.vault_root())
+            .map_err(|err| format!("无法打开密钥库：{}", format_core_error(&err)))?;
+        let plaintext = store
+            .decrypt_block(block)
+            .map_err(|err| format!("无法解密秘密内容：{}", format_core_error(&err)))?;
+        Ok(plaintext.as_str().to_string())
+    }
+
+    pub fn secret_update(
+        &self,
+        block: &SecretBlock,
+        plaintext: &str,
+    ) -> Result<SecretBlock, String> {
+        let path = self.secret_keystore_path();
+        let mut store = SecretStore::open(&path, self.vault_root())
+            .map_err(|err| format!("无法打开密钥库：{}", format_core_error(&err)))?;
+        store
+            .update_secret(&block.id, plaintext)
+            .map_err(|err| format!("无法更新秘密内容：{}", format_core_error(&err)))
+    }
+
+    /// Remove an entry when the user unencrypts a field. A missing keystore
+    /// means there is nothing to discard; a corrupt existing keystore reports
+    /// its error instead of being treated as empty.
+    pub fn secret_remove(&self, id: &str) -> Result<(), String> {
+        let path = self.secret_keystore_path();
+        if !path.exists() {
+            return Ok(());
+        }
+        let mut store = SecretStore::open(&path, self.vault_root())
+            .map_err(|err| format!("无法打开密钥库：{}", format_core_error(&err)))?;
+        store
+            .discard_secret(id)
+            .map_err(|err| format!("无法移除秘密内容：{}", format_core_error(&err)))
+    }
+
+    /// Remove keystore entries that are no longer referenced by any note on
+    /// disk. Cleanup is delegated to core's atomic prune helper, which trims
+    /// and deduplicates `ids`, returns early without touching the vault for an
+    /// empty request, and holds the vault lock across the whole note scan,
+    /// keystore validation and single atomic save. That prevents a concurrent
+    /// writer from inserting a new reference between scan and delete; a
+    /// missing keystore is never created and any scan/read or keystore-unlock
+    /// failure surfaces before a single key is removed.
+    pub fn secret_prune(&self, ids: Vec<String>) -> Result<Vec<String>, String> {
+        vein_core::secret::prune_unreferenced_secrets(self.runtime.note(), self.config_dir(), &ids)
+            .map_err(|err| format!("无法清理密钥库条目：{}", format_core_error(&err)))
+    }
+
     pub fn shutdown(&mut self) {
         self.runtime.shutdown();
     }
@@ -1352,6 +1465,15 @@ impl DesktopBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn open_secret_backend(root: &Path) -> DesktopBackend {
+        DesktopBackend::open(
+            &root.join("vault"),
+            Some(root.join("cache")),
+            root.join("config"),
+        )
+        .expect("backend opens")
+    }
 
     #[test]
     fn runtime_patrol_targets_use_secondary_detail_prefix() {
@@ -1389,5 +1511,233 @@ mod tests {
         assert_eq!(wire.target, "patrol:review");
         assert_eq!(wire.action, "查看");
         assert_eq!(wire.patrol_run.unwrap().id, "run-older");
+    }
+
+    #[test]
+    fn secret_key_status_initializes_and_rotation_rewraps_without_losing_blocks() {
+        let root = tempfile::tempdir().unwrap();
+        let mut backend = open_secret_backend(root.path());
+        let initial = backend
+            .secret_key_status()
+            .expect("status initializes keystore");
+        assert!(initial.initialized);
+        assert_eq!(initial.secrets_count, Some(0));
+        assert!(initial.rotated_at.is_none());
+        let fingerprint = initial.fingerprint.clone().expect("fingerprint");
+        let keystore = default_keystore_path(backend.config_dir(), backend.vault_root());
+        assert!(keystore.is_file());
+        assert!(!keystore.starts_with(backend.vault_root()));
+
+        let block = backend
+            .secret_create("测试凭据", "test-secret-value")
+            .expect("secret create");
+        assert_eq!(block.v, 1);
+        assert_eq!(backend.secret_decrypt(&block).unwrap(), "test-secret-value");
+        assert_eq!(backend.secret_key_status().unwrap().secrets_count, Some(1));
+
+        let rotated = backend.secret_key_rotate().expect("rotate master key");
+        assert_eq!(rotated.secrets_count, Some(1));
+        assert_ne!(rotated.fingerprint.as_deref(), Some(fingerprint.as_str()));
+        assert!(rotated.rotated_at.is_some());
+        assert_eq!(backend.secret_decrypt(&block).unwrap(), "test-secret-value");
+        backend.shutdown();
+    }
+
+    #[test]
+    fn secret_update_and_remove_keep_the_keystore_in_sync() {
+        let root = tempfile::tempdir().unwrap();
+        let mut backend = open_secret_backend(root.path());
+        let block = backend
+            .secret_create("测试凭据", "first-value")
+            .expect("secret create");
+        let updated = backend
+            .secret_update(&block, "second-value")
+            .expect("secret update");
+        assert_eq!(updated.id, block.id);
+        assert_ne!(updated.ciphertext, block.ciphertext);
+        assert_eq!(backend.secret_decrypt(&updated).unwrap(), "second-value");
+        assert_eq!(backend.secret_key_status().unwrap().secrets_count, Some(1));
+        backend.secret_remove(&updated.id).expect("secret remove");
+        assert_eq!(backend.secret_key_status().unwrap().secrets_count, Some(0));
+        assert!(backend.secret_decrypt(&updated).is_err());
+        // Removing an already-discarded id is harmless.
+        backend
+            .secret_remove(&updated.id)
+            .expect("idempotent remove");
+        backend.shutdown();
+    }
+
+    #[test]
+    fn secret_backup_roundtrip_validates_before_replacing_the_keystore() {
+        let root = tempfile::tempdir().unwrap();
+        let mut backend = open_secret_backend(root.path());
+        let passphrase = "test-passphrase-2026";
+        let block = backend
+            .secret_create("测试凭据", "backup-value")
+            .expect("secret create");
+        let exported = backend
+            .secret_key_export(passphrase)
+            .expect("export backup");
+        assert!(!exported.is_empty());
+        assert!(!exported.contains("backup-value"));
+        let before = backend.secret_key_status().unwrap();
+
+        // A wrong passphrase must not replace the live keystore.
+        let wrong = backend
+            .secret_key_import(&exported, "wrong-passphrase-2026")
+            .expect_err("wrong passphrase is rejected");
+        assert!(!wrong.contains("backup-value"));
+        assert!(!wrong.contains(passphrase));
+        assert_eq!(
+            backend.secret_key_status().unwrap().fingerprint,
+            before.fingerprint
+        );
+        assert_eq!(backend.secret_decrypt(&block).unwrap(), "backup-value");
+
+        // Importing replaces the keystore, so a later secret disappears while
+        // the backed-up secret and its block keep working.
+        let extra = backend
+            .secret_create("另一条", "extra-value")
+            .expect("second secret");
+        assert_eq!(backend.secret_key_status().unwrap().secrets_count, Some(2));
+        let restored = backend
+            .secret_key_import(&exported, passphrase)
+            .expect("import backup");
+        assert_eq!(restored.secrets_count, Some(1));
+        assert_eq!(restored.fingerprint, before.fingerprint);
+        assert_eq!(backend.secret_decrypt(&block).unwrap(), "backup-value");
+        assert!(backend.secret_decrypt(&extra).is_err());
+        backend.shutdown();
+    }
+
+    #[test]
+    fn secret_prune_keeps_referenced_inline_and_fenced_blocks_and_removes_orphans() {
+        let root = tempfile::tempdir().unwrap();
+        let mut backend = open_secret_backend(root.path());
+        let inline_block = backend
+            .secret_create("行内字段", "inline-value")
+            .expect("inline secret");
+        let fence_block = backend
+            .secret_create("旧围栏", "fence-value")
+            .expect("fenced secret");
+        let orphan_block = backend
+            .secret_create("孤立条目", "orphan-value")
+            .expect("orphan secret");
+        let inline_note = format!(
+            "# 引用\n\n字段：{}\n",
+            vein_core::secret::render_inline_secret("行内字段", &inline_block)
+        );
+        let fence_note = format!(
+            "# 旧格式\n\n{}",
+            vein_core::secret::render_secret_block(&fence_block)
+        );
+        std::fs::write(backend.vault_root().join("inline-secret.md"), inline_note).unwrap();
+        std::fs::write(backend.vault_root().join("legacy-secret.md"), fence_note).unwrap();
+
+        let removed = backend
+            .secret_prune(vec![
+                inline_block.id.clone(),
+                fence_block.id.clone(),
+                orphan_block.id.clone(),
+                orphan_block.id.clone(),
+                "sec_already_missing".to_string(),
+            ])
+            .expect("prune unreferenced secrets");
+        assert_eq!(
+            removed,
+            vec![orphan_block.id.clone(), "sec_already_missing".to_string()]
+        );
+        assert_eq!(
+            backend.secret_decrypt(&inline_block).unwrap(),
+            "inline-value"
+        );
+        assert_eq!(backend.secret_decrypt(&fence_block).unwrap(), "fence-value");
+        assert!(backend.secret_decrypt(&orphan_block).is_err());
+        assert_eq!(backend.secret_key_status().unwrap().secrets_count, Some(2));
+        backend.shutdown();
+    }
+
+    #[test]
+    fn secret_prune_without_a_keystore_returns_cleared_ids_without_creating_one() {
+        let root = tempfile::tempdir().unwrap();
+        let mut backend = open_secret_backend(root.path());
+        let keystore = default_keystore_path(backend.config_dir(), backend.vault_root());
+        assert!(!keystore.exists());
+        assert!(backend.secret_prune(Vec::new()).unwrap().is_empty());
+        assert!(
+            !keystore.exists(),
+            "empty cleanup must not initialize the keystore"
+        );
+        let cleared = backend
+            .secret_prune(vec!["sec_not_here".to_string()])
+            .expect("missing keystore entries are already cleared");
+        assert_eq!(cleared, vec!["sec_not_here".to_string()]);
+        assert!(
+            !keystore.exists(),
+            "cleanup must never create a missing keystore"
+        );
+        backend.shutdown();
+    }
+
+    #[test]
+    fn secret_prune_refuses_corrupt_keystore_and_leaves_it_untouched() {
+        let root = tempfile::tempdir().unwrap();
+        let mut backend = open_secret_backend(root.path());
+        let orphan = backend
+            .secret_create("孤立条目", "orphan-secret-value")
+            .expect("orphan secret");
+        let keystore = default_keystore_path(backend.config_dir(), backend.vault_root());
+        let corrupted = b"{\"corrupted\": \"not-a-keystore-marker\"}";
+        std::fs::write(&keystore, corrupted).unwrap();
+        let error = backend
+            .secret_prune(vec![orphan.id.clone()])
+            .expect_err("corrupt keystore must fail cleanup");
+        assert!(!error.contains("orphan-secret-value"));
+        assert!(!error.contains("not-a-keystore-marker"));
+        assert_eq!(
+            std::fs::read(&keystore).unwrap(),
+            corrupted,
+            "no deletion or rewrite may occur when the keystore cannot be opened"
+        );
+        backend.shutdown();
+    }
+
+    #[test]
+    fn secret_prune_waits_for_a_held_vault_lock_and_respects_a_new_reference() {
+        let root = tempfile::tempdir().unwrap();
+        let mut backend = open_secret_backend(root.path());
+        let block = backend
+            .secret_create("并发引用", "concurrent-value")
+            .expect("concurrent secret");
+        let vault_root = backend.vault_root().to_path_buf();
+        let note_body = format!(
+            "# 并发保存\n\n字段：{}\n",
+            vein_core::secret::render_inline_secret("并发引用", &block)
+        );
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            let _guard = vein_core::lock::VaultLock::acquire(&vault_root, 2_000)
+                .expect("writer acquires the vault lock");
+            std::fs::write(vault_root.join("concurrent-secret.md"), note_body)
+                .expect("writer saves a referencing note");
+            locked_tx.send(()).expect("notify writer lock held");
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            // Dropping the guard lets cleanup acquire the lock and scan the
+            // reference that was written while cleanup was still waiting.
+        });
+        locked_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("writer held the vault lock before cleanup starts");
+        let removed = backend
+            .secret_prune(vec![block.id.clone()])
+            .expect("cleanup waits for the writer lock before scanning");
+        writer.join().expect("writer finishes");
+        assert!(
+            removed.is_empty(),
+            "a reference saved under the lock before cleanup scans must be preserved"
+        );
+        assert_eq!(backend.secret_decrypt(&block).unwrap(), "concurrent-value");
+        assert_eq!(backend.secret_key_status().unwrap().secrets_count, Some(1));
+        backend.shutdown();
     }
 }

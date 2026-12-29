@@ -1,11 +1,12 @@
 //! Encrypted secret content stored in Markdown notes.
 //!
-//! Notes only contain ciphertext blocks (a fenced `vein-secret` block with a
-//! public id and AEAD parameters). Encryption keys live exclusively in a
-//! program-side JSON keystore outside the vault. That keystore stores a
-//! randomly generated master key wrapped by an OS credential (Windows DPAPI,
-//! or a user-private device key file on other platforms) and each secret's
-//! random data key wrapped by the master key.
+//! Notes only contain ciphertext references: the primary form is the inline
+//! `[display](vein-secret:<base64url(SecretBlock JSON)>)` field, while legacy
+//! fenced `vein-secret` blocks remain readable/decryptable/maskable. Encryption
+//! keys live exclusively in a program-side JSON keystore outside the vault.
+//! That keystore stores a randomly generated master key wrapped by an OS
+//! credential (Windows DPAPI, or a user-private device key file on other
+//! platforms) and each secret's random data key wrapped by the master key.
 
 pub mod block;
 pub mod crypto;
@@ -17,17 +18,21 @@ use url::{Host, Url};
 use crate::error::{CoreError, Result};
 
 pub use block::{
-    SecretBlock, append_secret_block, extract_secret_blocks, mask_secret_blocks,
-    parse_secret_block_json, render_secret_block,
+    SECRET_FENCE, SECRET_INLINE_PREFIX, SecretBlock, SecretFieldUpdate, append_secret_block,
+    decode_inline_secret_payload, encode_inline_secret_payload, extract_secret_blocks,
+    mask_secret_blocks, parse_inline_secret_field, parse_secret_block_input,
+    parse_secret_block_json, parse_secret_block_reference, render_inline_secret,
+    render_secret_block, replace_secret_block_in_body,
 };
 pub use keystore::{
     KeyStoreStatus, SecretStore, SecretSummary, default_keystore_path, inspect_keystore_status,
+    prune_unreferenced_secrets, validate_secret_display_text,
 };
 
 pub const SECRET_ALG: &str = "chacha20-poly1305";
 
 /// A secret's user-facing kind. The kind never changes how the value is
-/// encrypted, but it is useful for policy and presentation.
+/// encrypted; it is presentation metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SecretKind {
@@ -77,23 +82,28 @@ impl SecretKind {
     }
 }
 
-/// Program-side policy for a secret. It is deliberately stored in the
-/// keystore, not in the Markdown block: AI can edit notes but cannot edit its
-/// own permissions through the note body.
+/// Legacy per-secret policy stored in the keystore for old-file integrity and
+/// migration compatibility. It is no longer used as an execution or disclosure
+/// gate: MCP access is controlled by the independent endpoint `encrypt`
+/// permission, and `vein_secret_reveal` only follows the caller-facing rule
+/// that the user must explicitly ask for plaintext in the current dialogue.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SecretPolicy {
-    /// Returning plaintext to the model/chat is a separate, explicit opt-in.
-    /// It is off by default and never implied by allowing "use".
+    /// Legacy serialized metadata only; current code never reads this as a
+    /// plaintext disclosure gate (that behavior is governed by the explicit
+    /// current-dialogue rule for `vein_secret_reveal` and the `encrypt`
+    /// endpoint permission).
     pub allow_plaintext_to_chat: bool,
-    /// URL prefixes for the broker-side HTTP capability. Empty means no HTTP
-    /// use is allowed.
+    /// Legacy serialized metadata only; current code never enforces this list
+    /// as a URL whitelist (see `validate_secret_request_url`).
     pub allow_url_prefixes: Vec<String>,
 }
 
 impl SecretPolicy {
-    /// Validate and canonicalize every allowed URL prefix.
-    pub fn normalized(&self) -> Result<Self> {
+    /// Validate and canonicalize legacy URL-prefix metadata before storing it
+    /// for old-file compatibility; this is not an execution policy.
+    pub(crate) fn normalized(&self) -> Result<Self> {
         let mut allow_url_prefixes = Vec::new();
         for raw in &self.allow_url_prefixes {
             let prefix = normalize_url_prefix(raw)?;
@@ -123,12 +133,10 @@ pub fn validate_secret_id(id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Normalize a user-configured HTTP URL prefix.
-///
-/// Plain HTTP is accepted only for loopback hosts because sending a decrypted
-/// credential over a non-loopback cleartext connection is never the default
-/// this feature should silently permit.
-pub fn normalize_url_prefix(raw: &str) -> Result<String> {
+/// Normalize legacy persisted URL-prefix metadata for old keystore files. This
+/// is not used to authorize requests; live requests go through
+/// [`validate_secret_request_url`] instead.
+fn normalize_url_prefix(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(CoreError::invalid_input("URL prefix must not be empty"));
@@ -155,49 +163,32 @@ pub fn normalize_url_prefix(raw: &str) -> Result<String> {
     Ok(text)
 }
 
-/// Validate a request URL against the secret's allowed prefixes and return the
-/// parsed URL. Matching includes the scheme, host, port, and a path-segment
-/// boundary, so allowing `https://api.example.com/v1` does not allow
-/// `/v1evil` or another host.
-pub fn validate_request_url(raw: &str, allowed_prefixes: &[String]) -> Result<Url> {
+/// Validate a secret broker request URL without any per-secret whitelist.
+///
+/// HTTPS is required except for loopback-only HTTP. Userinfo, query strings,
+/// fragments and encoded structural path escapes are rejected; the caller
+/// (MCP) is responsible for the remaining behavior such as not following
+/// redirects, limiting response size, and redacting reflected values.
+pub fn validate_secret_request_url(raw: &str) -> Result<Url> {
     let url = Url::parse(raw.trim())
         .map_err(|_| CoreError::invalid_input("request URL is not a valid absolute URL"))?;
     validate_url_security(&url, "request URL")?;
+    if url.query().is_some() {
+        return Err(CoreError::invalid_input(
+            "request URL must not contain a query string",
+        ));
+    }
     if url.fragment().is_some() {
         return Err(CoreError::invalid_input(
             "request URL must not contain a fragment",
         ));
     }
-    if has_encoded_path_escape(url.path()) {
+    if has_encoded_path_escape(raw) || has_encoded_path_escape(url.path()) {
         return Err(CoreError::invalid_input(
             "request URL path must not contain encoded dot segments, slashes, backslashes or double-encoding",
         ));
     }
-    for prefix in allowed_prefixes {
-        let normalized = normalize_url_prefix(prefix)?;
-        let allowed = Url::parse(&normalized)
-            .map_err(|_| CoreError::internal("stored URL prefix is invalid"))?;
-        if url.scheme() != allowed.scheme()
-            || url.host_str() != allowed.host_str()
-            || url.port_or_known_default() != allowed.port_or_known_default()
-        {
-            continue;
-        }
-        let allowed_path = allowed.path();
-        let request_path = url.path();
-        let path_ok = allowed_path == "/"
-            || request_path == allowed_path
-            || request_path
-                .strip_prefix(allowed_path)
-                .is_some_and(|rest| rest.starts_with('/'));
-        if path_ok {
-            return Ok(url);
-        }
-    }
-    Err(CoreError::read_only(
-        "secret use is not allowed for this URL by its allow_url_prefixes policy",
-    )
-    .with_details(serde_json::json!({ "reason": "secret_url_not_allowed" })))
+    Ok(url)
 }
 
 fn validate_url_security(url: &Url, label: &str) -> Result<()> {

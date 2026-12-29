@@ -112,7 +112,12 @@ impl CliEnv {
 }
 
 fn expected_stdio_mirror(permissions: &[&str]) -> (&'static str, bool) {
-    match permissions {
+    let legacy: Vec<&str> = permissions
+        .iter()
+        .copied()
+        .filter(|permission| *permission != "encrypt")
+        .collect();
+    match legacy.as_slice() {
         ["create", "modify", "delete"] => ("read-write", true),
         ["create", "modify"] => ("read-write", false),
         ["create"] => ("create-only", false),
@@ -279,6 +284,7 @@ fn expect_permission_error<'a>(
         "create" => "创建",
         "modify" => "修改",
         "delete" => "删除",
+        "encrypt" => "加密",
         other => panic!("unexpected permission {other}"),
     };
     assert!(hint.contains(expected_label), "{result:#}");
@@ -286,6 +292,7 @@ fn expect_permission_error<'a>(
         "create" => "--allow-create true",
         "modify" => "--allow-modify true",
         "delete" => "--allow-delete true",
+        "encrypt" => "--allow-encrypt true",
         other => panic!("unexpected permission {other}"),
     };
     assert!(hint.contains(expected_flag), "{result:#}");
@@ -660,6 +667,58 @@ fn cli_workflow_covers_config_note_operations_graph_doctor_and_exit_codes() {
     ]);
     assert_stdio_mirror(&create_only_flags, &["create"]);
 
+    // Encrypt is independent from the legacy tier presets: explicit flags can
+    // add it any time, while --mode clears it unless re-granted explicitly.
+    let with_encrypt = env.run_json(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--allow-encrypt",
+        "true",
+    ]);
+    assert_stdio_mirror(&with_encrypt, &["create", "encrypt"]);
+    let with_delete_encrypt = env.run_json(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--allow-modify",
+        "true",
+        "--allow-delete",
+        "true",
+    ]);
+    assert_stdio_mirror(
+        &with_delete_encrypt,
+        &["create", "modify", "delete", "encrypt"],
+    );
+    let mode_clears_encrypt = env.run_json(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--mode",
+        "read-write",
+    ]);
+    assert_stdio_mirror(&mode_clears_encrypt, &["create", "modify", "delete"]);
+    let mode_with_encrypt = env.run_json(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--mode",
+        "read-only",
+        "--allow-encrypt",
+        "true",
+    ]);
+    assert_stdio_mirror(&mode_with_encrypt, &["encrypt"]);
+    let persisted_encrypt = env.run_json(&["config", "get"]);
+    assert_stdio_mirror(&persisted_encrypt, &["encrypt"]);
+    let disabled_encrypt = env.run_json(&["config", "set-stdio", "--enabled", "false"]);
+    assert_stdio_mirror(&disabled_encrypt, &["encrypt"]);
+    let reenabled_encrypt = env.run_json(&["config", "set-stdio", "--enabled", "true"]);
+    assert_stdio_mirror(&reenabled_encrypt, &["encrypt"]);
+
     // Read selection and stable error exit codes.
     let both = env.run(&["read", "--id", &id, "--path", "notes/cli-note.md"]);
     assert_eq!(both.status.code(), Some(2));
@@ -711,7 +770,7 @@ fn stdio_mcp_full_session_works_without_desktop_app_and_stdout_is_pure_jsonrpc()
     let ping = mcp.request("ping", json!({}));
     assert_eq!(ping["result"], json!({}));
     let list = mcp.request("tools/list", json!({}));
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 14);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 16);
 
     // 1. New note default is unverified + untrusted, so default search omits it.
     let created = mcp.call(

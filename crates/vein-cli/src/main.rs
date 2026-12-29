@@ -14,8 +14,8 @@ use vein_core::model::{
 };
 use vein_core::search::SearchInput;
 use vein_core::secret::{
-    SecretKind, SecretPolicy, SecretStore, default_keystore_path, extract_secret_blocks,
-    inspect_keystore_status, render_secret_block,
+    SecretKind, SecretStore, default_keystore_path, extract_secret_blocks, inspect_keystore_status,
+    render_inline_secret, validate_secret_display_text,
 };
 use vein_core::{CoreError, ErrorCode, NoteService};
 
@@ -264,8 +264,9 @@ enum ConfigCommand {
         #[arg(long, action = ArgAction::Set)]
         enabled: bool,
         /// Legacy preset applied before explicit permission flags:
-        /// read-only clears all three, create-only grants only create, and
-        /// read-write grants create + modify while preserving delete.
+        /// read-only clears all four, create-only grants only create, and
+        /// read-write grants create + modify while preserving delete; legacy
+        /// presets never grant the newer independent encrypt permission.
         /// Omit to keep the currently configured permissions.
         #[arg(long)]
         mode: Option<String>,
@@ -280,6 +281,10 @@ enum ConfigCommand {
         /// current value unless --mode cleared it.
         #[arg(long, action = ArgAction::Set)]
         allow_delete: Option<bool>,
+        /// Independently allow or forbid encrypted-secret tools. Omit to keep
+        /// the current value unless --mode cleared it.
+        #[arg(long, action = ArgAction::Set)]
+        allow_encrypt: Option<bool>,
     },
 }
 
@@ -291,37 +296,19 @@ enum SecretCommand {
     Rotate,
     /// List secret metadata for this vault; never prints secret values.
     List,
-    /// Human-only: encrypt a value read from stdin and append a secret block to a note.
+    /// Human-only: encrypt a value read from stdin and append an inline secret field to a note.
     Add {
-        /// Note id that will receive the encrypted block.
+        /// Note id that will receive the inline encrypted field.
         note: String,
-        /// Non-secret display label for this secret.
-        #[arg(long)]
-        label: String,
+        /// Non-secret visible outer display text for this secret (--label is accepted as an alias).
+        #[arg(long = "display", alias = "label")]
+        display: String,
         /// password, api-key, token, private-key, certificate, totp or generic.
         #[arg(long, default_value = "generic")]
         kind: String,
-        /// URL prefix that the broker-side HTTP use action may access (repeatable).
-        #[arg(long = "allow-url", value_delimiter = ',')]
-        allow_url: Vec<String>,
-        /// Explicitly allow the plaintext to be returned to an AI chat later.
-        #[arg(long)]
-        allow_chat_plaintext: bool,
     },
     /// Human-only: find a secret block by id in the vault, decrypt it, and print plaintext.
     Show { id: String },
-    /// Change one secret's MCP policy. Never callable through MCP itself.
-    Policy {
-        id: String,
-        #[arg(long)]
-        allow_chat_plaintext: Option<bool>,
-        /// Add URL prefixes allowed for the broker-side HTTP action (repeatable).
-        #[arg(long = "add-allow-url", value_delimiter = ',')]
-        add_allow_url: Vec<String>,
-        /// Remove all existing allowed URL prefixes before adding any new ones.
-        #[arg(long)]
-        clear_allow_urls: bool,
-    },
 }
 
 #[derive(Subcommand)]
@@ -492,10 +479,8 @@ fn run_secret(
         }
         SecretCommand::Add {
             note: note_id,
-            label,
+            display,
             kind,
-            allow_url,
-            allow_chat_plaintext,
         } => {
             let kind = SecretKind::parse(&kind).ok_or_else(|| {
                 CoreError::invalid_input(format!(
@@ -503,20 +488,14 @@ fn run_secret(
                 ))
             })?;
             let plaintext = read_secret_from_stdin()?;
+            validate_secret_display_text(&display)?;
             note.read_by_id(note_id.trim())?;
             let mut store = SecretStore::init_or_open(&keystore_path, &note.vault_root)?;
-            let (block, summary) = store.add_secret(
-                kind,
-                &label,
-                SecretPolicy {
-                    allow_plaintext_to_chat: allow_chat_plaintext,
-                    allow_url_prefixes: allow_url,
-                },
-                &plaintext,
-            )?;
+            let (block, summary) = store.add_inline_secret_with_kind(kind, &display, &plaintext)?;
+            let field = render_inline_secret(&display, &block);
             let read = note.read_by_id(note_id.trim())?;
             let input = UpdateInput {
-                append: Some(render_secret_block(&block)),
+                append: Some(format!("{field}\n")),
                 ..Default::default()
             };
             match note.update(
@@ -531,7 +510,9 @@ fn run_secret(
                     "path": view.path,
                     "revision": view.revision,
                     "block": block,
-                    "policy": summary.policy
+                    "field": field,
+                    "kind": summary.kind,
+                    "label": summary.label
                 })),
                 Err(err) => {
                     if let Err(rollback) = store.discard_secret(&summary.id) {
@@ -605,27 +586,6 @@ fn run_secret(
                     .map_err(|_| CoreError::internal("failed to write secret plaintext"))?;
             }
             Ok(())
-        }
-        SecretCommand::Policy {
-            id,
-            allow_chat_plaintext,
-            add_allow_url,
-            clear_allow_urls,
-        } => {
-            let mut store = SecretStore::open(&keystore_path, &note.vault_root)?;
-            let current = store.secret(id.trim()).ok_or_else(|| {
-                CoreError::not_found(format!("secret `{}` does not exist", id.trim()))
-            })?;
-            let mut policy = current.policy;
-            if let Some(value) = allow_chat_plaintext {
-                policy.allow_plaintext_to_chat = value;
-            }
-            if clear_allow_urls {
-                policy.allow_url_prefixes.clear();
-            }
-            policy.allow_url_prefixes.extend(add_allow_url);
-            let updated = store.set_policy(id.trim(), policy)?;
-            print_json(&updated)
         }
     }
 }
@@ -892,6 +852,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                 allow_create,
                 allow_modify,
                 allow_delete,
+                allow_encrypt,
             } => {
                 let mut note = NoteService::open_system(&vault, cache_override)?;
                 let current = note.config.mcp.stdio.effective_permissions();
@@ -912,6 +873,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                     (McpPermission::Create, allow_create),
                     (McpPermission::Modify, allow_modify),
                     (McpPermission::Delete, allow_delete),
+                    (McpPermission::Encrypt, allow_encrypt),
                 ] {
                     if let Some(value) = value {
                         permissions.set(permission, value);

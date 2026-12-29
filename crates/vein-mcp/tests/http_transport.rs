@@ -447,7 +447,7 @@ fn read_only_mode_serves_reads_and_rejects_writes_with_read_only() {
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, TOOL_NAMES);
-    assert_eq!(tools.len(), 14);
+    assert_eq!(tools.len(), 16);
 
     let search = client.tool(3, "vein_search", json!({ "query": "anything" }));
     assert_eq!(search["isError"], false);

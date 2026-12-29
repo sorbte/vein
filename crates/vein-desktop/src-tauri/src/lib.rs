@@ -31,6 +31,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, Runtime, State, WebviewWindow, WebviewWindowBuilder};
 use vein_core::config::{McpPermission, McpPermissions};
+use vein_core::secret::{KeyStoreStatus, SecretBlock};
 
 use args::CliArgs;
 use desktop_backend::{
@@ -591,6 +592,74 @@ async fn vein_delete_folder(state: State<'_, AppState>, name: String) -> Result<
     with_backend(&state, |backend| backend.delete_folder(&name))
 }
 
+/// Ensure the current vault's keystore exists and return its status. Secret
+/// commands below only ever return ciphertext or non-sensitive metadata; the
+/// single plaintext-returning command (`secret_decrypt`) exists for the
+/// trusted in-app editor and must never be logged or persisted to Markdown.
+#[tauri::command]
+async fn secret_key_status(state: State<'_, AppState>) -> Result<KeyStoreStatus, String> {
+    with_backend(&state, |backend| backend.secret_key_status())
+}
+
+#[tauri::command]
+async fn secret_key_rotate(state: State<'_, AppState>) -> Result<KeyStoreStatus, String> {
+    with_backend(&state, |backend| backend.secret_key_rotate())
+}
+
+#[tauri::command]
+async fn secret_key_export(
+    state: State<'_, AppState>,
+    passphrase: String,
+) -> Result<String, String> {
+    with_backend(&state, |backend| backend.secret_key_export(&passphrase))
+}
+
+#[tauri::command]
+async fn secret_key_import(
+    state: State<'_, AppState>,
+    backup: String,
+    passphrase: String,
+) -> Result<KeyStoreStatus, String> {
+    with_backend(&state, |backend| {
+        backend.secret_key_import(&backup, &passphrase)
+    })
+}
+
+#[tauri::command]
+async fn secret_create(
+    state: State<'_, AppState>,
+    display: String,
+    plaintext: String,
+) -> Result<SecretBlock, String> {
+    with_backend(&state, |backend| {
+        backend.secret_create(&display, &plaintext)
+    })
+}
+
+#[tauri::command]
+async fn secret_decrypt(state: State<'_, AppState>, block: SecretBlock) -> Result<String, String> {
+    with_backend(&state, |backend| backend.secret_decrypt(&block))
+}
+
+#[tauri::command]
+async fn secret_update(
+    state: State<'_, AppState>,
+    block: SecretBlock,
+    plaintext: String,
+) -> Result<SecretBlock, String> {
+    with_backend(&state, |backend| backend.secret_update(&block, &plaintext))
+}
+
+#[tauri::command]
+async fn secret_remove(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    with_backend(&state, |backend| backend.secret_remove(&id))
+}
+
+#[tauri::command]
+async fn secret_prune(state: State<'_, AppState>, ids: Vec<String>) -> Result<Vec<String>, String> {
+    with_backend(&state, |backend| backend.secret_prune(ids))
+}
+
 #[tauri::command]
 async fn runtime_snapshot(state: State<'_, AppState>) -> Result<RuntimeSnapshot, String> {
     with_backend(&state, |backend| Ok(backend.runtime_snapshot()))
@@ -952,6 +1021,15 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
             vein_folders,
             vein_create_folder,
             vein_delete_folder,
+            secret_key_status,
+            secret_key_rotate,
+            secret_key_export,
+            secret_key_import,
+            secret_create,
+            secret_decrypt,
+            secret_update,
+            secret_remove,
+            secret_prune,
             runtime_snapshot,
             runtime_save_settings,
             runtime_run_patrol,

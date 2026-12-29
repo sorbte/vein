@@ -4,6 +4,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use vein_core::secret::{extract_secret_blocks, mask_secret_blocks};
 
 fn exe() -> &'static str {
     env!("CARGO_BIN_EXE_vein")
@@ -110,10 +111,37 @@ impl Env {
             )
         })
     }
+
+    fn call_stdio_secret_list(&self) -> (Value, bool) {
+        let mut child = self
+            .command()
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "vein_secret_list", "arguments": {} }
+        });
+        writeln!(stdin, "{request}").unwrap();
+        stdin.flush().unwrap();
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        let response: Value = serde_json::from_str(&line).unwrap();
+        drop(stdin);
+        let status = child.wait().unwrap();
+        (response["result"].clone(), status.success())
+    }
 }
 
 #[test]
-fn cli_encrypts_into_markdown_and_keeps_keys_out_of_vault() {
+fn cli_encrypts_into_inline_markdown_and_keeps_keys_out_of_vault() {
     let env = Env::new();
     let created = env.run_json(&[
         "create",
@@ -134,29 +162,45 @@ fn cli_encrypts_into_markdown_and_keeps_keys_out_of_vault() {
             "secret",
             "add",
             &note_id,
-            "--label",
+            "--display",
             "部署令牌",
             "--kind",
             "token",
-            "--allow-url",
-            "https://api.example.com/v1",
         ],
         &format!("{plaintext}\n"),
     );
     let secret_id = added["secret_id"].as_str().unwrap().to_string();
     assert!(secret_id.starts_with("sec_"));
     assert_eq!(added["block"]["alg"], "chacha20-poly1305");
+    assert_eq!(added["label"], "部署令牌");
+    assert_eq!(added["kind"], "token");
+    assert!(added.as_object().unwrap().get("policy").is_none());
+    let field = added["field"].as_str().unwrap().to_string();
+    assert!(
+        field.starts_with("[部署令牌](vein-secret:"),
+        "unexpected inline field: {field}"
+    );
     assert!(!added.to_string().contains(plaintext));
 
     let read = env.run_json(&["read", "--id", &note_id]);
     let raw = read["raw"].as_str().unwrap();
-    assert!(raw.contains("```vein-secret"));
-    assert!(raw.contains(&secret_id));
+    assert!(raw.contains(&field));
+    assert!(raw.contains("[部署令牌](vein-secret:"));
+    assert!(!raw.contains("```vein-secret"));
     assert!(raw.contains("公开正文 searchable-public-word"));
     assert!(!raw.contains(plaintext));
+    let blocks = extract_secret_blocks(raw);
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].id, secret_id);
+    let masked = mask_secret_blocks(raw);
+    assert!(masked.contains("公开正文 searchable-public-word"));
+    assert!(masked.contains("部署令牌"));
+    assert!(!masked.contains("vein-secret:"));
+    assert!(!masked.contains(&blocks[0].ciphertext));
+    assert!(!masked.contains(&blocks[0].nonce));
 
-    // Real Tantivy-backed search must not index the ciphertext block or any
-    // plaintext accidentally placed inside a `vein-secret` fence.
+    // Real Tantivy-backed search must not index the inline ciphertext or any
+    // plaintext inside a legacy fence.
     let public_hits = env.run_json(&["search", "searchable-public-word", "--limit", "8"]);
     assert!(public_hits["total_matches"].as_u64().unwrap() >= 1);
     let secret_hits = env.run_json(&["search", plaintext, "--limit", "8"]);
@@ -187,13 +231,13 @@ fn cli_encrypts_into_markdown_and_keeps_keys_out_of_vault() {
     assert_eq!(listed["secrets"].as_array().unwrap().len(), 1);
     assert_eq!(listed["secrets"][0]["id"], secret_id);
     assert_eq!(listed["secrets"][0]["label"], "部署令牌");
-    assert_eq!(
-        listed["secrets"][0]["policy"]["allow_url_prefixes"],
-        json!(["https://api.example.com/v1"])
-    );
-    assert_eq!(
-        listed["secrets"][0]["policy"]["allow_plaintext_to_chat"],
-        false
+    assert_eq!(listed["secrets"][0]["kind"], "token");
+    assert!(
+        listed["secrets"][0]
+            .as_object()
+            .unwrap()
+            .get("policy")
+            .is_none()
     );
     assert!(!listed.to_string().contains(plaintext));
 
@@ -227,20 +271,28 @@ fn cli_encrypts_into_markdown_and_keeps_keys_out_of_vault() {
     );
     assert!(shown.stdout.is_empty());
 
-    let policy = env.run_json(&[
+    // Legacy policy flags/subcommands are no longer accepted.
+    let legacy_url_flag = env.run(&[
         "secret",
-        "policy",
-        &secret_id,
-        "--allow-chat-plaintext",
-        "true",
-        "--add-allow-url",
-        "https://api.example.com/v2",
+        "add",
+        &note_id,
+        "--display",
+        "x",
+        "--allow-url",
+        "https://api.example.com",
     ]);
-    assert_eq!(policy["policy"]["allow_plaintext_to_chat"], true);
-    assert_eq!(
-        policy["policy"]["allow_url_prefixes"],
-        json!(["https://api.example.com/v1", "https://api.example.com/v2"])
-    );
+    assert!(!legacy_url_flag.status.success());
+    let legacy_chat_flag = env.run(&[
+        "secret",
+        "add",
+        &note_id,
+        "--display",
+        "x",
+        "--allow-chat-plaintext",
+    ]);
+    assert!(!legacy_chat_flag.status.success());
+    let legacy_policy = env.run(&["secret", "policy", &secret_id]);
+    assert!(!legacy_policy.status.success());
 
     let rotated = env.run_json(&["secret", "rotate"]);
     assert_ne!(
@@ -254,46 +306,131 @@ fn cli_encrypts_into_markdown_and_keeps_keys_out_of_vault() {
     assert_eq!(read_after["raw"].as_str().unwrap(), raw);
 
     // A failed add against a missing note must not leave an orphan entry.
+    // --label remains accepted as a compatibility alias for --display.
     let failed = env.run_with_stdin(
         &["secret", "add", "note_does_not_exist", "--label", "orphan"],
         "orphan-value",
     );
     assert!(!failed.status.success());
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("NOT_FOUND"),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&failed.stderr)
+    );
     let still = env.run_json(&["secret", "list"]);
     assert_eq!(still["secrets"].as_array().unwrap().len(), 1);
 
-    // stdio MCP without any desktop runtime can read the same keystore when
-    // CLI args point it at the temp config dir, and only exposes metadata.
+    // stdio MCP requires the independent encrypt permission; the old default
+    // stdio grants (create + modify) must not imply it.
     env.run_json(&["config", "set-stdio", "--enabled", "true"]);
-    let mut child = env
-        .command()
-        .arg("mcp")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
-    let request = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": { "name": "vein_secret_list", "arguments": {} }
-    });
-    writeln!(stdin, "{request}").unwrap();
-    stdin.flush().unwrap();
-    let mut line = String::new();
-    stdout.read_line(&mut line).unwrap();
-    let response: Value = serde_json::from_str(&line).unwrap();
-    let result = &response["result"];
+    let (denied, ok) = env.call_stdio_secret_list();
+    assert!(ok);
+    assert_eq!(denied["isError"], true, "{denied}");
+    let error = &denied["structuredContent"]["error"];
+    assert_eq!(error["code"], "READ_ONLY");
+    assert_eq!(error["details"]["reason"], "permission_disabled");
+    assert_eq!(error["details"]["required_permission"], "encrypt");
+    assert_eq!(error["details"]["permissions"], json!(["create", "modify"]));
+    assert!(!denied.to_string().contains(plaintext));
+
+    let enabled = env.run_json(&[
+        "config",
+        "set-stdio",
+        "--enabled",
+        "true",
+        "--allow-encrypt",
+        "true",
+    ]);
+    assert_eq!(
+        enabled["mcp"]["stdio"]["permissions"],
+        json!(["create", "modify", "encrypt"])
+    );
+    let (result, ok) = env.call_stdio_secret_list();
+    assert!(ok);
     assert_eq!(result["isError"], false, "{result}");
     assert_eq!(result["structuredContent"]["keystore"]["initialized"], true);
-    assert_eq!(result["structuredContent"]["secrets"][0]["id"], secret_id);
-    assert!(!line.contains(plaintext));
-    drop(stdin);
-    let status = child.wait().unwrap();
-    assert!(status.success());
+    let entry = &result["structuredContent"]["secrets"][0];
+    assert_eq!(entry["id"], secret_id);
+    assert_eq!(entry["kind"], "token");
+    assert_eq!(entry["label"], "部署令牌");
+    assert!(entry.as_object().unwrap().get("policy").is_none());
+    assert!(!result.to_string().contains(plaintext));
+}
+
+#[test]
+fn cli_accepts_legacy_label_alias_for_display_text() {
+    let env = Env::new();
+    let created = env.run_json(&["create", "Alias note", "--body", "公开正文"]);
+    let note_id = created["id"].as_str().unwrap().to_string();
+    let plaintext = "CLI-ALIAS-PLAINTEXT-8841";
+    let added = env.run_with_stdin_json(
+        &["secret", "add", &note_id, "--label", "旧参数别名"],
+        &format!("{plaintext}\n"),
+    );
+    assert_eq!(added["label"], "旧参数别名");
+    let field = added["field"].as_str().unwrap();
+    assert!(field.starts_with("[旧参数别名](vein-secret:"));
+    let read = env.run_json(&["read", "--id", &note_id]);
+    assert!(read["raw"].as_str().unwrap().contains(field));
+    assert!(!read.to_string().contains(plaintext));
+    let listed = env.run_json(&["secret", "list"]);
+    assert_eq!(listed["secrets"][0]["label"], "旧参数别名");
+}
+
+#[test]
+fn cli_rejects_multiline_display_without_writing_and_allows_empty_display() {
+    let env = Env::new();
+    let created = env.run_json(&["create", "Display guard note", "--body", "公开正文"]);
+    let note_id = created["id"].as_str().unwrap().to_string();
+    let plaintext = "CLI-DISPLAY-GUARD-9271";
+
+    let failed = env.run_with_stdin(
+        &["secret", "add", &note_id, "--display", "第一行\n第二行"],
+        &format!("{plaintext}\n"),
+    );
+    assert!(!failed.status.success());
+    assert!(failed.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        stderr.contains("single line") || stderr.contains("display text"),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        !stderr.contains(plaintext),
+        "stderr leaked plaintext: {stderr}"
+    );
+
+    let listed = env.run_json(&["secret", "list"]);
+    assert_eq!(listed["keystore"]["initialized"], false);
+    assert_eq!(listed["secrets"], json!([]));
+    assert!(
+        walk(&env.config).is_empty(),
+        "invalid display text must not initialize the keystore: {:?}",
+        walk(&env.config)
+    );
+    let read = env.run_json(&["read", "--id", &note_id]);
+    let raw = read["raw"].as_str().unwrap();
+    assert!(!raw.contains("vein-secret:"));
+    assert!(!raw.contains(plaintext));
+
+    let added = env.run_with_stdin_json(
+        &["secret", "add", &note_id, "--display", ""],
+        &format!("{plaintext}\n"),
+    );
+    assert_eq!(added["kind"], "generic");
+    let label = added["label"].as_str().unwrap();
+    assert!(!label.trim().is_empty());
+    assert!(label.chars().count() <= 160);
+    let field = added["field"].as_str().unwrap();
+    assert!(field.starts_with("[](vein-secret:"), "{field}");
+    let read = env.run_json(&["read", "--id", &note_id]);
+    let raw = read["raw"].as_str().unwrap();
+    assert!(raw.contains(field));
+    assert!(!raw.contains(plaintext));
+    let listed = env.run_json(&["secret", "list"]);
+    assert_eq!(listed["keystore"]["initialized"], true);
+    assert_eq!(listed["secrets"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["secrets"][0]["label"], label);
 }
 
 fn walk(root: &std::path::Path) -> Vec<PathBuf> {

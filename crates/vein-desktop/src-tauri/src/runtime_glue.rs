@@ -761,8 +761,9 @@ mod tests {
 
         // Every subset roundtrips in canonical order regardless of the legacy
         // mirrors, and duplicate / out-of-order form input is normalized.
-        for bits in 0..8u8 {
-            let permissions = McpPermissions::new(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+        for bits in 0..16u8 {
+            let permissions = McpPermissions::new(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0)
+                .with_encrypt(bits & 8 != 0);
             let mut settings = HttpSettings {
                 enabled: true,
                 ..HttpSettings::default()
@@ -932,8 +933,10 @@ mod tests {
         );
         assert_eq!(https_roundtrip.to_settings().unwrap(), parsed);
 
-        // Legacy read-write + allow_delete keeps all capabilities after
-        // migration; a stale delete opt-in outside read-write stays dropped.
+        // Legacy read-write + allow_delete keeps the three pre-existing
+        // capabilities after migration; encryption use is a separate opt-in and
+        // must never be granted implicitly, while a stale delete opt-in outside
+        // read-write stays dropped.
         let legacy_all = HttpsSettings {
             enabled: true,
             write_mode: McpWriteMode::ReadWrite,
@@ -947,7 +950,15 @@ mod tests {
             migrated.effective_permissions(),
             McpPermissions::new(true, true, true)
         );
-        assert_eq!(migrated.permissions, Some(McpPermission::ALL.to_vec()));
+        assert!(!migrated.effective_permissions().encrypt);
+        assert_eq!(
+            migrated.permissions,
+            Some(vec![
+                McpPermission::Create,
+                McpPermission::Modify,
+                McpPermission::Delete,
+            ])
+        );
         assert!(migrated.write_enabled);
         assert!(migrated.allow_delete);
         let legacy_stale = HttpsSettings {

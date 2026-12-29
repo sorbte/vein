@@ -118,6 +118,14 @@ fn initialize_negotiates_supported_versions_and_advertises_instructions() {
         assert!(instructions.contains("写入知脉"));
         assert!(instructions.contains("知脉无法验证对话中的同意"));
         assert!(instructions.contains("一级标题"));
+        assert!(instructions.contains("vein_secret_encrypt"));
+        assert!(instructions.contains("vein_secret_update"));
+        assert!(instructions.contains("field"));
+        assert!(instructions.contains("「加密」权限"));
+        assert!(instructions.contains("单行"));
+        assert!(instructions.contains("不是事务"));
+        assert!(!instructions.contains("allow_url_prefixes"));
+        assert!(!instructions.contains("allow_plaintext_to_chat"));
         assert!(instructions.contains("/skill"));
         assert!(instructions.contains("folder"));
     }
@@ -182,7 +190,7 @@ fn tools_list_exposes_the_documented_tools_with_titles_annotations_and_schemas()
     let env = setup();
     let response = request(&env.note, 1, "tools/list", json!({}));
     let tools = response["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 14);
+    assert_eq!(tools.len(), 16);
     let names: Vec<&str> = tools
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
@@ -326,6 +334,70 @@ fn tools_list_exposes_the_documented_tools_with_titles_annotations_and_schemas()
         .find(|tool| tool["name"] == "vein_search")
         .unwrap();
     assert_eq!(search["inputSchema"]["properties"]["limit"]["default"], 8);
+    let secret_use = definitions
+        .iter()
+        .find(|tool| tool["name"] == "vein_secret_use")
+        .unwrap();
+    assert!(secret_use["inputSchema"]["properties"]["block"]["anyOf"].is_array());
+    assert!(
+        secret_use["annotations"]["openWorldHint"]
+            .as_bool()
+            .unwrap()
+    );
+    let secret_reveal = definitions
+        .iter()
+        .find(|tool| tool["name"] == "vein_secret_reveal")
+        .unwrap();
+    assert!(secret_reveal["inputSchema"]["properties"]["block"]["anyOf"].is_array());
+    assert_eq!(secret_reveal["annotations"]["readOnlyHint"], false);
+    assert_eq!(secret_reveal["annotations"]["idempotentHint"], true);
+    assert_eq!(secret_reveal["annotations"]["openWorldHint"], false);
+    let reveal_description = secret_reveal["description"].as_str().unwrap();
+    assert!(reveal_description.contains("明确要求"));
+    assert!(!reveal_description.contains("allow_plaintext_to_chat"));
+    let secret_list = definitions
+        .iter()
+        .find(|tool| tool["name"] == "vein_secret_list")
+        .unwrap();
+    assert!(
+        secret_list["description"]
+            .as_str()
+            .unwrap()
+            .contains("「加密」权限")
+    );
+    let secret_encrypt = definitions
+        .iter()
+        .find(|tool| tool["name"] == "vein_secret_encrypt")
+        .unwrap();
+    assert_eq!(
+        secret_encrypt["inputSchema"]["required"],
+        json!(["display_text", "plaintext"])
+    );
+    let encrypt_description = secret_encrypt["description"].as_str().unwrap();
+    assert!(encrypt_description.contains("原样"));
+    assert!(encrypt_description.contains("field"));
+    assert!(encrypt_description.contains("永远不要自行"));
+    assert!(encrypt_description.contains("单行"));
+    assert!(
+        secret_encrypt["inputSchema"]["properties"]["display_text"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("单行")
+    );
+    let secret_update = definitions
+        .iter()
+        .find(|tool| tool["name"] == "vein_secret_update")
+        .unwrap();
+    assert_eq!(
+        secret_update["inputSchema"]["required"],
+        json!(["id", "expected_revision", "secret_id", "plaintext"])
+    );
+    let update_secret_description = secret_update["description"].as_str().unwrap();
+    assert!(update_secret_description.contains("REVISION_CONFLICT"));
+    assert!(update_secret_description.contains("不返回明文"));
+    assert!(!update_secret_description.contains("原子更新"));
+    assert!(update_secret_description.contains("不是事务"));
+    assert!(update_secret_description.contains("updated_at"));
 }
 
 fn search_annotation(definitions: &[Value], name: &str) -> bool {
@@ -366,6 +438,7 @@ fn assert_permission_denied(
         "create" => "创建",
         "modify" => "修改",
         "delete" => "删除",
+        "encrypt" => "加密",
         other => panic!("unexpected permission {other}"),
     };
     assert!(hint.contains(expected_label), "{tool}: {hint}");
@@ -373,6 +446,7 @@ fn assert_permission_denied(
         "create" => "--allow-create true",
         "modify" => "--allow-modify true",
         "delete" => "--allow-delete true",
+        "encrypt" => "--allow-encrypt true",
         other => panic!("unexpected permission {other}"),
     };
     assert!(hint.contains(expected_flag), "{tool}: {hint}");

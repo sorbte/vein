@@ -30,7 +30,7 @@ export interface BackendVerification {
 }
 
 export type McpWriteMode = "read-only" | "create-only" | "read-write";
-export type McpPermission = "create" | "modify" | "delete";
+export type McpPermission = "create" | "modify" | "delete" | "encrypt";
 
 export interface WireNote {
   id: string;

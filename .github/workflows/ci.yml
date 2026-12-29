@@ -126,6 +126,8 @@ jobs:
           node --test src/lib/backlinks.test.ts
           node --test src/editor/emptyState.test.ts
           node --test src/lib/linkEditing.test.ts
+          node --test src/editor/secretMarkdown.test.ts
+          node --test src/lib/secretPrune.test.ts
 
       - name: Frontend build
         working-directory: crates/vein-desktop

@@ -56,6 +56,8 @@ import {
   type WikiLinkCandidate,
 } from "./editor/Menus";
 import { LinkEditForm, type LinkEditFormDraft } from "./editor/LinkEditForm";
+import { SecretEditForm } from "./editor/SecretEditForm";
+import { SecretInsertForm } from "./editor/SecretInsertForm";
 import type { ConfirmRequest } from "./Dialogs";
 import {
   displayLinkTarget,
@@ -111,6 +113,7 @@ import {
   inlineHtmlToMarkdown,
   markdownToBlocks,
   normalizeEmptyHtml,
+  stripRemovedSecretFromInlineHtml,
   tableSearchHtml,
   writeClipboard,
   type SlashCommand,
@@ -128,6 +131,24 @@ import {
 } from "../editor/listModel";
 import { extendSelectionAcrossAdjacentBlock, moveCaretAcrossEditables } from "../editor/caret";
 import { syncEditableEmptyState } from "../editor/emptyState";
+import {
+  cleanSecretLabelText,
+  decodeSecretPayload,
+  maskInlineSecretSyntax,
+  normalizeSecretLabelText,
+  SECRET_LABEL_MAX_CHARS,
+  secretLabelElementText,
+  secretFieldLabelText,
+  secretPayloadFromBlock,
+  SECRET_FIELD_CLASS,
+  SECRET_LABEL_CLASS,
+  SECRET_MARK_CLASS,
+} from "../editor/secretMarkdown";
+import {
+  createSecret,
+  updateSecret,
+  type SecretBlockWire,
+} from "../lib/secrets";
 import {
   ZERO_WIDTH,
   anchorFromCaret,
@@ -265,6 +286,34 @@ interface LinkHoverState {
   top: number;
 }
 
+interface SecretHoverState {
+  anchor: HTMLElement;
+  left: number;
+  top: number;
+}
+
+interface SavedSecretInsertRange {
+  range: Range;
+  editable: HTMLElement;
+  blockId: string;
+  itemId?: string;
+}
+
+interface SecretInsertState {
+  position: PopupPosition;
+  initialDisplay: string;
+}
+
+interface ExistingSecretEditState {
+  field: HTMLElement;
+  editable: HTMLElement;
+  blockId: string;
+  itemId?: string;
+  block: SecretBlockWire;
+  payload: string;
+  position: PopupPosition;
+}
+
 interface ExistingLinkEditState {
   anchor: HTMLAnchorElement;
   editable: HTMLElement;
@@ -321,6 +370,12 @@ interface PaperEditorProps {
   onReloadFromDisk: () => void;
   onUpdateTitle: (title: string) => void;
   onUpdateInlineHtml: (blockId: string, html: string) => void;
+  /**
+   * The user unencrypted a field and kept its outer text. The id is only a
+   * cleanup candidate: App prunes it after a successful note save with no
+   * other dirty notes, never as an immediate destructive call.
+   */
+  onSecretUnreferenced?: (secretId: string) => void;
   onUpdateHeadingText: (blockId: string, text: string) => void;
   onUpdateTaskHtml: (blockId: string, itemId: string, html: string) => void;
   onToggleTask: (blockId: string, itemId: string) => void;
@@ -539,6 +594,52 @@ function editorForBlockId(blockId: string, itemId?: string): HTMLElement | null 
     unit.querySelector<HTMLElement>(`.block-list-item[contenteditable="true"]`) ??
     unit.querySelector<HTMLElement>('[data-editable="true"][contenteditable="true"]')
   );
+}
+
+function elementForNode(node: Node | null | undefined): Element | null {
+  if (!node) return null;
+  return node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+}
+
+function closestSecretField(node: Node | null | undefined): HTMLElement | null {
+  return elementForNode(node)?.closest<HTMLElement>(`.${SECRET_FIELD_CLASS}`) ?? null;
+}
+
+/**
+ * True when any part of the range intersects a matching inline element, not
+ * only when an edge sits inside it. A selection that crosses an encrypted
+ * field from outside to outside still intersects it and must be protected.
+ */
+function rangeIntersectsInlineElement(range: Range | null, selector: string): boolean {
+  if (!range) return false;
+  const root = elementForNode(range.commonAncestorContainer);
+  if (root?.closest(selector)) return true;
+  const scope: ParentNode = root ?? document;
+  for (const candidate of Array.from(scope.querySelectorAll<HTMLElement>(selector))) {
+    try {
+      if (range.intersectsNode(candidate)) return true;
+    } catch {
+      // Detached/unusual nodes are covered by the ancestor check above.
+    }
+  }
+  return false;
+}
+
+function rangeIntersectsSecretField(range: Range | null): boolean {
+  return rangeIntersectsInlineElement(range, `.${SECRET_FIELD_CLASS}`);
+}
+
+/** The one field both range edges sit in; lets plain-text paste target its label. */
+function secretFieldContainingRange(range: Range | null): HTMLElement | null {
+  if (!range) return null;
+  const startField = closestSecretField(range.startContainer);
+  const endField = closestSecretField(range.endContainer);
+  return startField && startField === endField ? startField : null;
+}
+
+/** Reject selections intersecting inline code, wikilinks or encrypted fields. */
+function rangeInsideProtectedInline(range: Range): boolean {
+  return rangeIntersectsInlineElement(range, `code.inline-code, a.wikilink, .${SECRET_FIELD_CLASS}`);
 }
 
 function safeCommandState(command: string): boolean {
@@ -910,6 +1011,7 @@ export function PaperEditor({
   onReloadFromDisk,
   onUpdateTitle,
   onUpdateInlineHtml,
+  onSecretUnreferenced,
   onUpdateHeadingText,
   onUpdateTaskHtml,
   onToggleTask,
@@ -942,6 +1044,9 @@ export function PaperEditor({
   const [linkTargetId, setLinkTargetId] = useState<string | null>(null);
   const [linkHover, setLinkHover] = useState<LinkHoverState | null>(null);
   const [editLink, setEditLink] = useState<ExistingLinkEditState | null>(null);
+  const [secretInsert, setSecretInsert] = useState<SecretInsertState | null>(null);
+  const [secretHover, setSecretHover] = useState<SecretHoverState | null>(null);
+  const [editSecret, setEditSecret] = useState<ExistingSecretEditState | null>(null);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [overflowPosition, setOverflowPosition] = useState({ left: 0, top: 0, maxHeight: 0 });
   const [overflowCount, setOverflowCount] = useState(0);
@@ -975,6 +1080,15 @@ export function PaperEditor({
   const linkHoverOverLinkRef = useRef(false);
   const linkHoverOverBarRef = useRef(false);
   const editLinkRef = useRef<ExistingLinkEditState | null>(null);
+  const secretInsertRangeRef = useRef<SavedSecretInsertRange | null>(null);
+  const secretInsertBusyRef = useRef(false);
+  const secretHoverRef = useRef<SecretHoverState | null>(null);
+  const secretHoverBarRef = useRef<HTMLDivElement>(null);
+  const secretHoverHideTimerRef = useRef<number | null>(null);
+  const secretHoverOverFieldRef = useRef(false);
+  const secretHoverOverBarRef = useRef(false);
+  const editSecretRef = useRef<ExistingSecretEditState | null>(null);
+  const secretEditBusyRef = useRef(false);
   const headingMenuRef = useRef<HTMLDivElement>(null);
   const blockHeadingSubmenuRef = useRef<HTMLDivElement>(null);
   const blockHeadingParentRef = useRef<HTMLButtonElement>(null);
@@ -1734,6 +1848,8 @@ export function PaperEditor({
     setLinkSelected(-1);
     setLinkSuggestionOpen(false);
     linkRangeRef.current = null;
+    closeSecretInsertPopover(false);
+    closeEditSecretForm(false);
   }
 
   function closeSlashMenu(): void {
@@ -1752,6 +1868,7 @@ export function PaperEditor({
     closeWikiMenu();
     closeEditLinkForm(false);
     hideLinkHoverBar();
+    hideSecretHoverBar();
     setCodeOptions(null);
     setTableSizePicker(null);
     setContext(null);
@@ -2070,6 +2187,84 @@ export function PaperEditor({
     recordEdit();
   }
 
+  /**
+   * Defensive DOM fallback for label edits (IME/drag/programmatic input that
+   * bypassed the beforeinput guard): fold controls/line separators to spaces,
+   * truncate to the 160-code-point contract, keep payload/data-secret intact,
+   * restore a usable caret, and surface the limit with a toast.
+   */
+  function enforceSecretLabelLimits(editor: HTMLElement | null): boolean {
+    if (!editor) return false;
+    let changed = false;
+    let limited = false;
+    for (const label of Array.from(editor.querySelectorAll<HTMLElement>(`.${SECRET_LABEL_CLASS}`))) {
+      const raw = secretLabelElementText(label);
+      const cleaned = cleanSecretLabelText(raw);
+      const normalized = normalizeSecretLabelText(raw);
+      const hasMarkup = Boolean(label.querySelector("*"));
+      const overLimit = Array.from(cleaned).length > SECRET_LABEL_MAX_CHARS;
+      if (cleaned === raw && !overLimit && !hasMarkup) continue;
+      if (label.textContent !== normalized || hasMarkup) {
+        label.textContent = normalized;
+        changed = true;
+        if (document.activeElement === editor) {
+          const range = document.createRange();
+          range.selectNodeContents(label);
+          range.collapse(false);
+          selectRange(range);
+        }
+      }
+      if (overLimit) limited = true;
+    }
+    if (limited) onToast(`显示文本最多 ${SECRET_LABEL_MAX_CHARS} 个字符`);
+    return changed;
+  }
+
+  /**
+   * Keep direct edits inside the outer label single-line and within 160 code
+   * points before the browser mutates the DOM. Normal typing takes the default
+   * path; control/newline insertion and overflow are folded/blocked here with
+   * a visible limit toast, and the editor state is refreshed via a synthetic
+   * input event after our explicit DOM insertion.
+   */
+  function handleSecretLabelBeforeInput(event: InputEvent): void {
+    if (event.defaultPrevented || event.isComposing) return;
+    // IME composition commits are checked by the input fallback instead.
+    if (event.inputType === "insertCompositionText") return;
+    const target = event.target instanceof Element ? event.target : null;
+    const label = target?.closest<HTMLElement>(`.${SECRET_LABEL_CLASS}`) ?? null;
+    if (!label || !blocksRef.current?.contains(label)) return;
+    const editor = label.closest<HTMLElement>('[data-editable="true"]');
+    if (!editor) return;
+    const selection = window.getSelection();
+    const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+    if (!range || !label.contains(range.commonAncestorContainer)) return;
+    const lineBreak = event.inputType === "insertLineBreak" || event.inputType === "insertParagraph";
+    const rawData = lineBreak ? " " : event.data;
+    if (typeof rawData !== "string") return;
+    const cleanedInsert = cleanSecretLabelText(rawData);
+    const currentLength = Array.from(cleanSecretLabelText(secretLabelElementText(label))).length;
+    const selectedLength = Array.from(cleanSecretLabelText(range.toString())).length;
+    const insertedLength = Array.from(cleanedInsert).length;
+    if (currentLength - selectedLength + insertedLength > SECRET_LABEL_MAX_CHARS) {
+      event.preventDefault();
+      onToast(`显示文本最多 ${SECRET_LABEL_MAX_CHARS} 个字符`);
+      return;
+    }
+    if (!lineBreak && cleanedInsert === event.data) return;
+    event.preventDefault();
+    if (cleanedInsert) {
+      insertTextAtCaretPlain(cleanedInsert);
+    } else {
+      range.deleteContents();
+      range.collapse(true);
+      selectRange(range);
+    }
+    editor.dispatchEvent(
+      new InputEvent("input", { bubbles: true, inputType: event.inputType, data: cleanedInsert }),
+    );
+  }
+
   function handleInlineInput(blockId: string, raw: string): void {
     softEnterChainRef.current = null;
     const block = noteRef.current.blocks.find((entry) => entry.id === blockId);
@@ -2081,7 +2276,10 @@ export function PaperEditor({
       closeWikiMenu();
     } else {
       const editor = editorForBlockId(blockId);
-      if (editor) canonicalizeInlineEditingDom(editor);
+      if (editor) {
+        enforceSecretLabelLimits(editor);
+        canonicalizeInlineEditingDom(editor);
+      }
       const html = cleanInlineHtml(editor?.innerHTML ?? raw);
       onUpdateInlineHtml(blockId, html);
       syncInlineCompletionMenus(editor, blockId);
@@ -2125,7 +2323,10 @@ export function PaperEditor({
   function handleListInput(blockId: string, itemId: string, raw: string): void {
     softEnterChainRef.current = null;
     const editor = editorForBlockId(blockId, itemId);
-    if (editor) canonicalizeInlineEditingDom(editor);
+    if (editor) {
+      enforceSecretLabelLimits(editor);
+      canonicalizeInlineEditingDom(editor);
+    }
     const html = cleanInlineHtml(editor?.innerHTML ?? raw);
     setActiveBlockId(blockId);
     updateListItemHtml(blockId, itemId, html);
@@ -2136,7 +2337,10 @@ export function PaperEditor({
   function handleTaskInput(blockId: string, itemId: string, raw: string): void {
     softEnterChainRef.current = null;
     const editor = editorForBlockId(blockId, itemId);
-    if (editor) canonicalizeInlineEditingDom(editor);
+    if (editor) {
+      enforceSecretLabelLimits(editor);
+      canonicalizeInlineEditingDom(editor);
+    }
     const html = cleanInlineHtml(editor?.innerHTML ?? raw);
     onUpdateTaskHtml(blockId, itemId, html);
     setActiveBlockId(blockId);
@@ -2374,7 +2578,9 @@ export function PaperEditor({
 
   function exportHtmlFile(): void {
     const snapshot = collectSnapshot();
-    const title = snapshot.title.trim() || "未命名笔记";
+    // Neither the HTML body nor the suggested filename may carry an inline
+    // secret token/payload from the note title.
+    const title = maskInlineSecretSyntax(snapshot.title.trim() || "未命名笔记");
     const filename = `${title.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60) || "未命名笔记"}.html`;
     downloadTextFile(filename, buildExportHtml(snapshot.title, snapshot.blocks), "text/html;charset=utf-8");
     onToast("已生成 HTML 文件并触发本地下载（未写入 vault）");
@@ -2410,6 +2616,13 @@ export function PaperEditor({
     const startLink = rangeStartElement?.closest<HTMLAnchorElement>("a.wikilink") ?? null;
     const endLink = rangeEndElement?.closest<HTMLAnchorElement>("a.wikilink") ?? null;
     if (startLink && startLink === endLink) {
+      setSelectionMenu((previous) => (previous ? null : previous));
+      return;
+    }
+    if (rangeIntersectsSecretField(range)) {
+      // The label is plain text: formatting and link actions would be stripped
+      // by the sanitiser, so do not advertise them inside an encrypted field.
+      setInlinePressed((previous) => (previous === NO_FORMAT ? previous : NO_FORMAT));
       setSelectionMenu((previous) => (previous ? null : previous));
       return;
     }
@@ -2474,6 +2687,10 @@ export function PaperEditor({
       return;
     }
     const range = selection.getRangeAt(0);
+    if (rangeIntersectsSecretField(range)) {
+      onToast("加密字段内仅支持纯文本编辑");
+      return;
+    }
     const editor = closestEditable(range.commonAncestorContainer);
     const startEditor = closestEditable(range.startContainer);
     const endEditor = closestEditable(range.endContainer);
@@ -2559,8 +2776,15 @@ export function PaperEditor({
 
   function openLinkPopover(): void {
     if (mode !== "edit") return;
+    closeSecretInsertPopover(false);
+    closeEditSecretForm(false);
+    hideSecretHoverBar();
     const selection = window.getSelection();
     const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+    if (rangeIntersectsSecretField(range)) {
+      onToast("加密字段内仅支持纯文本，无法插入链接");
+      return;
+    }
     if (range) {
       const editor = closestEditable(range.commonAncestorContainer);
       const unit = editor ? closestBlockUnit(editor) : null;
@@ -2730,6 +2954,7 @@ export function PaperEditor({
 
   function showLinkHoverBar(anchor: HTMLAnchorElement): void {
     if (mode !== "edit" || !anchor.isConnected || editLinkRef.current) return;
+    hideSecretHoverBar();
     clearLinkHoverTimer();
     const position = placeLinkHoverBar(anchor);
     linkHoverOverLinkRef.current = true;
@@ -2876,22 +3101,42 @@ export function PaperEditor({
   }
 
   function handleBlocksPointerOver(event: ReactPointerEvent<HTMLDivElement>): void {
-    if (mode !== "edit" || editLinkRef.current) return;
     const target = event.target instanceof Element ? event.target : null;
+    const related = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+    const field = target?.closest<HTMLElement>(`.${SECRET_FIELD_CLASS}`) ?? null;
+    if (field && blocksRef.current?.contains(field)) {
+      // Hover actions work in both edit and read mode; wikilink actions below
+      // remain edit-only so read mode never shows two toolbars.
+      if (editSecretRef.current || editLinkRef.current || secretInsertRangeRef.current) return;
+      if (related && field.contains(related)) return;
+      secretHoverOverFieldRef.current = true;
+      showSecretHoverBar(field);
+      return;
+    }
+    if (mode !== "edit" || editLinkRef.current) return;
     const link = target?.closest<HTMLAnchorElement>("a.wikilink");
     if (!link || !blocksRef.current?.contains(link)) return;
-    const related = event.relatedTarget instanceof Node ? event.relatedTarget : null;
     if (related && link.contains(related)) return;
     linkHoverOverLinkRef.current = true;
     showLinkHoverBar(link);
   }
 
   function handleBlocksPointerOut(event: ReactPointerEvent<HTMLDivElement>): void {
-    if (mode !== "edit") return;
     const target = event.target instanceof Element ? event.target : null;
+    const related = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+    const field = target?.closest<HTMLElement>(`.${SECRET_FIELD_CLASS}`) ?? null;
+    if (field) {
+      const active = secretHoverRef.current;
+      if (!active || active.anchor !== field) return;
+      if (related && field.contains(related)) return;
+      secretHoverOverFieldRef.current = false;
+      if (related && secretHoverBarRef.current?.contains(related)) return;
+      scheduleSecretHoverHide();
+      return;
+    }
+    if (mode !== "edit") return;
     const link = target?.closest<HTMLAnchorElement>("a.wikilink");
     if (!link) return;
-    const related = event.relatedTarget instanceof Node ? event.relatedTarget : null;
     if (related && link.contains(related)) return;
     const active = linkHoverRef.current;
     if (!active || active.anchor !== link) return;
@@ -2917,6 +3162,375 @@ export function PaperEditor({
     scheduleLinkHoverHide();
   }
 
+  /* ───────────────────────── Inline encrypted fields ───────────────────────── */
+
+  function clearSecretHoverTimer(): void {
+    if (secretHoverHideTimerRef.current !== null) {
+      window.clearTimeout(secretHoverHideTimerRef.current);
+      secretHoverHideTimerRef.current = null;
+    }
+  }
+
+  function hideSecretHoverBar(): void {
+    clearSecretHoverTimer();
+    secretHoverOverFieldRef.current = false;
+    secretHoverOverBarRef.current = false;
+    if (secretHoverRef.current) {
+      secretHoverRef.current = null;
+      setSecretHover(null);
+    }
+  }
+
+  function scheduleSecretHoverHide(): void {
+    clearSecretHoverTimer();
+    secretHoverHideTimerRef.current = window.setTimeout(() => {
+      secretHoverHideTimerRef.current = null;
+      if (secretHoverOverFieldRef.current || secretHoverOverBarRef.current) return;
+      hideSecretHoverBar();
+    }, 160);
+  }
+
+  function placeSecretHoverBar(anchor: HTMLElement): { left: number; top: number } {
+    // Two 32px icon buttons, a 2px gap and the shared toolbar's 6px side padding.
+    return placePopup(rectAnchor(anchor.getBoundingClientRect()), 78, 42, {
+      gap: 6,
+      align: "start",
+    });
+  }
+
+  function showSecretHoverBar(anchor: HTMLElement): void {
+    if (!anchor.isConnected || editSecretRef.current || editLinkRef.current || secretInsertRangeRef.current) return;
+    clearSecretHoverTimer();
+    hideLinkHoverBar();
+    const position = placeSecretHoverBar(anchor);
+    secretHoverOverFieldRef.current = true;
+    const current = secretHoverRef.current;
+    if (current && current.anchor === anchor && current.left === position.left && current.top === position.top) {
+      return;
+    }
+    const next: SecretHoverState = { anchor, left: position.left, top: position.top };
+    secretHoverRef.current = next;
+    setSecretHover(next);
+  }
+
+  function handleSecretHoverBarEnter(): void {
+    if (!secretHoverRef.current) return;
+    secretHoverOverBarRef.current = true;
+    clearSecretHoverTimer();
+  }
+
+  function handleSecretHoverBarLeave(event: ReactPointerEvent<HTMLDivElement>): void {
+    secretHoverOverBarRef.current = false;
+    const hover = secretHoverRef.current;
+    if (!hover) return;
+    const related = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+    if (related && hover.anchor.contains(related)) {
+      clearSecretHoverTimer();
+      return;
+    }
+    scheduleSecretHoverHide();
+  }
+
+  function createSecretFieldElement(label: string, payload: string): HTMLSpanElement {
+    const field = document.createElement("span");
+    field.className = SECRET_FIELD_CLASS;
+    field.dataset.secret = payload;
+    const mark = document.createElement("span");
+    mark.className = SECRET_MARK_CLASS;
+    mark.setAttribute("aria-hidden", "true");
+    mark.setAttribute("contenteditable", "false");
+    const text = document.createElement("span");
+    text.className = SECRET_LABEL_CLASS;
+    text.textContent = label;
+    field.append(mark, text);
+    return field;
+  }
+
+  function toggleSecretInsertPopover(trigger: HTMLElement): void {
+    if (secretInsertRangeRef.current) {
+      if (!secretInsertBusyRef.current) closeSecretInsertPopover(false);
+      return;
+    }
+    if (mode !== "edit") return;
+    const selection = window.getSelection();
+    const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+    if (!range) {
+      onToast("先把光标放进正文、引用、待办或列表的文字中");
+      return;
+    }
+    if (rangeInsideProtectedInline(range)) {
+      onToast("不能在链接、行内代码或加密字段内插入加密内容");
+      return;
+    }
+    const editor = closestEditable(range.commonAncestorContainer);
+    const startEditor = closestEditable(range.startContainer);
+    const endEditor = closestEditable(range.endContainer);
+    const unit = editor ? closestBlockUnit(editor) : null;
+    if (
+      !editor ||
+      editor !== startEditor ||
+      editor !== endEditor ||
+      !editor.matches(INLINE_EDITABLE_SELECTOR) ||
+      !unit?.dataset.blockId
+    ) {
+      onToast("先把光标放进正文、引用、待办或列表的文字中");
+      return;
+    }
+    const saved: SavedSecretInsertRange = {
+      range: range.cloneRange(),
+      editable: editor,
+      blockId: unit.dataset.blockId,
+      itemId: editor.classList.contains("task-text")
+        ? editor.dataset.id
+        : editor.classList.contains("block-list-item")
+          ? editor.dataset.listId
+          : undefined,
+    };
+    const initialDisplay = range.collapsed
+      ? ""
+      : normalizeSecretLabelText(range.toString()).trim();
+    const position = placePopup(rectAnchor(trigger.getBoundingClientRect()), 340, 330, {
+      gap: 6,
+      align: "start",
+    });
+    closeAllMenus();
+    secretInsertRangeRef.current = saved;
+    secretInsertBusyRef.current = false;
+    setSecretInsert({ position, initialDisplay });
+  }
+
+  function closeSecretInsertPopover(restoreEditorFocus = false): void {
+    const saved = secretInsertRangeRef.current;
+    secretInsertRangeRef.current = null;
+    secretInsertBusyRef.current = false;
+    setSecretInsert(null);
+    if (!restoreEditorFocus || !saved || !saved.editable.isConnected) return;
+    saved.editable.focus({ preventScroll: true });
+    try {
+      const restored = saved.range.cloneRange();
+      if (saved.editable.contains(restored.commonAncestorContainer)) selectRange(restored);
+      else placeCaret(saved.editable, "end");
+    } catch {
+      placeCaret(saved.editable, "end");
+    }
+  }
+
+  async function submitSecretInsert(display: string, secret: string): Promise<void> {
+    const saved = secretInsertRangeRef.current;
+    if (!saved || !saved.editable.isConnected) {
+      throw new Error("原选区已失效，请重新选中文字后再试");
+    }
+    let range: Range;
+    try {
+      range = saved.range.cloneRange();
+    } catch {
+      throw new Error("原选区已失效，请重新选中文字后再试");
+    }
+    if (!saved.editable.contains(range.commonAncestorContainer)) {
+      throw new Error("原选区已失效，请重新选中文字后再试");
+    }
+    const cleanedDisplay = cleanSecretLabelText(display);
+    if (Array.from(cleanedDisplay).length > SECRET_LABEL_MAX_CHARS) {
+      throw new Error(`显示文本最多 ${SECRET_LABEL_MAX_CHARS} 个字符`);
+    }
+    const label = cleanedDisplay.trim();
+    // createSecret only resolves inside the desktop app; in demo mode it
+    // rejects and the form turns that into an inline error. Empty display
+    // text is a valid encrypted field: the lock mark and payload still exist.
+    const block = await createSecret(label, secret);
+    const payload = secretPayloadFromBlock(block);
+    if (!payload) throw new Error("加密服务返回了无效的密文引用");
+    if (!saved.editable.isConnected || !saved.editable.contains(range.commonAncestorContainer)) {
+      throw new Error("原选区已失效，请重新选中文字后再试");
+    }
+    const field = createSecretFieldElement(label, payload);
+    range.deleteContents();
+    range.insertNode(field);
+    const after = document.createRange();
+    after.setStartAfter(field);
+    after.collapse(true);
+    saved.editable.focus({ preventScroll: true });
+    selectRange(after);
+    syncEditableEmptyState(saved.editable);
+    const html = cleanInlineHtml(saved.editable.innerHTML);
+    if (saved.itemId) {
+      if (saved.editable.classList.contains("block-list-item")) {
+        updateListItemHtml(saved.blockId, saved.itemId, html);
+      } else {
+        onUpdateTaskHtml(saved.blockId, saved.itemId, html);
+      }
+    } else {
+      onUpdateInlineHtml(saved.blockId, html);
+    }
+    setActiveBlockId(saved.blockId);
+    recordEdit();
+    secretInsertRangeRef.current = null;
+    secretInsertBusyRef.current = false;
+    setSecretInsert(null);
+    updateInlineStateFromSelection();
+  }
+
+  function openEditSecretForm(field: HTMLElement): void {
+    if (!field.isConnected) return;
+    const payload = field.dataset.secret ?? "";
+    const block = decodeSecretPayload(payload);
+    if (!block) {
+      onToast("加密字段缺少有效的密文信息，无法编辑");
+      return;
+    }
+    const target = inlineEditTargetForNode(field);
+    if (!target) {
+      onToast("加密字段所在内容不可编辑");
+      return;
+    }
+    const position = placePopup(rectAnchor(field.getBoundingClientRect()), 330, 280, {
+      gap: 8,
+      align: "start",
+    });
+    closeAllMenus();
+    hideSecretHoverBar();
+    const next: ExistingSecretEditState = {
+      field,
+      editable: target.editable,
+      blockId: target.blockId,
+      itemId: target.itemId,
+      block,
+      payload,
+      position,
+    };
+    editSecretRef.current = next;
+    secretEditBusyRef.current = false;
+    setEditSecret(next);
+  }
+
+  function closeEditSecretForm(restoreFocus = false): void {
+    const current = editSecretRef.current;
+    editSecretRef.current = null;
+    secretEditBusyRef.current = false;
+    setEditSecret(null);
+    if (
+      restoreFocus &&
+      current &&
+      current.field.isConnected &&
+      current.editable.isConnected &&
+      current.editable.isContentEditable
+    ) {
+      focusAfterEditorNode(current.field, current.editable);
+    }
+  }
+
+  async function saveEditSecretForm(plaintext: string): Promise<void> {
+    const current = editSecretRef.current;
+    if (!current) throw new Error("编辑窗口已关闭");
+    const { field, editable, blockId, itemId, block, payload } = current;
+    if (!field.isConnected || !editable.isConnected) {
+      closeEditSecretForm(false);
+      throw new Error("字段所在内容已变化，请重新打开编辑");
+    }
+    if ((field.dataset.secret ?? "") !== payload) {
+      throw new Error("字段已被其他操作更新，请重新打开编辑");
+    }
+    // The plaintext stays in the popup and is re-encrypted here; only the new
+    // ciphertext reference is written back to data-secret and block HTML.
+    const updated = await updateSecret(block, plaintext);
+    const nextPayload = secretPayloadFromBlock(updated);
+    if (!nextPayload) throw new Error("加密服务返回了无效的密文引用");
+    if (!field.isConnected || (field.dataset.secret ?? "") !== payload) {
+      throw new Error("字段所在内容已变化，无法应用更新");
+    }
+    field.dataset.secret = nextPayload;
+    commitEditedInlineTarget({ editable, blockId, itemId });
+    if (editSecretRef.current === current) closeEditSecretForm(false);
+    if (editable.isContentEditable) focusAfterEditorNode(field, editable);
+    updateInlineStateFromSelection();
+    onToast("已保存加密内容");
+  }
+
+  /**
+   * Deleting a keystore entry is irreversible. Scrub every undo/redo snapshot
+   * that still references the removed id so undo can never restore a field
+   * whose secret cannot be decrypted again.
+   */
+  function scrubRemovedSecretHistory(secretId: string): void {
+    const scrubSnapshot = (snapshot: EditorSnapshot): EditorSnapshot => {
+      let changed = false;
+      const blocks = snapshot.blocks.map((block): Block => {
+        switch (block.type) {
+          case "lead":
+          case "p":
+          case "quote":
+          case "callout": {
+            const html = stripRemovedSecretFromInlineHtml(block.html, secretId);
+            if (html === block.html) return block;
+            changed = true;
+            return { ...block, html };
+          }
+          case "list": {
+            let itemChanged = false;
+            const items = listItemsOf(block).map((item) => {
+              const html = stripRemovedSecretFromInlineHtml(item.html, secretId);
+              if (html === item.html) return item;
+              itemChanged = true;
+              return { ...item, html };
+            });
+            if (!itemChanged) return block;
+            changed = true;
+            return withListItems(block as ListBlockModel, items);
+          }
+          case "tasks": {
+            let taskChanged = false;
+            const items = block.items.map((item) => {
+              const html = stripRemovedSecretFromInlineHtml(item.html, secretId);
+              if (html === item.html) return item;
+              taskChanged = true;
+              return { ...item, html };
+            });
+            if (!taskChanged) return block;
+            changed = true;
+            return { ...block, items };
+          }
+          default:
+            return block;
+        }
+      });
+      return changed ? { title: snapshot.title, blocks } : snapshot;
+    };
+    const history = historyRef.current;
+    history.past = history.past.map(scrubSnapshot);
+    history.future = history.future.map(scrubSnapshot);
+    history.settled = scrubSnapshot(history.settled);
+    history.groupBefore = history.groupBefore ? scrubSnapshot(history.groupBefore) : null;
+  }
+
+  function removeSecretField(field: HTMLElement): void {
+    if (!field.isConnected) return;
+    const payload = field.dataset.secret ?? "";
+    const block = decodeSecretPayload(payload);
+    if (!block) {
+      onToast("加密字段缺少有效的密文信息，无法移除");
+      return;
+    }
+    const target = inlineEditTargetForNode(field);
+    if (!target) {
+      onToast("加密字段所在内容不可编辑");
+      return;
+    }
+    if (editSecretRef.current?.field === field) closeEditSecretForm(false);
+    hideSecretHoverBar();
+    // Two-phase removal: the field immediately becomes its outer plain text,
+    // while the keystore entry is only a cleanup candidate. App prunes it
+    // after this note is durably saved and no other dirty note can still
+    // reference the id, so a failed/conflicting save never loses the key.
+    const textNode = document.createTextNode(secretFieldLabelText(field));
+    scrubRemovedSecretHistory(block.id);
+    field.replaceWith(textNode);
+    commitEditedInlineTarget(target);
+    if (target.editable.isContentEditable) focusAfterEditorNode(textNode, target.editable);
+    updateInlineStateFromSelection();
+    onSecretUnreferenced?.(block.id);
+    onToast("已解除加密，保留显示文本；密钥库条目会在笔记保存后清理");
+  }
+
   /* ───────────────────────── Keyboard: inline + code + table ───────────────────────── */
 
   function handleInlineKeyDown(event: ReactKeyboardEvent<HTMLElement>, blockId: string, itemId?: string): void {
@@ -2926,6 +3540,19 @@ export function PaperEditor({
     const plainEnter = event.key === "Enter" && !event.shiftKey && !mod && !event.altKey;
     if (!plainEnter) softEnterChainRef.current = null;
     const block = noteRef.current.blocks.find((entry) => entry.id === blockId);
+    const secretSelection = currentRange();
+    if (
+      event.key === "Enter" &&
+      secretSelection &&
+      closestSecretField(secretSelection.startContainer)
+    ) {
+      // Display labels are single-line: Enter/Shift+Enter must not split the
+      // block or insert a <br> that could duplicate/drop the encrypted field.
+      event.preventDefault();
+      event.stopPropagation();
+      onToast("加密字段的显示文本不支持换行");
+      return;
+    }
 
     const slashState = slashRef.current;
     if (slashState && slashState.editable === editable && !mod && !event.altKey) {
@@ -4680,6 +5307,16 @@ export function PaperEditor({
         clearDragSelectionState();
         return;
       }
+      if (editSecretRef.current) {
+        event.preventDefault();
+        if (!secretEditBusyRef.current) closeEditSecretForm(true);
+        return;
+      }
+      if (secretInsertRangeRef.current) {
+        event.preventDefault();
+        if (!secretInsertBusyRef.current) closeSecretInsertPopover(true);
+        return;
+      }
       if (editLink) {
         event.preventDefault();
         closeEditLinkForm(true);
@@ -4733,6 +5370,21 @@ export function PaperEditor({
       if (editLinkRef.current && !target.closest("[data-link-edit-scope]")) closeEditLinkForm(false);
       if (linkOpen && !target.closest(".editor-link-anchor")) closeLinkPopover(false);
       if (
+        secretInsertRangeRef.current &&
+        !secretInsertBusyRef.current &&
+        !target.closest("[data-secret-insert-scope]") &&
+        !target.closest(".editor-secret-trigger")
+      ) {
+        closeSecretInsertPopover(false);
+      }
+      if (
+        editSecretRef.current &&
+        !secretEditBusyRef.current &&
+        !target.closest("[data-secret-edit-scope]")
+      ) {
+        closeEditSecretForm(false);
+      }
+      if (
         codeOptions &&
         !target.closest("#codeOptionsMenu") &&
         !target.closest("#tableOptionsMenu") &&
@@ -4757,6 +5409,16 @@ export function PaperEditor({
     document.addEventListener("pointerdown", onPointerDown, true);
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
   });
+
+  useEffect(() => {
+    const root = blocksRef.current;
+    if (!root) return;
+    const onBeforeInput = (event: Event) => handleSecretLabelBeforeInput(event as InputEvent);
+    root.addEventListener("beforeinput", onBeforeInput, true);
+    return () => root.removeEventListener("beforeinput", onBeforeInput, true);
+    // DOM listener only uses refs/stable helpers; the handler closes over refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
@@ -4903,6 +5565,9 @@ export function PaperEditor({
       setTableSizePicker(null);
       closeEditLinkForm(false);
       hideLinkHoverBar();
+      closeSecretInsertPopover(false);
+      closeEditSecretForm(false);
+      hideSecretHoverBar();
     };
     const scroller = scrollerRef.current;
     scroller?.addEventListener("scroll", hideForScroll, { passive: true });
@@ -4914,6 +5579,9 @@ export function PaperEditor({
       setOverflowOpen(false);
       closeEditLinkForm(false);
       hideLinkHoverBar();
+      closeSecretInsertPopover(false);
+      closeEditSecretForm(false);
+      hideSecretHoverBar();
     };
     window.addEventListener("resize", onResize);
     return () => {
@@ -4943,6 +5611,9 @@ export function PaperEditor({
   }, [mode, epoch, activeBlockId]);
 
   useEffect(() => {
+    closeSecretInsertPopover(false);
+    closeEditSecretForm(false);
+    hideSecretHoverBar();
     if (mode === "edit") return;
     closeEditLinkForm(false);
     hideLinkHoverBar();
@@ -4984,12 +5655,52 @@ export function PaperEditor({
     }
   });
 
+  // Secret field overlays work in both edit and read mode. Keep their bars
+  // anchored while typing wraps the line, and drop overlays whose DOM node
+  // was remounted by an external change.
+  useLayoutEffect(() => {
+    const root = blocksRef.current;
+    if (!root) return;
+    const hover = secretHoverRef.current;
+    if (hover && !hover.anchor.isConnected) {
+      hideSecretHoverBar();
+    } else if (hover) {
+      const position = placeSecretHoverBar(hover.anchor);
+      if (position.left !== hover.left || position.top !== hover.top) {
+        const next = { ...hover, left: position.left, top: position.top };
+        secretHoverRef.current = next;
+        setSecretHover(next);
+      }
+    }
+    const current = editSecretRef.current;
+    if (current && !current.field.isConnected) {
+      closeEditSecretForm(false);
+    } else if (current) {
+      const position = placePopup(rectAnchor(current.field.getBoundingClientRect()), 330, 280, {
+        gap: 8,
+        align: "start",
+      });
+      if (position.left !== current.position.left || position.top !== current.position.top) {
+        const next = { ...current, position };
+        editSecretRef.current = next;
+        setEditSecret(next);
+      }
+    }
+    if (secretInsertRangeRef.current && !secretInsertRangeRef.current.editable.isConnected) {
+      closeSecretInsertPopover(false);
+    }
+  });
+
   useEffect(() => () => {
     if (historyRef.current.groupTimer !== null) window.clearTimeout(historyRef.current.groupTimer);
     if (blockHeadingCloseTimer.current !== null) window.clearTimeout(blockHeadingCloseTimer.current);
     if (linkHoverHideTimerRef.current !== null) {
       window.clearTimeout(linkHoverHideTimerRef.current);
       linkHoverHideTimerRef.current = null;
+    }
+    if (secretHoverHideTimerRef.current !== null) {
+      window.clearTimeout(secretHoverHideTimerRef.current);
+      secretHoverHideTimerRef.current = null;
     }
   }, []);
 
@@ -5063,6 +5774,28 @@ export function PaperEditor({
     const text = event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
     event.preventDefault();
     if (!text) return;
+    const activeSelection = window.getSelection();
+    const activeRange = activeSelection && activeSelection.rangeCount > 0 ? activeSelection.getRangeAt(0) : null;
+    const containingField = secretFieldContainingRange(activeRange);
+    if (containingField && editable.contains(containingField)) {
+      // Outer field text is plain text: never parse pasted Markdown, tokens or
+      // line breaks into the label subtree.
+      insertTextAtCaretPlain(text.replace(/\r?\n/g, " "));
+      enforceSecretLabelLimits(editable);
+      syncEditableEmptyState(editable);
+      const cleaned = cleanInlineHtml(editable.innerHTML);
+      if (editable.classList.contains("task-text") && itemId) onUpdateTaskHtml(blockId, itemId, cleaned);
+      else if (editable.classList.contains("block-list-item") && itemId) updateListItemHtml(blockId, itemId, cleaned);
+      else onUpdateInlineHtml(blockId, cleaned);
+      recordEdit();
+      return;
+    }
+    if (rangeIntersectsSecretField(activeRange)) {
+      // A selection that merely crosses or only partially covers a field must
+      // not delete/replace it and drop its ciphertext reference.
+      onToast("所选内容包含加密字段，请先在加密字段外操作或不要跨字段");
+      return;
+    }
     scheduleEditorCaretReveal();
     if (block.type === "heading") {
       const plain = text.replace(/\r?\n/g, " ");
@@ -5310,6 +6043,26 @@ export function PaperEditor({
       ));
   };
 
+  const renderInsertSecretButton = (inOverflow: boolean) =>
+    toolbarButtonVisible("insertSecret", inOverflow) ? (
+      <button
+        key="insertSecret"
+        data-tool-id="insertSecret"
+        className="editor-tool-button editor-icon-button editor-secret-trigger"
+        id={inOverflow ? "insertSecretOverflowBtn" : "insertSecretBtn"}
+        type="button"
+        aria-label="插入加密内容"
+        title={inOverflow ? undefined : "插入加密内容"}
+        aria-haspopup="dialog"
+        aria-expanded={Boolean(secretInsert)}
+        aria-controls={secretInsert ? "secretInsertPopover" : undefined}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => toggleSecretInsertPopover(event.currentTarget)}
+      >
+        <Icon name="ic-tabler-lock-outline" />
+      </button>
+    ) : null;
+
   const renderInsertMovableButtons = (inOverflow: boolean) => (
     <>
       {toolbarButtonVisible("insertTable", inOverflow) ? (
@@ -5364,6 +6117,7 @@ export function PaperEditor({
           <Icon name="ic-tabler-separator-outline" />
         </button>
       ) : null}
+      {renderInsertSecretButton(inOverflow)}
     </>
   );
 
@@ -6404,6 +7158,44 @@ export function PaperEditor({
         />
       ) : null}
 
+      {secretHover && !editSecret && !secretInsert
+        ? createPortal(
+            <div
+              className="popover link-hover-bar secret-hover-bar"
+              id="secretHoverBar"
+              role="toolbar"
+              aria-label="加密内容操作"
+              ref={secretHoverBarRef}
+              style={{ left: secretHover.left, top: secretHover.top }}
+              onPointerDown={(event) => event.preventDefault()}
+              onPointerEnter={handleSecretHoverBarEnter}
+              onPointerLeave={handleSecretHoverBarLeave}
+            >
+              <button
+                className="link-hover-btn"
+                id="secretHoverEdit"
+                type="button"
+                aria-label="编辑加密内容"
+                title="编辑加密内容"
+                onClick={() => openEditSecretForm(secretHover.anchor)}
+              >
+                <Icon name="ic-tabler-pencil-outline" />
+              </button>
+              <button
+                className="link-hover-btn"
+                id="secretHoverRemove"
+                type="button"
+                aria-label="移除加密"
+                title="移除加密（解除加密并保留显示文本）"
+                onClick={() => removeSecretField(secretHover.anchor)}
+              >
+                <Icon name="ic-tabler-link-off-outline" />
+              </button>
+            </div>,
+            document.body,
+          )
+        : null}
+
       {linkHover && mode === "edit" && !editLink
         ? createPortal(
             <div
@@ -6472,6 +7264,30 @@ export function PaperEditor({
           initialTargetTitle={editLink.initialTargetTitle}
           onSave={saveEditLinkForm}
           onClose={closeEditLinkForm}
+        />
+      ) : null}
+
+      {secretInsert ? (
+        <SecretInsertForm
+          position={secretInsert.position}
+          initialDisplay={secretInsert.initialDisplay}
+          onSubmit={submitSecretInsert}
+          onClose={closeSecretInsertPopover}
+          onBusyChange={(busy) => {
+            secretInsertBusyRef.current = busy;
+          }}
+        />
+      ) : null}
+
+      {editSecret ? (
+        <SecretEditForm
+          position={editSecret.position}
+          block={editSecret.block}
+          onSave={saveEditSecretForm}
+          onClose={closeEditSecretForm}
+          onBusyChange={(busy) => {
+            secretEditBusyRef.current = busy;
+          }}
         />
       ) : null}
 

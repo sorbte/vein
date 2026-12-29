@@ -2,6 +2,12 @@
 
 本文件记录面向用户公开发布的版本。项目仍在开发调试阶段，**只发布 preview 预览版，不发布生产版或任何正式版本**；Release 标题与资产命名使用英文。此前未公开发布的内部迭代与内部会话记录不再逐条列出，也不随公开仓库发布。实际发布日期、下载文件与校验值以 [GitHub Releases](https://github.com/sorbte/vein/releases) 为准。
 
+## 未发布（开发中，尚未交付安装或公开发布）
+
+### 新增
+
+- **加密秘密内容的后端、CLI 与 MCP**：笔记可包含 `vein-secret` 代码围栏密文块（ChaCha20-Poly1305，JSON 只含版本、秘密 id、算法、nonce 与密文；没有密钥、包裹后的密钥、KDF 参数或权威策略）。密钥只保存在用户配置目录的每 vault JSON 密钥库：`vein secret init` 自动生成随机主密钥，Windows 用当前用户 DPAPI 保护，其他平台当前用同目录 `0600` 设备密钥文件；每个秘密的随机数据密钥由主密钥包裹，密钥库整体以主密钥 keyed BLAKE3 做完整性校验（外部改策略/密钥包裹会被拒绝），写入持有 vault 锁、原子替换并在 Unix 设为 `0600`。新增 `vein secret init|rotate|list|add|show|policy` 与全局 `--config-dir` / `VEIN_CONFIG_DIR`：`add` 从 stdin 读值并把密文块追加到指定笔记，`list` 只输出元数据，`rotate` 只重新包裹数据密钥而不改写笔记，`show`（人工查看）要求标准输入与输出均为交互终端并输入 id 确认，拒绝非交互管道与重定向输出。全文索引与搜索片段通过 `mask_secret_blocks` 遮罩秘密块（搜索片段以遮罩后的正文生成），独立 HTML 导出会把秘密块替换为提示文字；原始读取仍保留密文。MCP 新增 `vein_secret_list`、`vein_secret_use`、`vein_secret_reveal` 三个工具：`use` 当前支持由服务端发起 `http_request`，按秘密的 `allow_url_prefixes`（https 或回环 http，不跟随重定向，不使用环境代理）注入 Header，默认只返回状态码与遮蔽后的 64 KiB 内响应正文，不返回密钥或明文；`reveal` 默认禁用，只有程序侧 `allow_plaintext_to_chat=true` 才返回明文并明确警告其进入对话/模型上下文。stdio 与桌面托管 HTTP/HTTPS 启动时都把本机配置目录接入 MCP 连接；秘密工具不受写权限三选项控制，MCP 没有修改策略或读取密钥的工具。桌面 UI（设置密钥卡片、编辑器秘密控件与插入/查看弹窗）尚未接入，设计确认后会单独提交。
+
 ## 0.1.0-preview.12 — Preview（2026-12-29）
 
 ### 改进

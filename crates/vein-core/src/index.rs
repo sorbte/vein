@@ -269,12 +269,16 @@ pub fn build_index_doc_data(rel: &str, parsed: &ParsedDocument) -> IndexDocData 
 /// code go to the code field; code-like tokens in prose are added to `code`
 /// so error codes/identifiers stay searchable.
 pub fn extract_text_and_code(body: &str) -> (String, String) {
+    // Encrypted secret blocks are opaque content. Never index their payload
+    // (ciphertext or anything accidentally pasted inside a `vein-secret`
+    // fence); masking preserves line structure for the remaining parser.
+    let masked_body = crate::secret::mask_secret_blocks(body);
     let mut text_lines: Vec<String> = Vec::new();
     let mut code_parts: Vec<String> = Vec::new();
     let mut in_fence = false;
     let mut fence_char = '\0';
     let mut fence_len = 0usize;
-    for line in body.split('\n') {
+    for line in masked_body.split('\n') {
         let line = line.trim_end_matches('\r');
         let trimmed = line.trim_start();
         let first = trimmed.chars().next();

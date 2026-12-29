@@ -251,3 +251,19 @@ fn export_escapes_title_and_metadata_text() {
         "verification basis escaped"
     );
 }
+
+#[test]
+fn export_omits_secret_fences_instead_of_emitting_ciphertext_or_miswritten_plaintext() {
+    let env = TestEnv::new();
+    let body = "公开正文 public-export-word\n\n```vein-secret\n{\"v\":1,\"id\":\"sec_demo\",\"nonce\":\"bm9uY2U=\",\"ciphertext\":\"CIPHERTEXT-SHOULD-NOT-EXPORT\"}\n```\n\n```vein-secret\nLEAKME-plaintext-miswritten-inside-fence\n```\n\n结尾公开文字";
+    let id = env.add_note("Secret Export", body);
+    let dest = env.dir.path().join("secret-export.html");
+    export_note_html(&env.note, &id, &dest).unwrap();
+    let html = fs::read_to_string(&dest).unwrap();
+    assert!(html.contains("public-export-word"));
+    assert!(html.contains("结尾公开文字"));
+    assert!(html.contains("包含加密内容；独立 HTML 导出不包含密文或明文"));
+    assert!(!html.contains("CIPHERTEXT-SHOULD-NOT-EXPORT"));
+    assert!(!html.contains("LEAKME-plaintext-miswritten-inside-fence"));
+    assert!(!html.contains("vein-secret"));
+}

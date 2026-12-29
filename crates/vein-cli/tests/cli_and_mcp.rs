@@ -711,7 +711,7 @@ fn stdio_mcp_full_session_works_without_desktop_app_and_stdout_is_pure_jsonrpc()
     let ping = mcp.request("ping", json!({}));
     assert_eq!(ping["result"], json!({}));
     let list = mcp.request("tools/list", json!({}));
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 11);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 14);
 
     // 1. New note default is unverified + untrusted, so default search omits it.
     let created = mcp.call(

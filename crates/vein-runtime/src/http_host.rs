@@ -4,6 +4,8 @@
 //! listening address/port, bearer token, write mode and failure state. HTTP is
 //! plaintext and loopback-only; HTTPS requires TLS and may bind any address.
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 use vein_core::NoteService;
 use vein_core::config::McpPermissions;
@@ -190,6 +192,7 @@ pub(crate) fn http_server_config(settings: &HttpSettings) -> HttpServerConfig {
         permissions: settings.effective_permissions(),
         bearer_token: settings.bearer_token.clone().unwrap_or_default(),
         tls: None,
+        config_dir: None,
     }
 }
 
@@ -207,6 +210,7 @@ pub(crate) fn https_server_config(settings: &HttpsSettings) -> Result<HttpServer
         permissions: settings.effective_permissions(),
         bearer_token: settings.bearer_token.clone().unwrap_or_default(),
         tls,
+        config_dir: None,
     })
 }
 
@@ -259,6 +263,7 @@ impl HttpHost {
         note: &NoteService,
         http: &HttpSettings,
         https: &HttpsSettings,
+        config_dir: &Path,
     ) -> Result<HttpRuntimeStatus> {
         self.shutdown_handles();
         self.status = HttpRuntimeStatus::stopped();
@@ -273,7 +278,7 @@ impl HttpHost {
 
         let mut status = HttpRuntimeStatus::stopped();
         if http.enabled {
-            match Self::start_http_endpoint(note, http) {
+            match Self::start_http_endpoint(note, http, config_dir) {
                 Ok((handle, bound_addr)) => {
                     status.http_running = handle.is_running();
                     status.http_bound_addr = Some(bound_addr);
@@ -290,7 +295,7 @@ impl HttpHost {
             }
         }
         if https.enabled {
-            match Self::start_https_endpoint(note, https) {
+            match Self::start_https_endpoint(note, https, config_dir) {
                 Ok((handle, bound_addr)) => {
                     status.https_running = handle.is_running();
                     status.https_bound_addr = Some(bound_addr);
@@ -329,8 +334,11 @@ impl HttpHost {
     fn start_http_endpoint(
         note: &NoteService,
         settings: &HttpSettings,
+        config_dir: &Path,
     ) -> Result<(HttpServerHandle, String)> {
-        let handle = HttpServerHandle::start(note.clone(), http_server_config(settings))
+        let mut config = http_server_config(settings);
+        config.config_dir = Some(config_dir.to_path_buf());
+        let handle = HttpServerHandle::start(note.clone(), config)
             .map_err(|err| RuntimeError::new(format!("启动 HTTP 服务失败：{err}")))?;
         let bound_addr = handle.local_addr().to_string();
         Ok((handle, bound_addr))
@@ -339,8 +347,10 @@ impl HttpHost {
     fn start_https_endpoint(
         note: &NoteService,
         settings: &HttpsSettings,
+        config_dir: &Path,
     ) -> Result<(HttpServerHandle, String)> {
-        let config = https_server_config(settings)?;
+        let mut config = https_server_config(settings)?;
+        config.config_dir = Some(config_dir.to_path_buf());
         let handle = HttpServerHandle::start(note.clone(), config)
             .map_err(|err| RuntimeError::new(format!("启动 HTTPS 服务失败：{err}")))?;
         let bound_addr = handle.local_addr().to_string();

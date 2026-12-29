@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::io::{IsTerminal as _, Read as _, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
@@ -13,6 +13,10 @@ use vein_core::model::{
     UpdateInput, VerifyInput, WriteContext,
 };
 use vein_core::search::SearchInput;
+use vein_core::secret::{
+    SecretKind, SecretPolicy, SecretStore, default_keystore_path, extract_secret_blocks,
+    inspect_keystore_status, render_secret_block,
+};
 use vein_core::{CoreError, ErrorCode, NoteService};
 
 #[derive(Parser)]
@@ -28,6 +32,9 @@ struct Cli {
     /// Cache base directory (defaults to the per-user cache dir). Can also use VEIN_CACHE_DIR.
     #[arg(long = "cache-dir", global = true, env = "VEIN_CACHE_DIR")]
     cache_dir: Option<PathBuf>,
+    /// Local Vein config directory holding the program-side secret keystore (defaults to the per-user config dir). Can also use VEIN_CONFIG_DIR.
+    #[arg(long = "config-dir", global = true, env = "VEIN_CONFIG_DIR")]
+    config_dir: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -232,6 +239,11 @@ enum Command {
     },
     /// Run the stdio MCP server. Disabled by default; enable explicitly first.
     Mcp,
+    /// Manage encrypted secret content and the program-side JSON keystore.
+    Secret {
+        #[command(subcommand)]
+        command: SecretCommand,
+    },
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -272,6 +284,47 @@ enum ConfigCommand {
 }
 
 #[derive(Subcommand)]
+enum SecretCommand {
+    /// Initialize the per-vault keystore (system-random master key) or show its status.
+    Init,
+    /// Rotate the master key; data keys are rewrapped without rewriting notes.
+    Rotate,
+    /// List secret metadata for this vault; never prints secret values.
+    List,
+    /// Human-only: encrypt a value read from stdin and append a secret block to a note.
+    Add {
+        /// Note id that will receive the encrypted block.
+        note: String,
+        /// Non-secret display label for this secret.
+        #[arg(long)]
+        label: String,
+        /// password, api-key, token, private-key, certificate, totp or generic.
+        #[arg(long, default_value = "generic")]
+        kind: String,
+        /// URL prefix that the broker-side HTTP use action may access (repeatable).
+        #[arg(long = "allow-url", value_delimiter = ',')]
+        allow_url: Vec<String>,
+        /// Explicitly allow the plaintext to be returned to an AI chat later.
+        #[arg(long)]
+        allow_chat_plaintext: bool,
+    },
+    /// Human-only: find a secret block by id in the vault, decrypt it, and print plaintext.
+    Show { id: String },
+    /// Change one secret's MCP policy. Never callable through MCP itself.
+    Policy {
+        id: String,
+        #[arg(long)]
+        allow_chat_plaintext: Option<bool>,
+        /// Add URL prefixes allowed for the broker-side HTTP action (repeatable).
+        #[arg(long = "add-allow-url", value_delimiter = ',')]
+        add_allow_url: Vec<String>,
+        /// Remove all existing allowed URL prefixes before adding any new ones.
+        #[arg(long)]
+        clear_allow_urls: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum IndexCommand {
     /// Show current cache generation and document counts.
     Status,
@@ -306,6 +359,33 @@ fn vault_path(cli: &Cli) -> PathBuf {
     cli.vault
         .clone()
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+}
+
+fn config_dir_path(cli: &Cli) -> Result<PathBuf, CoreError> {
+    if let Some(dir) = &cli.config_dir {
+        return Ok(dir.clone());
+    }
+    directories::ProjectDirs::from("", "vein", "vein")
+        .map(|dirs| dirs.config_dir().to_path_buf())
+        .or_else(|| directories::BaseDirs::new().map(|dirs| dirs.config_dir().join("vein")))
+        .ok_or_else(|| CoreError::internal("could not resolve the local Vein config directory"))
+}
+
+fn read_secret_from_stdin() -> Result<String, CoreError> {
+    let mut text = String::new();
+    std::io::stdin()
+        .lock()
+        .read_to_string(&mut text)
+        .map_err(|_| CoreError::internal("failed to read secret value from stdin as UTF-8"))?;
+    while text.ends_with('\n') || text.ends_with('\r') {
+        text.pop();
+    }
+    if text.is_empty() {
+        return Err(CoreError::invalid_input(
+            "secret value is empty; pipe the value to stdin",
+        ));
+    }
+    Ok(text)
 }
 
 fn print_json<T: Serialize>(value: &T) -> Result<(), CoreError> {
@@ -381,9 +461,179 @@ fn parse_string_patch(value: Option<String>) -> Patch<String> {
     }
 }
 
+fn run_secret(
+    command: SecretCommand,
+    vault: &std::path::Path,
+    cache_override: Option<PathBuf>,
+    config_dir: &std::path::Path,
+) -> Result<(), CoreError> {
+    let note = NoteService::open_system(vault, cache_override)?;
+    let keystore_path = default_keystore_path(config_dir, &note.vault_root);
+    match command {
+        SecretCommand::Init => {
+            let store = SecretStore::init_or_open(&keystore_path, &note.vault_root)?;
+            print_json(&store.status())
+        }
+        SecretCommand::Rotate => {
+            let mut store = SecretStore::open(&keystore_path, &note.vault_root)?;
+            print_json(&store.rotate_master_key()?)
+        }
+        SecretCommand::List => {
+            let status = inspect_keystore_status(&keystore_path)?;
+            let secrets = if status.initialized {
+                SecretStore::open(&keystore_path, &note.vault_root)?.list_secrets()
+            } else {
+                Vec::new()
+            };
+            print_json(&serde_json::json!({
+                "keystore": status,
+                "secrets": secrets
+            }))
+        }
+        SecretCommand::Add {
+            note: note_id,
+            label,
+            kind,
+            allow_url,
+            allow_chat_plaintext,
+        } => {
+            let kind = SecretKind::parse(&kind).ok_or_else(|| {
+                CoreError::invalid_input(format!(
+                    "invalid secret kind `{kind}`; expected password, api-key, token, private-key, certificate, totp or generic"
+                ))
+            })?;
+            let plaintext = read_secret_from_stdin()?;
+            note.read_by_id(note_id.trim())?;
+            let mut store = SecretStore::init_or_open(&keystore_path, &note.vault_root)?;
+            let (block, summary) = store.add_secret(
+                kind,
+                &label,
+                SecretPolicy {
+                    allow_plaintext_to_chat: allow_chat_plaintext,
+                    allow_url_prefixes: allow_url,
+                },
+                &plaintext,
+            )?;
+            let read = note.read_by_id(note_id.trim())?;
+            let input = UpdateInput {
+                append: Some(render_secret_block(&block)),
+                ..Default::default()
+            };
+            match note.update(
+                note_id.trim(),
+                &read.revision,
+                input,
+                &WriteContext::human(),
+            ) {
+                Ok(view) => print_json(&serde_json::json!({
+                    "secret_id": summary.id,
+                    "note_id": view.id,
+                    "path": view.path,
+                    "revision": view.revision,
+                    "block": block,
+                    "policy": summary.policy
+                })),
+                Err(err) => {
+                    if let Err(rollback) = store.discard_secret(&summary.id) {
+                        eprintln!(
+                            "warning: failed to roll back the unused secret keystore entry {}: {rollback}",
+                            summary.id
+                        );
+                    }
+                    Err(err)
+                }
+            }
+        }
+        SecretCommand::Show { id } => {
+            let store = SecretStore::open(&keystore_path, &note.vault_root)?;
+            let mut blocks = Vec::new();
+            for path in vein_core::store::enumerate_note_paths(&note.vault_root, &note.config)? {
+                let Ok(read) = note.read_by_path(&path) else {
+                    continue;
+                };
+                for block in extract_secret_blocks(&read.body) {
+                    if block.id == id.trim() {
+                        blocks.push(block);
+                    }
+                }
+            }
+            if blocks.is_empty() {
+                return Err(CoreError::not_found(format!(
+                    "no secret block with id `{}` was found in this vault",
+                    id.trim()
+                )));
+            }
+            if blocks.len() > 1 {
+                return Err(CoreError::invalid_input(format!(
+                    "secret block `{}` appears more than once in this vault; remove duplicates first",
+                    id.trim()
+                )));
+            }
+            if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+                return Err(CoreError::invalid_input(
+                    "`vein secret show` requires an interactive terminal for both input and output; plaintext is never printed through a pipe, redirected output or non-interactive process",
+                ));
+            }
+            let mut stdout = std::io::stdout().lock();
+            let mut stderr = std::io::stderr().lock();
+            write!(
+                stderr,
+                "将在当前终端显示秘密 `{}` 的明文。输入该 id 以确认，其他输入取消：",
+                id.trim()
+            )
+            .map_err(|_| CoreError::internal("failed to write the reveal confirmation prompt"))?;
+            stderr.flush().map_err(|_| {
+                CoreError::internal("failed to flush the reveal confirmation prompt")
+            })?;
+            drop(stderr);
+            let mut confirmation = String::new();
+            std::io::stdin()
+                .read_line(&mut confirmation)
+                .map_err(|_| CoreError::internal("failed to read the reveal confirmation"))?;
+            if confirmation.trim() != id.trim() {
+                return Err(CoreError::invalid_input(
+                    "reveal confirmation did not match the secret id; no plaintext was shown",
+                ));
+            }
+            let plaintext = store.decrypt_block(&blocks[0])?;
+            stdout
+                .write_all(plaintext.as_bytes())
+                .map_err(|_| CoreError::internal("failed to write secret plaintext"))?;
+            if !plaintext.ends_with('\n') {
+                stdout
+                    .write_all(b"\n")
+                    .map_err(|_| CoreError::internal("failed to write secret plaintext"))?;
+            }
+            Ok(())
+        }
+        SecretCommand::Policy {
+            id,
+            allow_chat_plaintext,
+            add_allow_url,
+            clear_allow_urls,
+        } => {
+            let mut store = SecretStore::open(&keystore_path, &note.vault_root)?;
+            let current = store.secret(id.trim()).ok_or_else(|| {
+                CoreError::not_found(format!("secret `{}` does not exist", id.trim()))
+            })?;
+            let mut policy = current.policy;
+            if let Some(value) = allow_chat_plaintext {
+                policy.allow_plaintext_to_chat = value;
+            }
+            if clear_allow_urls {
+                policy.allow_url_prefixes.clear();
+            }
+            policy.allow_url_prefixes.extend(add_allow_url);
+            let updated = store.set_policy(id.trim(), policy)?;
+            print_json(&updated)
+        }
+    }
+}
+
 fn run(cli: Cli) -> Result<(), CoreError> {
     let vault = vault_path(&cli);
     let cache_override = cli.cache_dir.clone();
+    let config_dir = config_dir_path(&cli)?;
     match cli.command {
         Command::Init { timezone } => {
             let result = NoteService::init(&vault, timezone, cache_override)?;
@@ -694,6 +944,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
             let note = NoteService::open_system(&vault, cache_override)?;
             print_json(&note.backlinks(&id, block.as_deref())?)
         }
+        Command::Secret { command } => run_secret(command, &vault, cache_override, &config_dir),
         Command::Mcp => {
             let note = NoteService::open_system(&vault, cache_override)?;
             if !note.config.mcp.stdio.enabled {
@@ -701,7 +952,8 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                     "stdio MCP is disabled for this vault; enable it explicitly with `vein config set-stdio --enabled true`",
                 ));
             }
-            let access = vein_mcp::McpAccess::new(note.config.mcp.stdio.effective_permissions());
+            let access = vein_mcp::McpAccess::new(note.config.mcp.stdio.effective_permissions())
+                .with_config_dir(Some(config_dir));
             let stdin = std::io::stdin();
             let stdout = std::io::stdout();
             vein_mcp::serve_stdio(&note, access, stdin.lock(), stdout.lock())

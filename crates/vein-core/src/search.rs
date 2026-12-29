@@ -694,13 +694,18 @@ pub fn search_in_generation(
             ),
             None => (None, None, None, None),
         };
+        // Snippets are derived from the raw body on disk, not from the index
+        // projection that already masked secret fences. Mask again so a hit
+        // for ordinary prose can never quote ciphertext or accidentally pasted
+        // plaintext from inside a `vein-secret` block.
+        let snippet_body = crate::secret::mask_secret_blocks(&body);
         let hit = SearchHit {
             id: parsed.note.as_ref().map(|note| note.metadata.id.clone()),
             path: relative.clone(),
             title,
             summary,
             status,
-            snippet: make_snippet(&body, &terms),
+            snippet: make_snippet(&snippet_body, &terms),
             kind,
             tags,
             applies_to,

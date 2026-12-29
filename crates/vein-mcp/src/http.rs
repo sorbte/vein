@@ -6,6 +6,7 @@
 //! and revision checks inside `vein-core`.
 
 use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -64,6 +65,10 @@ pub struct HttpServerConfig {
     pub bearer_token: String,
     /// When set, serve HTTPS using these PEM files.
     pub tls: Option<HttpTlsConfig>,
+    /// Local config directory that contains the per-vault secret keystore.
+    /// When absent, secret tools return a not-configured error; all other tools
+    /// work unchanged.
+    pub config_dir: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for HttpServerConfig {
@@ -74,6 +79,7 @@ impl std::fmt::Debug for HttpServerConfig {
             .field("permissions", &self.permissions)
             .field("bearer_token", &"<redacted>")
             .field("tls", &self.tls)
+            .field("config_dir", &self.config_dir)
             .finish()
     }
 }
@@ -156,7 +162,7 @@ impl HttpServerHandle {
 
         let state = AppState {
             note,
-            access: McpAccess::new(config.permissions),
+            access: McpAccess::new(config.permissions).with_config_dir(config.config_dir.clone()),
             bearer_token: Arc::from(config.bearer_token.as_bytes()),
         };
         let app = router(state);
@@ -370,7 +376,7 @@ async fn process_post(state: AppState, request: Request) -> Response {
     }
 
     let note = state.note.clone();
-    let access = state.access;
+    let access = state.access.clone();
     let owned = text.to_owned();
     match tokio::task::spawn_blocking(move || handle_message(&note, access, &owned)).await {
         Ok(Some(response)) => json_response(StatusCode::OK, &response),

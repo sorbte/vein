@@ -60,7 +60,7 @@ pub fn handle_message(note: &NoteService, access: McpAccess, line: &str) -> Opti
         }
         "ping" => Some(Ok(json!({}))),
         "tools/list" => Some(Ok(json!({ "tools": tool_definitions() }))),
-        "tools/call" => Some(handle_tool_call(note, access, &params)),
+        "tools/call" => Some(handle_tool_call(note, &access, &params)),
         "prompts/list" => Some(Ok(json!({ "prompts": prompt_definitions() }))),
         "prompts/get" => Some(handle_prompt_get(&params)),
         m if m.starts_with("notifications/") => {
@@ -102,7 +102,7 @@ fn handle_prompt_get(params: &Value) -> Result<Value, (i64, String)> {
 
 fn handle_tool_call(
     note: &NoteService,
-    access: McpAccess,
+    access: &McpAccess,
     params: &Value,
 ) -> Result<Value, (i64, String)> {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
@@ -175,7 +175,7 @@ pub fn serve_stdio<R: BufRead, W: Write>(
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(response) = handle_message(note, access, trimmed) {
+        if let Some(response) = handle_message(note, access.clone(), trimmed) {
             let encoded = serde_json::to_string(&response).map_err(|err| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,

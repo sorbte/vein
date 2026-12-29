@@ -159,7 +159,7 @@ impl DesktopRuntime {
 
         let mut http = HttpHost::new();
         if settings.http.enabled || settings.https.enabled {
-            let _ = http.start(&note, &settings.http, &settings.https);
+            let _ = http.start(&note, &settings.http, &settings.https, &paths.config_dir);
             shared.push_event(RuntimeEvent::HttpStatusChanged(http.status().clone()));
         }
 
@@ -314,7 +314,12 @@ impl DesktopRuntime {
             // half-started behind.
             self.http.stop();
             self.http
-                .start(&self.note, &settings.http, &settings.https)
+                .start(
+                    &self.note,
+                    &settings.http,
+                    &settings.https,
+                    &self.paths.config_dir,
+                )
                 .map(|_| ())
         };
 
@@ -334,7 +339,7 @@ impl DesktopRuntime {
             } else if old_any_endpoint {
                 self.http.stop();
                 self.http
-                    .start(&self.note, &old.http, &old.https)
+                    .start(&self.note, &old.http, &old.https, &self.paths.config_dir)
                     .map(|_| ())
             } else {
                 self.http.stop();

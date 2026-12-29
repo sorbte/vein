@@ -30,7 +30,7 @@ fn call_tool(
     name: &str,
     arguments: &Value,
 ) -> std::result::Result<Value, vein_core::CoreError> {
-    raw_call_tool(note, McpAccess::new(permissions), name, arguments)
+    raw_call_tool(note, &McpAccess::new(permissions), name, arguments)
 }
 
 struct TestVault {
@@ -182,7 +182,7 @@ fn tools_list_exposes_the_documented_tools_with_titles_annotations_and_schemas()
     let env = setup();
     let response = request(&env.note, 1, "tools/list", json!({}));
     let tools = response["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 11);
+    assert_eq!(tools.len(), 14);
     let names: Vec<&str> = tools
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
@@ -195,7 +195,10 @@ fn tools_list_exposes_the_documented_tools_with_titles_annotations_and_schemas()
                 .as_str()
                 .is_some_and(|title| !title.is_empty())
         );
-        assert_eq!(tool["annotations"]["openWorldHint"], false);
+        assert_eq!(
+            tool["annotations"]["openWorldHint"],
+            tool["name"] == "vein_secret_use"
+        );
         assert!(tool["annotations"]["readOnlyHint"].is_boolean());
         assert!(tool["annotations"]["destructiveHint"].is_boolean());
         assert!(tool["annotations"]["idempotentHint"].is_boolean());
@@ -1436,8 +1439,12 @@ fn call_with_access(
         "method": "tools/call",
         "params": { "name": name, "arguments": arguments }
     });
-    raw_handle_message(note, access, &serde_json::to_string(&message).unwrap())
-        .expect("tool call must receive a response")
+    raw_handle_message(
+        note,
+        access.clone(),
+        &serde_json::to_string(&message).unwrap(),
+    )
+    .expect("tool call must receive a response")
 }
 
 #[test]
@@ -1458,8 +1465,13 @@ fn delete_requires_explicit_capability_and_a_matching_preview_token() {
     // Create + modify without delete still denies both delete tools, and names
     // the missing independent permission and the granted set.
     let no_delete = McpAccess::new(CREATE_MODIFY);
-    let denied_preview =
-        call_with_access(note, no_delete, 2, "vein_delete_preview", json!({"id": id}));
+    let denied_preview = call_with_access(
+        note,
+        no_delete.clone(),
+        2,
+        "vein_delete_preview",
+        json!({"id": id}),
+    );
     assert_permission_denied(
         tool_result(&denied_preview),
         "vein_delete_preview",
@@ -1468,7 +1480,7 @@ fn delete_requires_explicit_capability_and_a_matching_preview_token() {
     );
     let denied_delete = call_with_access(
         note,
-        no_delete,
+        no_delete.clone(),
         2,
         "vein_delete",
         json!({
@@ -1499,7 +1511,13 @@ fn delete_requires_explicit_capability_and_a_matching_preview_token() {
     // Delete-only access permits both preview and permanent deletion without
     // create or modify.
     let allowed = McpAccess::new(DELETE_ONLY);
-    let preview = call_with_access(note, allowed, 3, "vein_delete_preview", json!({"id": id}));
+    let preview = call_with_access(
+        note,
+        allowed.clone(),
+        3,
+        "vein_delete_preview",
+        json!({"id": id}),
+    );
     let preview_result = tool_result(&preview);
     assert_eq!(preview_result["isError"], false, "{preview_result}");
     let preview = preview_result["structuredContent"].clone();
@@ -1526,7 +1544,7 @@ fn delete_requires_explicit_capability_and_a_matching_preview_token() {
     // Missing preview_token is rejected by argument validation.
     let missing = call_with_access(
         note,
-        allowed,
+        allowed.clone(),
         4,
         "vein_delete",
         json!({"id": id, "expected_revision": rev, "idempotency_key": "del-1"}),
@@ -1546,7 +1564,7 @@ fn delete_requires_explicit_capability_and_a_matching_preview_token() {
     for bad_token in ["not-a-token", "dp1.1.deadbeef"] {
         let bad = call_with_access(
             note,
-            allowed,
+            allowed.clone(),
             5,
             "vein_delete",
             json!({
@@ -1569,7 +1587,7 @@ fn delete_requires_explicit_capability_and_a_matching_preview_token() {
     }
     let mismatched = call_with_access(
         note,
-        allowed,
+        allowed.clone(),
         5,
         "vein_delete",
         json!({
@@ -1595,7 +1613,7 @@ fn delete_requires_explicit_capability_and_a_matching_preview_token() {
 
     let deleted = call_with_access(
         note,
-        allowed,
+        allowed.clone(),
         7,
         "vein_delete",
         json!({
@@ -1624,7 +1642,7 @@ fn delete_requires_explicit_capability_and_a_matching_preview_token() {
     // preview token succeeds and reports an idempotent replay.
     let replay = call_with_access(
         note,
-        allowed,
+        allowed.clone(),
         8,
         "vein_delete",
         json!({
@@ -1644,7 +1662,13 @@ fn delete_requires_explicit_capability_and_a_matching_preview_token() {
             .contains("幂等重放")
     );
 
-    let preview_gone = call_with_access(note, allowed, 9, "vein_delete_preview", json!({"id": id}));
+    let preview_gone = call_with_access(
+        note,
+        allowed.clone(),
+        9,
+        "vein_delete_preview",
+        json!({"id": id}),
+    );
     let gone_error = &tool_result(&preview_gone)["structuredContent"]["error"];
     assert_eq!(gone_error["code"], "NOT_FOUND");
     assert!(gone_error["hint"].as_str().is_some());

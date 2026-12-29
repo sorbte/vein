@@ -19,6 +19,7 @@ pub mod model;
 pub mod path_safety;
 pub mod platform;
 pub mod search;
+pub mod secret;
 pub mod service;
 pub mod store;
 

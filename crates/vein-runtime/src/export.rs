@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use vein_core::model::{Actor, FreshnessStatus, TrustInvalidReason, TrustState};
+use vein_core::secret::mask_secret_blocks;
 use vein_core::service::{NoteService, ReadResult};
 
 use crate::error::{Result, RuntimeError};
@@ -265,7 +266,13 @@ pub fn render_html(read: &ReadResult, exported_at: DateTime<Utc>) -> String {
         .map(|summary| format!("<p class=\"summary\">{}</p>", escape_html(summary)))
         .unwrap_or_default();
 
-    let body_html = render_markdown(&read.body);
+    let masked_body = mask_secret_blocks(&read.body);
+    let export_body = if masked_body != read.body {
+        format!("> 此笔记包含加密内容；独立 HTML 导出不包含密文或明文。\n\n{masked_body}")
+    } else {
+        masked_body
+    };
+    let body_html = render_markdown(&export_body);
 
     let mut html = String::new();
     html.push_str("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");

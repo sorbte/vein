@@ -11,7 +11,7 @@
 3. **写入不静默覆盖。** 所有写入经共享的 `vein-core::NoteService`，使用 vault 级锁、完整文件字节的 BLAKE3 `revision`、原子替换，以及可选的幂等键与任务租约。
 4. **时间与信任可解释。** 日期是源数据，时效状态在读取时按 vault 时区计算；信任是带正文摘要的评审记录，与时效独立。它们不是防提示注入的硬性隔离。
 
-明确不在当前范围内：云同步/多用户权限系统、跨设备同时写入与合并、移动端、向量检索、内置版本历史或回收站、静默自更新（不确认即安装或重启）、遥测、加密静态存储。删除是永久删除；归档（`status: archived`）只是知识状态。AI 访问默认关闭；MCP HTTP/HTTPS 默认只读；通过 MCP 永久删除的能力默认关闭，需在各端点显式开启。
+明确不在当前范围内：云同步/多用户权限系统、跨设备同时写入与合并、移动端、向量检索、内置版本历史或回收站、静默自更新（不确认即安装或重启）、遥测、对普通笔记的静态加密。删除是永久删除；归档（`status: archived`）只是知识状态。AI 访问默认关闭；MCP HTTP/HTTPS 默认只读；通过 MCP 永久删除的能力默认关闭，需在各端点显式开启。可选的加密秘密块（§4.4）只把密文和算法参数写进 Markdown；密钥由程序侧 JSON 密钥库托管，不在 vault 中。
 
 ## 2. 组件与进程模型
 
@@ -46,6 +46,7 @@ AI 客户端 ────► │ MCP HTTP(S)       │──►│ 同一套工�
 |---|---|
 | [crates/vein-core/src/model.rs](../crates/vein-core/src/model.rs) | 元数据、状态、时效、信任评估与写入输入模型 |
 | [crates/vein-core/src/markdown.rs](../crates/vein-core/src/markdown.rs) | frontmatter 解析/序列化；保留未知字段与换行风格 |
+| [crates/vein-core/src/secret/](../crates/vein-core/src/secret/) | 加密秘密块、AEAD、程序侧 JSON 密钥库、策略与 OS 凭据保护 |
 | [crates/vein-core/src/service.rs](../crates/vein-core/src/service.rs) | `NoteService`：初始化、读写、核实/信任、移动/删除、租约、搜索与索引入口 |
 | [crates/vein-core/src/id_cache.rs](../crates/vein-core/src/id_cache.rs) | 经元数据校验的内存 id→路径缓存与增量重读 |
 | [crates/vein-core/src/index.rs](../crates/vein-core/src/index.rs) | Tantivy 索引、generation/manifest/graph 缓存、对账与重建 |
@@ -105,6 +106,13 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 - `![[笔记]]` / `![[笔记#^block-id]]` 嵌入。代码围栏和行内代码中的链接不参与解析。
 
 新链接由桌面端工具栏插入、`[[` 补全和选中文字转链接写入 `id:<ULID>` 目标（同时保存显示文字）；演示模式或非 ULID 的前端 id 继续使用旧式标题目标。`id:` 链接的显示文字是源文件里的普通文本，目标改名不会自动改写它；解析、打开与反向链接不依赖该显示文字。既可读也可用：`[[笔记]]` 仍保留给外部工具和旧内容。链接、反向链接和三维图谱由源文件内容派生。移动笔记（`vein_move` 或 GUI 重命名）会保留稳定 id，在 vault 锁内移动文件，再尽力改写入站链接（标准链接、旧式 wikilink、块引用、嵌入）；`id:` 绑定链接不随移动或改名改写，跨多篇不是事务，结果以 `backlinks.updated/failed` 返回，失败不回滚移动。附件不随笔记移动；外部工具直接移动/改名产生的断链与相对附件问题由 `doctor` 报告。嵌入环、重复块 ID、歧义与缺失锚点都作为诊断记录。
+
+### 4.4 加密秘密块与程序侧密钥库
+
+- **Markdown 只存密文。** 笔记正文可用一个 `vein-secret` 代码围栏块保存加密内容，块体是 JSON 对象：`{"v":1,"id":"sec_…","alg":"chacha20-poly1305","nonce":"…","ciphertext":"…"}`。`nonce` 与 `ciphertext`（含认证标签）均为 base64；块内没有任何密钥、包裹后的密钥、KDF 盐值或权威策略，标签与类型也不在块内。`id` 由程序随机生成（`sec_<ULID>`），用于引用程序侧密钥库；加密使用 ChaCha20-Poly1305，AAD 绑定版本、id 与算法，不能把密文挪到另一个 id 或其他笔记策略下。
+- **程序侧 JSON 密钥库。** 每个 vault 的密钥库位于用户配置目录 `secrets/secrets-<blake3(canonical vault path) 前 32 位 hex>.json`（绝不在 vault 中）。首次 `vein secret init` 或首次添加秘密时自动生成 32 字节随机主密钥：Windows 上用当前用户 DPAPI 保护（应用固定附加熵），其他平台用同目录下 `0600` 的随机设备密钥文件保护；主密钥只在进程内存中解开，JSON 中仅保存受保护的密钥与由主密钥包裹的、每个秘密独立的随机数据密钥。整份 JSON 带有以主密钥计算的 keyed BLAKE3 完整性字段（覆盖策略、密钥包裹与元数据），加载时校验失败即拒绝使用；密钥库变更持有 vault 锁、校验后原子替换，Unix 权限设为 `0600`。
+- **策略在程序侧。** 每个秘密记录包含种类、非秘密标签、时间戳和 `SecretPolicy`：`allow_plaintext_to_chat`（默认 `false`）与 `allow_url_prefixes`（默认空，校验为 https 或回环 http、不含 userinfo/query/fragment；前缀路径不使用百分号编码，请求按 scheme、host、端口和路径段边界匹配，并拒绝路径中的编码点段、编码斜杠/反斜杠或二次编码，不跟随重定向）。MCP 没有配置或修改策略的工具；只有本地 CLI `vein secret add|policy` 能修改。轮换主密钥只重新包裹各数据密钥，不改写 Markdown 密文；丢失密钥库或设备密钥会使密文无法恢复，当前还没有导出恢复备份的命令。
+- **读取、索引与能力。** 原文读取（`vein_read` 的 `raw`/`body`）保留密文块；`extract_text_and_code` 先调用 `mask_secret_blocks`，所以全文索引不会看到密文或误写在 `vein-secret` 围栏里的内容；搜索片段同样以遮罩后的正文生成，链接与图谱派生也因围栏跳过而不读取内容；独立 HTML 导出会把秘密块替换为不含密文的提示文字。MCP `vein_secret_list` 只返回元数据；`vein_secret_use` 当前只支持 `http_request`：由程序解密并在服务端注入 HTTP Header（默认 `Authorization: Bearer …`），仅返回状态码与经已知明文（原文、标准 base64、JSON 转义与 URL 编码常见形式）遮蔽、限制为 64 KiB 的响应正文（遮蔽是尽力而为）；`vein_secret_reveal` 仅在 `allow_plaintext_to_chat=true` 时把明文返回对话。CLI `vein secret add` 从 stdin 读值并追加块，`show` 要求标准输入与输出均为交互终端并输入 id 确认后才打印明文（TTY 或重定向输出拒绝）。桌面 UI 尚未接入，当前只有 CLI、stdio MCP 与桌面托管 HTTP/HTTPS MCP 的上述工具。
 
 ## 5. 时效与信任
 
@@ -169,10 +177,11 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 
 ## 7. MCP
 
-- **入口与访问策略**：stdio 默认关闭，启用后默认授予「创建」「修改」、不授予「删除」；HTTP 与 HTTPS 是两个独立端点，默认均关闭、各自开启后不授予任何写权限（只读）。每个端点独立管理 `create` / `modify` / `delete` 三个权限，无前置依赖；每个端点都以权威 `permissions` 列表持久化（stdio 保留 `mode` / `allow_delete`、桌面配置保留 `write_mode` / `write_enabled` / `allow_delete` 旧镜像）；HTTP 与 HTTPS 各有独立的 Bearer 令牌、监听地址与端口，HTTPS 另有独立 TLS 配置；桌面设置持久化为 `[http]` 与 `[https]` 两张表，读取旧版共用单表配置时迁移并把旧共享令牌/写权限复制给两个端点。各端点以 `permissions` 为权威，缺少该字段时从旧字段迁移（只有旧 `read-write` + `allow_delete=true` 会得到删除；无旧字段的新配置默认 stdio 为创建+修改、HTTP/HTTPS 为空集），`write_enabled` 与 `write_mode` 冲突按只读失败关闭，旧 `allow_delete=true` 在非 `read-write` 下仍按失败关闭忽略；部分组合写回时旧镜像降为只读/不允许删除，避免旧客户端扩大权限；旧版共用单表配置不继承 `allow_delete`。三者共享 11 个工具：`vein_search`、`vein_read`、`vein_folders`、`vein_create`、`vein_update`、`vein_verify`、`vein_trust`、`vein_move`、`vein_delete_preview`、`vein_delete`、`vein_lease`；`vein_search` / `vein_read` / `vein_folders` 始终允许，`vein_create` 只需 `create`，`vein_update` / `vein_verify` / `vein_trust` / `vein_move` / `vein_lease` 只需 `modify`，`vein_delete_preview` / `vein_delete` 只需 `delete`；缺所需权限时返回 `READ_ONLY`（`details.reason = "permission_disabled"`、`required_permission`、`permissions` 与 `tool`）。
+- **入口与访问策略**：stdio 默认关闭，启用后默认授予「创建」「修改」、不授予「删除」；HTTP 与 HTTPS 是两个独立端点，默认均关闭、各自开启后不授予任何写权限（只读）。每个端点独立管理 `create` / `modify` / `delete` 三个权限，无前置依赖；每个端点都以权威 `permissions` 列表持久化（stdio 保留 `mode` / `allow_delete`、桌面配置保留 `write_mode` / `write_enabled` / `allow_delete` 旧镜像）；HTTP 与 HTTPS 各有独立的 Bearer 令牌、监听地址与端口，HTTPS 另有独立 TLS 配置；桌面设置持久化为 `[http]` 与 `[https]` 两张表，读取旧版共用单表配置时迁移并把旧共享令牌/写权限复制给两个端点。各端点以 `permissions` 为权威，缺少该字段时从旧字段迁移（只有旧 `read-write` + `allow_delete=true` 会得到删除；无旧字段的新配置默认 stdio 为创建+修改、HTTP/HTTPS 为空集），`write_enabled` 与 `write_mode` 冲突按只读失败关闭，旧 `allow_delete=true` 在非 `read-write` 下仍按失败关闭忽略；部分组合写回时旧镜像降为只读/不允许删除，避免旧客户端扩大权限；旧版共用单表配置不继承 `allow_delete`。三者共享 14 个工具：`vein_search`、`vein_read`、`vein_folders`、`vein_create`、`vein_update`、`vein_verify`、`vein_trust`、`vein_move`、`vein_delete_preview`、`vein_delete`、`vein_lease`、`vein_secret_list`、`vein_secret_use`、`vein_secret_reveal`；`vein_search` / `vein_read` / `vein_folders` 始终允许，`vein_create` 只需 `create`，`vein_update` / `vein_verify` / `vein_trust` / `vein_move` / `vein_lease` 只需 `modify`，`vein_delete_preview` / `vein_delete` 只需 `delete`；缺所需权限时返回 `READ_ONLY`（`details.reason = "permission_disabled"`、`required_permission`、`permissions` 与 `tool`）。三个秘密工具不受 `create`/`modify`/`delete` 限制：stdio CLI 与桌面 HTTP/HTTPS 启动时都把本机配置目录传入 MCP 连接，工具再用该目录和 vault 根派生密钥库路径；密钥库未初始化时 `vein_secret_list` 返回 `initialized=false`，`vein_secret_use`/`vein_secret_reveal` 返回 `NOT_FOUND`（`reason=secret_keystore_not_initialized`）；未附加配置目录时返回 `READ_ONLY`（`reason=secret_keystore_not_configured`）。`vein_secret_use` 是否允许发起请求由秘密的 `allow_url_prefixes` 与请求 URL 决定，`vein_secret_reveal` 默认关闭。
 - **提示词与规范声明**：`initialize` 除 `instructions` 外声明 `prompts` 能力；`prompts/list` 列出 `skill`，`prompts/get` 返回 `/skill` 指令说明与构建时嵌入的 `skills/vein-knowledge/SKILL.md` 正文（去除 YAML frontmatter），并接受可选的 `task` 字符串参数。prompts 不写入数据、不检查 MCP 写权限。`instructions` 与工具描述声明工具命名、笔记元数据字段、`title`/`body` 边界、`folder` 选择规则与信任/删除规则。
 - **删除预览与确认**：`vein_delete_preview`（`readOnlyHint: true`）只读返回目标元数据、revision、警告、租约摘要、`confirmation_text` 与短期 `preview_token`；`vein_delete` 必须携带该 token 与必填的 `idempotency_key`，先校验 token 再由 `NoteService` 校验 revision、租约与幂等。token 过期、目标或 revision 不匹配时返回 `INVALID_INPUT`（`field: preview_token`）并提示重新预览确认；token 只证明预览与版本匹配，不代表人工同意，知脉无法验证对话中的同意，AI 须先展示预览并在用户下一条明确确认后再调用。删除不触碰附件；响应丢失时用同一 `idempotency_key` 与 `preview_token` 重试，成功后幂等重放返回 `already_deleted: true` 与 `receipt`。
-- **工具 schema、回执与错误**：每个工具定义带 `title` 与 `annotations`（`readOnlyHint`、`destructiveHint`、`idempotentHint`，`openWorldHint: false`），输入 schema 声明 `additionalProperties: false` 及 `oneOf`/条件约束（`vein_read` 的 id/path、`vein_create` 的 verified 条件、`vein_update` 的 body/append 互斥、`vein_verify` 的 review 互斥、`vein_lease` 的 renew/release 令牌），未知参数返回 `INVALID_INPUT` 并带 `field` 与 `details.unknown_arguments`。写工具（create/update/verify/trust/move/delete/lease）成功时在 `structuredContent.receipt` 附带统一回执（`tool`、`ok`、`summary`、`target`、`changed`、`warnings`，可选 `revision_before`/`revision_after`/`state`）；`vein_lease` 回执不含租约令牌，顶层仍返回令牌（`token`）。工具错误使用 `isError: true`，`structuredContent.error` 保留 `code`/`message`/`current_revision`/`expires_at`/`details` 并新增 `hint`、`retryable`（仅 `REVISION_CONFLICT`、`LEASE_HELD`、`BUSY`、`INDEX_UNAVAILABLE` 为 `true`）与 `field`；文本结果同步带出 `hint`/`retryable`。权限错误不会建议用 CLI 或直接改文件绕过。
+- **工具 schema、回执与错误**：每个工具定义带 `title` 与 `annotations`（`readOnlyHint`、`destructiveHint`、`idempotentHint`；除 `vein_secret_use` 的 `openWorldHint: true` 外均为 `false`），输入 schema 声明 `additionalProperties: false` 及 `oneOf`/条件约束（`vein_read` 的 id/path、`vein_create` 的 verified 条件、`vein_update` 的 body/append 互斥、`vein_verify` 的 review 互斥、`vein_lease` 的 renew/release 令牌），未知参数返回 `INVALID_INPUT` 并带 `field` 与 `details.unknown_arguments`。写工具（create/update/verify/trust/move/delete/lease）成功时在 `structuredContent.receipt` 附带统一回执（`tool`、`ok`、`summary`、`target`、`changed`、`warnings`，可选 `revision_before`/`revision_after`/`state`）；`vein_lease` 回执不含租约令牌，顶层仍返回令牌（`token`）。工具错误使用 `isError: true`，`structuredContent.error` 保留 `code`/`message`/`current_revision`/`expires_at`/`details` 并新增 `hint`、`retryable`（仅 `REVISION_CONFLICT`、`LEASE_HELD`、`BUSY`、`INDEX_UNAVAILABLE` 为 `true`）与 `field`；文本结果同步带出 `hint`/`retryable`。权限错误不会建议用 CLI 或直接改文件绕过。
+- **加密秘密工具**：`vein_secret_list` 只返回密钥库状态与秘密元数据；`vein_secret_use` 的参数是 Markdown 中复制出的密文块对象 `block` 与动作；当前 `action=http_request` 支持 GET/POST/PUT/PATCH/DELETE、`url`、可选 `method`/`header`（默认 `Authorization`，拒绝 Host/Content-Length 等保留头）/`header_prefix`（默认 `Bearer `）/`body`/`content_type`，拒绝对含控制字符的密钥做 Header 注入，20 秒超时、不跟随重定向、响应上限 64 KiB，返回 `status`、遮蔽后的 `body`、`redacted` 与 `secret_returned:false`；`vein_secret_reveal` 只在程序侧策略允许时返回 `plaintext` 与警告。MCP 工具不接收任何密钥参数，永不读取 `.vein` 之外的密钥资料；真实 HTTP 请求只会发往策略允许的 URL 前缀；`block` 若被改动、使用了别的秘密 id 或未知密钥库条目，认证/查找失败，不返回明文。
 - **传输**：stdio 为按行 JSON-RPC 2.0，stdout 只写响应；HTTP/HTTPS 为无状态 Streamable HTTP 子集，单端点 `POST /mcp`、JSON 响应，通知/响应返回 `202`，不支持会话头、GET SSE 或 DELETE，请求体上限 2 MiB。支持的协议版本为 `2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25`，未知版本回报 `2025-11-25`。
 - **鉴权与网络**：每个端点使用自己的 Bearer 令牌并做常量时间比较；缺失/错误令牌返回 `401`，一个端点的令牌不能访问另一个端点。明文 HTTP 只允许绑定回环地址；非回环必须使用 HTTPS。HTTPS 使用配置的 PEM 证书/私钥；首次启用且未提供时会生成自签名证书（SAN：`localhost`、`127.0.0.1`、`::1`）。HTTP 与 HTTPS 可单独或同时运行，各自拥有监听地址/端口、令牌与写入权限；同时启用时不能使用相同的地址与端口。
 - **一致性**：所有工具进入同一个 `handle_message` 与 `call_tool`，复用 `NoteService` 的写锁、revision、租约、幂等、路径与 `folder` 校验；请求处理还包含正文一级标题/frontmatter 校验。HTTP 与 stdio 共用同一套 JSON-RPC 方法（含 `prompts/list`、`prompts/get`）；HTTP 是 JSON 子集，不是带服务器推送的完整 Streamable HTTP 实现；客户端兼容性由客户端决定。
@@ -198,12 +207,13 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 - **运行时**：`DesktopRuntime`（[crates/vein-runtime/src/lib.rs](../crates/vein-runtime/src/lib.rs)）组合设置、HTTP/HTTPS 宿主、递归监听、巡检调度、系统通知、自启与托盘驻留。设置持久化到本机 `desktop-settings.toml`（各端点的 `permissions` 列表与兼容镜像等），巡检状态与通知中心在 `patrol-state.json`；两者不在 vault。HTTP/HTTPS、自启和巡检开关默认关闭，应用内通知默认开启。
 - **巡检**：调度器读取 `PatrolSchedule`（本地时间五段 Cron，兼容旧的 Daily/Interval 值），按 `PatrolScope`（时效/信任、链接结构、索引健康）调用只读 `doctor`；按稳定 finding key 去重：新出现通知一次，持续存在不重复，消失后再出现重新通知。巡检只写用户配置目录的状态，不写 Markdown，不调用 AI。系统通知失败只记录到巡检结果，不影响笔记或索引。每条应用内巡检通知保存产生它的 `PatrolRun` 快照（`run`，随 `patrol-state.json` 持久化；旧状态没有该字段时按缺失兼容），因此打开较旧通知仍展示那一次巡检的发现。桌面端把运行时巡检通知的目标映射为带具体类别的 `patrol:*`（`patrol:review`、`patrol:expired`、`patrol:link`、`patrol:inspect`）：点击“查看”在通知中心上方打开二级巡检详情，显示该通知携带的巡检快照（旧数据回退到 `recentPatrol`）；只有“笔记筛选”会关闭通知中心与详情，并按通知目标切换书库的评审分类（断链/引用、待复核或已过期；`patrol:inspect` 回退为全部评审相关笔记），不会停留在一个看起来没有变化的宽泛视图上。二级详情打开期间，对应已读通知即使处于“未读”筛选也保持挂载，关闭时焦点回到原“查看”按钮。旧演示通知的 `filter:review`、`note:*`、`settings:*` 目标保留直接跳转语义。
 - **后台驻留**：只有开启“关闭窗口时驻留系统托盘”且系统托盘可用时，关闭窗口才会隐藏到托盘并继续运行 HTTP 与巡检等后台服务；否则关闭窗口会退出应用并停止这些运行时服务。显式退出始终会停止监听、调度器与 HTTP 宿主。开机自启注册 `--hidden --vault <abs> --cache-dir <abs> --config-dir <abs>`，不携带任何令牌。
-- **导出**：`vein-runtime` 的 `export_note_html` 提供不执行脚本、无远程资源、带 CSP 与协议检查的单篇 HTML 输出；桌面“更多操作 → 导出为独立 HTML”当前由前端根据当前笔记内容生成并下载 HTML，不写回 vault。两者都不应被视为对原始 Markdown 的替代备份。
+- **导出**：`vein-runtime` 的 `export_note_html` 提供不执行脚本、无远程资源、带 CSP 与协议检查的单篇 HTML 输出，并在渲染前遮罩 `vein-secret` 块（以不含密文或围栏文本的提示替代）；桌面“更多操作 → 导出为独立 HTML”当前由前端根据当前笔记内容生成并下载 HTML，不写回 vault，其秘密块处理以桌面端接入为准。两者都不应被视为对原始 Markdown 的替代备份。
 
 ## 9. 安全与隐私边界
 
-- vault 与桌面配置是**本地明文**。磁盘加密、系统账户隔离、备份加密由用户负责；应用不提供端到端加密。
+- 普通 vault 与桌面配置是**本地明文**。磁盘加密、系统账户隔离、备份加密由用户负责；应用不提供端到端加密。可选的加密秘密块例外：Markdown 中只有密文，密钥位于用户配置目录的 `secrets/*.json`（DPAPI 或设备文件保护），不在 vault 中；丢失该密钥库或设备密钥后密文无法恢复，移动 vault 路径会改变派生的密钥库路径。桌面 UI 尚未接入秘密控件。普通笔记与搜索缓存中仍可能包含用户误写的明文，秘密块只有在 `vein-secret` 围栏内才会被遮罩。
 - Bearer 令牌、TLS 证书/私钥、巡检状态与通知内容保存在用户配置目录。令牌/私钥不应出现在日志、截图、聊天或仓库；Unix 上配置文件以 `0600` 写入，Windows 依赖用户目录 ACL。
+- 加密秘密的边界：非 Windows 平台当前用同目录 `0600` 的设备密钥文件保护主密钥，弱于系统钥匙串；任何拥有同一 OS 账户与文件/进程访问权的程序都可能读取密钥库、DPAPI 或设备密钥，或运行 `vein secret show`（其仅要求交互终端确认，不是密码学门禁）。因此它防的是明文进入 Markdown、索引、日志与模型上下文，以及误泄漏的常规路径，不是对同账户恶意程序的强隔离。`vein_secret_use` 发起的外部 HTTP 请求、`vein_secret_reveal` 在用户打开策略后返回的明文一旦进入对话，就不再受知脉控制；模型/聊天侧的同意无法被最终强制。HTTPS/HTTP MCP 端点的 Bearer 持有者同样可以调用密钥库中已配置的策略允许的秘密工具；不要把端点令牌给不可信客户端。
 - HTTP 传输只使用 Bearer 令牌，不提供多用户身份认证、CORS 或浏览器登录。非回环监听必须启用 TLS；自签名证书只适合本地/调试，远程访问应替换证书或置于受控 TLS 代理之后。
 - WebView 端按块渲染 Markdown，并清洗行内标签；不执行笔记中的脚本，也不加载远程图片或远程资源。桌面端当前不打开外部链接（fail-closed）：链接被按内部链接解析，不会交给系统浏览器；导出不加载远程资源。Tauri 配置启用显式生产 CSP 与更宽的本地开发 CSP，并关闭 `withGlobalTauri`（[tauri.conf.json](../crates/vein-desktop/src-tauri/tauri.conf.json)）；capabilities 只开放列出的核心窗口权限，应用命令目前不加独立命令级 ACL。
 - 桌面设置页需要展示、复制、生成和编辑 HTTP 令牌与 TLS 证书/私钥，因此受信任的内置前端会从运行时快照获得这些值。这是当前预览版的已知边界：CSP、`withGlobalTauri=false` 与 Markdown 净化用于降低脚本注入风险，但尚未把秘密操作全部移到 Rust 侧；不要向桌面窗口加载第三方页面或不受信任的脚本。
@@ -214,9 +224,9 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 
 仓库包含以下自动化测试层：
 
-- `vein-core` 单元/集成测试：Markdown/链接/存储与锁、服务读写、租约/移动/删除、搜索缓存、来源与信任等；
-- `vein-cli`：CLI 与 stdio MCP 的工具/协议/崩溃恢复测试；
-- `vein-mcp`：协议与 HTTP 传输测试（鉴权、独立权限与权限错误 details、删除预览令牌、回执、错误 `hint`/`retryable`、TLS、请求限制等）；
+- `vein-core` 单元/集成测试：Markdown/链接/存储与锁、服务读写、租约/移动/删除、搜索缓存、来源与信任、秘密块加密/密钥库/策略/索引隔离（`tests/secrets.rs`）；
+- `vein-cli`：CLI 与 stdio MCP 的工具/协议/崩溃恢复测试，以及秘密命令的端到端 `secret_cli` 测试；
+- `vein-mcp`：协议与 HTTP 传输测试（鉴权、独立权限与权限错误 details、删除预览令牌、回执、错误 `hint`/`retryable`、TLS、请求限制等），以及加密秘密工具测试（元数据只读、默认拒绝明文、显式策略后回传、HTTP Header 注入与响应遮蔽）；
 - `vein-runtime`：设置校验、HTTP 宿主、巡检流程、监听、导出等；
 - `vein-desktop`：Tauri 命令层、桌面后端（含 vault 位置探测/复制回滚与文件夹持久化命令）、单实例/Toast 壳契约、`vault_location.rs` 单元测试与工作区集成测试；`updater.rs` 的单元测试用本地 mock HTTP 覆盖版本选择、校验清单、完整下载/摘要校验/持久化、校验失败与取消/错误路径，另有需网络的手动忽略测试验证真实 GitHub 预览发布；
 - 前端：`pnpm typecheck`、`pnpm build` 与受版本控制的 Node 纯逻辑测试（含 `editorLayout.test.ts` 的顶栏收纳、侧栏预算与大纲滚动节奏，`noteView.test.ts` 的默认阅读/编辑模式与脉络状态，`updateDisplay.test.ts` 的自动检查周期、体积/时间格式与错误标题，`patrolFilter.test.ts` 的巡检目标到评审分类映射，`httpClientConfig.test.ts` 的按协议独立生成客户端配置与占位符令牌/提示文案，`writePermissions.test.ts` 的写权限独立切换/规范化/摘要与访问标签，`folders.test.ts` 的显式 `folder` 优先/旧标签映射/自定义文件夹 id/输入校验，`overlayScrollbars.test.ts` 的时序常量/滑块尺寸与位置/最小长度与滚动范围夹取，`backlinks.test.ts` 的 wikilink 解析/未解析与重名歧义处理/标题 slug/按路径、文件名、标题、别名解析/含斜杠标题与别名/稳定 id 绑定与重复 id 拒绝 / 按出现序号派生/链接身份字段比较，`editor/emptyState.test.ts` 的零宽字符与程序化插入链接后的空块状态同步，`lib/linkEditing.test.ts` 的目标搜索排序/高亮候选确认与加载门控/未改目标保留/含 `#` 或 `|` 标题回退时稳定 id 保留与手动改/清锚点/显示目标与稳定 id 改写纯逻辑，以及 `graph.test.ts` 中归档节点标签/摘要与 id 身份链接在图谱/评审页解析的回归断言）；另有 `tests/desktop-ui.test.mjs` 通过本机无头 Chrome 与原生 DevTools 协议验证链接悬停工具条、真实点击放置光标与输入、表单候选/加载/Esc/校验、移除/复制/打开与撤销重做的真实 DOM 交互，并断言编辑器/设置页及代码块/文件夹紧凑控件的控件尺寸与三档 `data-size` 计算值，以及写权限多选三项的标签与释义完整显示、触发器与列表同宽、勾选或取消「创建」「修改」「删除」中的任一项不会联动其他项。
@@ -229,6 +239,7 @@ Rust workspace 成员与共享版本见 [Cargo.toml](../Cargo.toml)；前端依�
 |---|---|
 | CLI 子命令与参数 | [crates/vein-cli/src/main.rs](../crates/vein-cli/src/main.rs) |
 | MCP 工具 schema 与行为 | [crates/vein-mcp/src/tools.rs](../crates/vein-mcp/src/tools.rs)、[protocol.rs](../crates/vein-mcp/src/protocol.rs) |
+| 加密秘密块、密钥库与策略 | [crates/vein-core/src/secret/](../crates/vein-core/src/secret/)、[crates/vein-cli/src/main.rs](../crates/vein-cli/src/main.rs) |
 | HTTP 传输与鉴权 | [crates/vein-mcp/src/http.rs](../crates/vein-mcp/src/http.rs) |
 | 桌面运行时设置与校验 | [crates/vein-runtime/src/settings.rs](../crates/vein-runtime/src/settings.rs)、[http_host.rs](../crates/vein-runtime/src/http_host.rs) |
 | 巡检与通知 | [crates/vein-runtime/src/patrol.rs](../crates/vein-runtime/src/patrol.rs)、[notifier.rs](../crates/vein-runtime/src/notifier.rs) |

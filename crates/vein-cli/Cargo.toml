@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 chrono.workspace = true
 clap.workspace = true
+directories.workspace = true
 vein-core = { path = "../vein-core" }
 vein-mcp = { path = "../vein-mcp" }
 serde.workspace = true

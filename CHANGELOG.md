@@ -1,10 +1,10 @@
 # 变更记录
 
-本文件记录面向用户公开发布的版本，并在顶部单列当前尚未交付的开发中改动（明确标注为“未发布”）。项目仍在开发调试阶段，**只发布 preview 预览版，不发布生产版或任何正式版本**；Release 标题与资产命名使用英文。此前未公开发布的内部迭代与内部会话记录不再逐条列出，也不随公开仓库发布。实际发布日期、下载文件与校验值以 [GitHub Releases](https://github.com/sorbte/vein/releases) 为准。
+本文件记录面向用户公开发布的版本和本地体验预览构建，并在顶部单列尚未公开发布的版本。项目仍在开发调试阶段，**只发布 preview 预览版，不发布生产版或任何正式版本**；Release 标题与资产命名使用英文。此前未公开发布的内部迭代与内部会话记录不再逐条列出，也不随公开仓库发布。实际发布日期、下载文件与校验值以 [GitHub Releases](https://github.com/sorbte/vein/releases) 为准。
 
-## 未发布（开发中，尚未交付安装或公开发布）
+## 0.2.0-preview.1 — Preview（本地体验构建，2026-12-29；尚未公开发布）
 
-> 当前唯一版本源 `release/preview.json` 仍为 `0.1.0-preview.12`。以下改动只存在于当前开发源码中，本次未升版本、未交付新安装包或公开发布；已公开的 `0.1.0-preview.12` 产物与本页更早的发布条目不包含这些改动。下次交付时按 [docs/RELEASE.md](docs/RELEASE.md) 判定版本并更新发布说明。
+> 当前唯一版本源 `release/preview.json` 已升为 `0.2.0-preview.1`；该版本已用于本地体验安装，但尚未打 tag、推送到 GitHub Release 或公开发布。最新公开发布仍是 `0.1.0-preview.12`，其产物与本页更早的发布条目不包含以下改动。
 
 ### 新增
 
@@ -19,9 +19,9 @@
 - **MCP 秘密工具语义更新**：`vein_secret_list` 只返回密钥库状态与秘密元数据（`id`/`kind`/`label`/创建与更新时间），不再包含或执行每秘密策略；`vein_secret_use` 的 `block` 接受旧 SecretBlock JSON 对象、完整行内字段或 `vein-secret:<payload>` 字符串，`action` 仍仅支持 `http_request`，改为使用 `validate_secret_request_url` 校验请求——只允许 https 或回环 http，拒绝 userinfo、query、fragment 与编码路径穿越，不跟随重定向，不再有每秘密目的地白名单。`vein_secret_reveal` 不再受程序侧 `allow_plaintext_to_chat` 门禁，只在用户于当前对话明确要求查看或允许返回明文时才应调用，返回后明文进入对话、模型上下文与客户端记录且无法撤回；该规则依赖客户端/模型遵守工具与协议指令，不是服务端密码学门禁。旧策略字段只保留在密钥库中用于完整性校验与迁移兼容，不再执行，也不出现在摘要/响应中。MCP `instructions` 与工具描述已同步 16 个工具、四权限及秘密工具规则：`vein_secret_reveal` 注解改为 `readOnlyHint:false`（仍 `idempotentHint:true`、`openWorldHint:false`），避免按只读自动放行；`vein_secret_update` 不再声称事务性/原子性，先更新密钥库元数据再写笔记，两步非事务且失败时笔记不变、元数据可能已更新；反引号行内代码示例不作为字段。
 - **移除旧策略与“查看”交互**：删除每个秘密的 AI 使用策略、URL 白名单、`vein secret policy`、`--allow-url`、`--allow-chat-plaintext` 及相关界面/文档；桌面端不提供独立的“查看加密内容”弹窗、页签或图标，实际内容只在编辑 popup 中显示/复制/保存。旧 `vein-secret` 围栏块仍保持后向兼容。
 - **安全边界如实说明**：更新/重新加密复用同一数据密钥并生成新 nonce，先更新密钥库元数据再写回笔记（两步非事务，失败时笔记不变但 `updated_at` 可能已更新）；旧密文对象或旧文件副本若被复制保留仍能解出旧值；更换主密钥只重新包裹现有数据密钥，旧恢复备份仍是独立副本；`vein_secret_encrypt` 生成后未写入/取消/撤销可能留下未使用的密钥库条目；移除加密对笔记编辑仍不可撤销，但密钥库条目只在笔记成功保存且无其它脏笔记后由 `secret_prune` 扫描全库未引用条目再清理，保存失败/冲突/未保存退出时保留；恢复口令丢失无法恢复；同一 OS 账户/进程权限可读取密钥库/DPAPI/设备文件并运行 `vein secret show`（交互终端确认不是密码学门禁）；桌面编辑弹窗的明文位于受信任 WebView 内存，前端可访问；`vein_secret_use` 无目的地白名单，`vein_secret_reveal` 的 `readOnlyHint` 为 false 且用户明确请求规则不是服务端门禁。桌面编辑器内旧 `vein-secret` 围栏块仍按普通代码块显示，但桌面 HTML 导出现也会把旧围栏替换为不含密文或围栏文本的占位提示，行内字段只保留显示文本；密钥库读取失败/损坏时仍可导入恢复备份。
-- **文档同步**：README（中/英）、[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、[docs/MCP_CLIENT_SETUP.md](docs/MCP_CLIENT_SETUP.md)、[docs/USER_GUIDE.md](docs/USER_GUIDE.md)、[SECURITY.md](SECURITY.md)、[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)、[SUPPORT.md](SUPPORT.md) 与 skill 权限说明已更新为当前实现，并清理与当前实现不一致的过期表述（包括权限数量、工具清单及已失效的旧限制说明）。版本源与已发布预览版保持不变，本次未交付安装包或公开发布。
+- **文档同步**：README（中/英）、[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、[docs/MCP_CLIENT_SETUP.md](docs/MCP_CLIENT_SETUP.md)、[docs/USER_GUIDE.md](docs/USER_GUIDE.md)、[SECURITY.md](SECURITY.md)、[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)、[SUPPORT.md](SUPPORT.md) 与 skill 权限说明已更新为当前实现，并清理与当前实现不一致的过期表述（包括权限数量、工具清单及已失效的旧限制说明）。版本源已升为 `0.2.0-preview.1` 并用于本地体验构建，尚未公开发布；最新公开发布仍为 `0.1.0-preview.12`。
 
-### 修复与加固（未发布）
+### 修复与加固
 
 - **移除加密改为保存后延迟清理**：桌面移除立即把字段恢复为普通文字、降级撤销/重做快照并通知 App，不再立即调用 `secret_remove`；App 仅在笔记成功保存（含归档/移动触发的保存）且没有其它脏笔记时，经 `secret_prune(ids)` 清理。后端扫描当前 vault 全部已落盘笔记（行内字段与旧围栏，反引号行内代码示例不计入），只删除不再被引用的密钥库条目并返回已清理（或原本缺失）的 id；一次 `secret_prune` 成功返回后，本次请求的全部 id 从内存队列退休（仍被引用的条目留在密钥库，之后再次从编辑器移除该 id 时会重新入队），避免每次保存重复全库扫描；保存失败/冲突/未保存退出时保留条目，读取笔记或密钥库失败/损坏时整体失败且不影响已成功的保存；缺失条目或缺失密钥库按已清理返回且不创建密钥库；队列仅存于当前会话内存，退出或未完成清理可能留下未引用条目但不会误删被引用密钥；`secret_prune` 委托核心 `prune_unreferenced_secrets`，在同一个 VaultLock 内完成扫描与一次批量删除/原子写回；`secret_remove` 底层命令仍保留但正常移除流程不调用。
 - **显示文本校验与空标签**：core、MCP `vein_secret_encrypt` 与 CLI `secret add --display` 统一要求单行、可为空、最多 160 个 Unicode 字符，不允许 CR/LF、其他控制字符或 U+2028/U+2029；`render_inline_secret` 对异常换行防御性折叠。空显示文本在桌面端保留字段、锁标记与 payload，空标签区域可点击补回；相关纯逻辑与 UI 回归已补。

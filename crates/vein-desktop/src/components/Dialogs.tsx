@@ -296,13 +296,23 @@ export function Toast({ message, action }: { message: string; action?: ToastActi
   );
 }
 
+interface ArchiveGroupMetadata {
+  archiveReturnLabel?: string;
+  folder?: string;
+  tags?: string[];
+}
+
 export function ArchiveModal({
   notes,
+  metadata,
+  folders,
   onClose,
   onUnarchive,
   onDelete,
 }: {
   notes: Note[];
+  metadata?: Readonly<Record<string, ArchiveGroupMetadata>>;
+  folders?: ReadonlyArray<{ label: string }>;
   onClose: () => void;
   onUnarchive: (id: string) => void;
   onDelete: (ids: string[]) => void;
@@ -320,8 +330,23 @@ export function ArchiveModal({
   }, [ids]);
   const groups = useMemo(() => {
     const result: Array<{ label: string; notes: Note[] }> = [];
+    const folderOrder = new Map(
+      (folders ?? []).map((folder, index) => [folder.label.trim(), index] as const),
+    );
     for (const note of notes) {
-      const label = (note.tag || "未分组").trim() || "未分组";
+      const noteMeta = metadata?.[note.id];
+      // Mirror the archive prototype's fallback order. metadata.folder is an
+      // explicit label persisted by the native backend; it only helps after a
+      // restart when the UI-only archiveReturnLabel and first tag are absent.
+      const label =
+        [
+          noteMeta?.archiveReturnLabel,
+          noteMeta?.tags?.[0],
+          noteMeta?.folder,
+          note.tag,
+        ]
+          .map((value) => (value ?? "").trim())
+          .find(Boolean) ?? "未分组";
       let group = result.find((item) => item.label === label);
       if (!group) {
         group = { label, notes: [] };
@@ -330,8 +355,14 @@ export function ArchiveModal({
       group.notes.push(note);
     }
     for (const group of result) group.notes.sort((a, b) => a.title.localeCompare(b.title, "zh-Hans-CN"));
-    return result;
-  }, [notes]);
+    return result.sort((left, right) => {
+      const leftIndex = folderOrder.get(left.label);
+      const rightIndex = folderOrder.get(right.label);
+      const leftOrder = leftIndex === undefined ? Number.MAX_SAFE_INTEGER : leftIndex;
+      const rightOrder = rightIndex === undefined ? Number.MAX_SAFE_INTEGER : rightIndex;
+      return leftOrder - rightOrder || left.label.localeCompare(right.label, "zh-Hans-CN");
+    });
+  }, [folders, metadata, notes]);
   const selectedCount = selected.size;
   const allSelected = notes.length > 0 && selectedCount === notes.length;
   const toggleOne = (id: string) =>

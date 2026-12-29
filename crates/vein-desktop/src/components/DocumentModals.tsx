@@ -5,6 +5,7 @@ import {
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
 import { DateInput } from "./DateTimePicker";
 import { folderInputProblem } from "../lib/folders";
@@ -80,7 +81,7 @@ interface InfoSelectProps {
   invalid?: boolean;
 }
 
-/** Themeable combobox matching the design's `.info-select` baseline. */
+/** Themeable combobox matching the design's shared `.info-select` popup. */
 function InfoSelect({ id, label, value, options, onChange, disabled = false, invalid = false }: InfoSelectProps) {
   const [open, setOpen] = useState(false);
   const [placement, setPlacement] = useState<{ position: PopupPosition; width: number }>({ position: POPUP_CLOSED, width: 200 });
@@ -89,15 +90,50 @@ function InfoSelect({ id, label, value, options, onChange, disabled = false, inv
   const selected = options.find((option) => option.value === value) ?? options[0];
   const { ref: menuRef, style: menuStyle } = usePopupPlacement<HTMLDivElement>(open ? placement.position : POPUP_CLOSED);
 
+  const close = (restoreFocus = false) => {
+    setOpen(false);
+    if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
+  };
+
   useEffect(() => {
     if (!open) return;
-    const close = (event: PointerEvent) => {
+    const menu = menuRef.current;
+    if (!menu) return;
+    const target =
+      menu.querySelector<HTMLElement>('.info-select-option[aria-selected="true"]') ??
+      menu.querySelector<HTMLElement>(".info-select-option");
+    target?.focus({ preventScroll: true });
+  }, [menuRef, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const closeOnPointerDown = (event: PointerEvent) => {
       if (event.target instanceof Element && event.target.closest(`[data-info-select="${id}"]`)) return;
       setOpen(false);
     };
-    document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
-  }, [id, open]);
+    const scroller = rootRef.current?.closest<HTMLElement>(".info-scroll");
+    const closeOnScroll = () => {
+      setOpen(false);
+      triggerRef.current?.focus({ preventScroll: true });
+    };
+    const handleResize = () => {
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const estimatedHeight = Math.min(320, options.length * 36 + 20);
+      setPlacement({
+        position: placePopup(rectAnchor(rect), 200, estimatedHeight, { gap: 6 }),
+        width: rect.width,
+      });
+    };
+    document.addEventListener("pointerdown", closeOnPointerDown);
+    scroller?.addEventListener("scroll", closeOnScroll, { passive: true });
+    window.addEventListener("resize", handleResize);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnPointerDown);
+      scroller?.removeEventListener("scroll", closeOnScroll);
+      window.removeEventListener("resize", handleResize);
+    };
+  }, [id, open, options.length]);
 
   const show = () => {
     if (disabled) return;
@@ -106,7 +142,7 @@ function InfoSelect({ id, label, value, options, onChange, disabled = false, inv
     // The estimate avoids a jump on first paint; the hook settles to the real menu height.
     const estimatedHeight = Math.min(320, options.length * 36 + 20);
     setPlacement({
-      position: placePopup(rectAnchor(rect), 200, estimatedHeight, { gap: 4 }),
+      position: placePopup(rectAnchor(rect), 200, estimatedHeight, { gap: 6 }),
       width: rect.width,
     });
     setOpen(true);
@@ -114,24 +150,93 @@ function InfoSelect({ id, label, value, options, onChange, disabled = false, inv
 
   const choose = (next: string) => {
     onChange(next);
-    setOpen(false);
-    triggerRef.current?.focus({ preventScroll: true });
+    close(true);
   };
 
-  const keyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
+  const handleTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      if (open) choose(options[0]?.value ?? value);
-      else show();
-    } else if (event.key === "ArrowUp") {
+      event.stopPropagation();
+      if (open) {
+        const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>(".info-select-option") ?? []);
+        const target = event.key === "ArrowDown" ? items[0] : items[items.length - 1];
+        target?.focus({ preventScroll: true });
+        return;
+      }
+      show();
+      return;
+    }
+    if (event.key === "Escape" && open) {
       event.preventDefault();
-      if (open) choose(options[options.length - 1]?.value ?? value);
-      else show();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      setOpen(false);
+      event.stopPropagation();
+      close(true);
     }
   };
+
+  const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const menu = menuRef.current;
+    if (!menu) return;
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>(".info-select-option"));
+    if (!items.length) return;
+    if (event.key === "Escape" || event.key === "Tab") {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+      return;
+    }
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      event.stopPropagation();
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.matches(".info-select-option")) active.click();
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    let next = current < 0 ? 0 : current;
+    if (event.key === "ArrowDown") next = (next + 1) % items.length;
+    else if (event.key === "ArrowUp") next = (next - 1 + items.length) % items.length;
+    else if (event.key === "Home") next = 0;
+    else next = items.length - 1;
+    items[next].focus({ preventScroll: true });
+  };
+
+  const menu = (
+    <div
+      className="popover info-select-menu"
+      id={`${id}Menu`}
+      role="listbox"
+      aria-labelledby={`${id}Label`}
+      data-info-select={id}
+      hidden={!open}
+      ref={menuRef}
+      style={{ ...menuStyle, width: Math.max(200, placement.width) }}
+      onKeyDown={handleMenuKeyDown}
+    >
+      {options.map((option) => {
+        const isSelected = option.value === value;
+        return (
+          <button
+            className="info-select-option"
+            type="button"
+            role="option"
+            tabIndex={-1}
+            aria-selected={isSelected}
+            data-info-select-value={option.value}
+            key={option.value}
+            onClick={() => choose(option.value)}
+          >
+            <span className="info-select-option-text">
+              <span className="info-select-option-travel">{option.label}</span>
+            </span>
+            {isSelected ? <Icon name="ic-tabler-check-outline" className="icon info-select-check" /> : null}
+          </button>
+        );
+      })}
+    </div>
+  );
 
   return (
     <div className="info-select" ref={rootRef} data-info-select={id} data-field-label={label}>
@@ -147,35 +252,13 @@ function InfoSelect({ id, label, value, options, onChange, disabled = false, inv
         aria-labelledby={`${id}Label ${id}Trigger`}
         aria-invalid={invalid}
         disabled={disabled}
-        onClick={() => (open ? setOpen(false) : show())}
-        onKeyDown={keyDown}
+        onClick={() => (open ? close() : show())}
+        onKeyDown={handleTriggerKeyDown}
       >
         <span className="info-select-value">{selected?.label ?? value}</span>
         <Icon name="ic-tabler-chevron-down-outline" className="icon info-select-chevron" />
       </button>
-      <div
-        className="popover info-select-menu"
-        id={`${id}Menu`}
-        role="listbox"
-        aria-labelledby={`${id}Label`}
-        hidden={!open}
-        ref={menuRef}
-        style={{ ...menuStyle, width: Math.max(200, placement.width) }}
-      >
-        {options.map((option) => (
-          <button
-            className="info-select-option"
-            type="button"
-            role="option"
-            aria-selected={option.value === value}
-            key={option.value}
-            onClick={() => choose(option.value)}
-          >
-            <span>{option.label}</span>
-            {option.value === value ? <Icon name="ic-tabler-check-outline" className="icon menu-check" /> : null}
-          </button>
-        ))}
-      </div>
+      {createPortal(menu, document.body)}
     </div>
   );
 }

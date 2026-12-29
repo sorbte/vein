@@ -3,14 +3,9 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Icon } from "../Icon";
 import {
-  POPUP_CLOSED,
-  placePopup,
-  rectAnchor,
   usePopupPlacement,
   type PopupPosition,
 } from "../usePopupPlacement";
@@ -21,6 +16,7 @@ import {
   type LinkTargetCandidate,
   type LinkTargetNote,
 } from "../../lib/linkEditing";
+import { RemoteSearchMenu, RemoteSearchTrigger, SEARCH_DELAY_MS } from "./RemoteSearch";
 
 export interface LinkEditFormDraft {
   label: string;
@@ -44,8 +40,6 @@ interface FormError {
   message: string;
   field: "label" | "target";
 }
-
-const SEARCH_DELAY_MS = 180;
 
 /**
  * Yuque-style compact link editor: 文本 / 链接 / 确定. The link field is a
@@ -79,11 +73,6 @@ export function LinkEditForm({
   const [loading, setLoading] = useState(false);
   const [matches, setMatches] = useState<LinkTargetCandidate[]>([]);
   const [selected, setSelected] = useState(-1);
-  const [menuPosition, setMenuPosition] = useState<PopupPosition>(POPUP_CLOSED);
-  const [menuWidth, setMenuWidth] = useState(300);
-  const { ref: menuRef, style: menuStyle } = usePopupPlacement<HTMLDivElement>(
-    menuOpen ? menuPosition : POPUP_CLOSED,
-  );
   const searchTimerRef = useRef<number | null>(null);
   const searchTokenRef = useRef(0);
 
@@ -101,12 +90,6 @@ export function LinkEditForm({
     if (searchTimerRef.current !== null) window.clearTimeout(searchTimerRef.current);
     searchTokenRef.current += 1;
   }, []);
-
-  useEffect(() => {
-    if (!menuOpen || loading || selected < 0) return;
-    const active = menuRef.current?.querySelector<HTMLElement>(`#editLinkOption-${selected}`);
-    active?.scrollIntoView({ block: "nearest" });
-  }, [loading, menuOpen, menuRef, selected, matches]);
 
   const stopSearch = () => {
     if (searchTimerRef.current !== null) {
@@ -140,15 +123,6 @@ export function LinkEditForm({
     return () => document.removeEventListener("pointerdown", handlePointerDown, true);
   }, [menuOpen]);
 
-  const placeMenu = () => {
-    const trigger = triggerRef.current;
-    if (!trigger) return;
-    const rect = trigger.getBoundingClientRect();
-    const width = Math.min(Math.max(240, rect.width), Math.max(240, window.innerWidth - 16));
-    setMenuWidth(width);
-    setMenuPosition(placePopup(rectAnchor(rect), width, 64, { gap: 6 }));
-  };
-
   const updateTarget = (next: string) => {
     setTargetValue(next);
     setTargetDirty(true);
@@ -167,7 +141,6 @@ export function LinkEditForm({
       setSelected(-1);
       return;
     }
-    placeMenu();
     setMenuOpen(true);
     setLoading(true);
     setMatches([]);
@@ -272,60 +245,6 @@ export function LinkEditForm({
     }
   };
 
-  const menu = menuOpen
-    ? createPortal(
-        <div
-          className="popover info-select-menu remote-search-menu"
-          id="editLinkSuggestions"
-          role="listbox"
-          aria-label="匹配的笔记"
-          data-link-edit-scope
-          ref={menuRef}
-          style={{ ...menuStyle, width: menuWidth }}
-        >
-          {loading ? (
-            <div className="remote-search-status" role="status" aria-live="polite">
-              <span className="remote-search-spinner" aria-hidden="true" />
-              <span>正在搜索笔记…</span>
-            </div>
-          ) : matches.length ? (
-            matches.map((candidate, index) => {
-              const active = index === selected;
-              return (
-                <button
-                  className={`info-select-option remote-search-option${active ? " is-selected" : ""}`}
-                  id={`editLinkOption-${index}`}
-                  key={candidate.id}
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  tabIndex={-1}
-                  data-link-option-index={index}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => chooseCandidate(index)}
-                >
-                  <Icon name="ic-tabler-file-outline" />
-                  <span className="remote-search-option-title">
-                    {highlightLinkMatch(candidate.title, targetValue.trim())}
-                  </span>
-                  <span className="remote-search-option-meta">{candidate.meta}</span>
-                  {active ? <Icon name="ic-tabler-check-outline" className="icon info-select-check" /> : null}
-                </button>
-              );
-            })
-          ) : (
-            <div className="remote-search-status" role="status">
-              <span className="remote-search-status-copy">
-                <strong>没有匹配的笔记</strong>
-                <span>仍可按当前文字保存链接</span>
-              </span>
-            </div>
-          )}
-        </div>,
-        document.body,
-      )
-    : null;
-
   return (
     <>
       {createPortal(
@@ -364,48 +283,28 @@ export function LinkEditForm({
             <label className="link-edit-label" htmlFor="editLinkTargetInput">
               链接
             </label>
-            <div className="remote-search">
-              <div
-                className={`remote-search-trigger${error?.field === "target" ? " is-invalid" : ""}`}
-                id="editLinkTargetTrigger"
-                ref={triggerRef}
-                data-open={menuOpen ? "true" : undefined}
-              >
-                <Icon name="ic-tabler-search-outline" />
-                <input
-                  ref={targetRef}
-                  className="remote-search-input"
-                  id="editLinkTargetInput"
-                  type="text"
-                  role="combobox"
-                  aria-autocomplete="list"
-                  aria-label="链接到笔记"
-                  aria-expanded={menuOpen}
-                  aria-controls="editLinkSuggestions"
-                  aria-activedescendant={
-                    menuOpen && !loading && selected >= 0 ? `editLinkOption-${selected}` : undefined
-                  }
-                  aria-describedby="editLinkError"
-                  aria-invalid={error?.field === "target" ? true : undefined}
-                  placeholder="搜索笔记标题或标签…"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={targetValue}
-                  onChange={(event) => updateTarget(event.target.value)}
-                />
-                <button
-                  className="remote-search-clear"
-                  type="button"
-                  aria-label="清空搜索"
-                  title="清空搜索"
-                  hidden={!targetValue}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={clearTarget}
-                >
-                  <Icon name="ic-tabler-x-outline" />
-                </button>
-              </div>
-            </div>
+            <RemoteSearchTrigger
+              rootId="editLinkTargetSearch"
+              triggerId="editLinkTargetTrigger"
+              triggerRef={triggerRef}
+              inputRef={targetRef}
+              id="editLinkTargetInput"
+              aria-label="链接到笔记"
+              aria-controls="editLinkSuggestions"
+              aria-activedescendant={
+                menuOpen && !loading && selected >= 0 ? `editLinkOption-${selected}` : undefined
+              }
+              aria-describedby="editLinkError"
+              placeholder="搜索笔记标题或标签…"
+              autoComplete="off"
+              spellCheck={false}
+              value={targetValue}
+              open={menuOpen}
+              invalid={error?.field === "target"}
+              clearId="editLinkTargetClear"
+              onValueChange={(event) => updateTarget(event.target.value)}
+              onClear={clearTarget}
+            />
           </div>
           <p className="link-edit-error" id="editLinkError" role="alert" hidden={!error}>
             {error?.message ?? ""}
@@ -418,32 +317,19 @@ export function LinkEditForm({
         </div>,
         document.body,
       )}
-      {menu}
+      <RemoteSearchMenu
+        id="editLinkSuggestions"
+        anchorRef={triggerRef}
+        open={menuOpen}
+        loading={loading}
+        selected={selected}
+        query={targetValue}
+        matches={matches}
+        emptyHint="仍可按当前文字保存链接"
+        optionIdPrefix="editLinkOption"
+        editScope
+        onChoose={chooseCandidate}
+      />
     </>
   );
-}
-
-/** Highlight matched query spans as React text nodes (never innerHTML). */
-function highlightLinkMatch(title: string, query: string): ReactNode[] {
-  const needle = query.trim();
-  if (!needle) return [title];
-  const lowerTitle = title.toLowerCase();
-  const lowerQuery = needle.toLowerCase();
-  const parts: ReactNode[] = [];
-  let cursor = 0;
-  let key = 0;
-  let index = lowerTitle.indexOf(lowerQuery);
-  while (index !== -1) {
-    if (index > cursor) parts.push(title.slice(cursor, index));
-    parts.push(
-      <mark className="editor-link-hit" key={`hit-${key}`}>
-        {title.slice(index, index + needle.length)}
-      </mark>,
-    );
-    key += 1;
-    cursor = index + needle.length;
-    index = lowerTitle.indexOf(lowerQuery, cursor);
-  }
-  if (cursor < title.length) parts.push(title.slice(cursor));
-  return parts;
 }

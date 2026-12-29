@@ -11,7 +11,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
-  type ReactNode,
   type UIEvent as ReactUIEvent,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -56,6 +55,7 @@ import {
   type WikiLinkCandidate,
 } from "./editor/Menus";
 import { LinkEditForm, type LinkEditFormDraft } from "./editor/LinkEditForm";
+import { RemoteSearchMenu, RemoteSearchTrigger, SEARCH_DELAY_MS } from "./editor/RemoteSearch";
 import { SecretEditForm } from "./editor/SecretEditForm";
 import { SecretInsertForm } from "./editor/SecretInsertForm";
 import type { ConfirmRequest } from "./Dialogs";
@@ -650,31 +650,6 @@ function safeCommandState(command: string): boolean {
   }
 }
 
-/** Highlight matched title spans as React text nodes (never innerHTML). */
-function highlightLinkTitle(title: string, query: string): ReactNode[] {
-  const needle = query.trim();
-  if (!needle) return [title];
-  const lowerTitle = title.toLowerCase();
-  const lowerQuery = needle.toLowerCase();
-  const parts: ReactNode[] = [];
-  let cursor = 0;
-  let key = 0;
-  let index = lowerTitle.indexOf(lowerQuery);
-  while (index !== -1) {
-    if (index > cursor) parts.push(title.slice(cursor, index));
-    parts.push(
-      <mark className="editor-link-hit" key={`hit-${key}`}>
-        {title.slice(index, index + needle.length)}
-      </mark>,
-    );
-    key += 1;
-    cursor = index + needle.length;
-    index = lowerTitle.indexOf(lowerQuery, cursor);
-  }
-  if (cursor < title.length) parts.push(title.slice(cursor));
-  return parts;
-}
-
 function mergeIntoTextBlock(previous: InlineTextBlock | ListBlock, additionHtml: string): InlineTextBlock | ListBlock {
   if (previous.type === "list") {
     const items = listItemsOf(previous).map((item) => ({ ...item }));
@@ -1041,6 +1016,8 @@ export function PaperEditor({
   const [linkError, setLinkError] = useState("");
   const [linkSelected, setLinkSelected] = useState(-1);
   const [linkSuggestionOpen, setLinkSuggestionOpen] = useState(false);
+  const [linkLoading, setLinkLoading] = useState(false);
+  const [linkMatches, setLinkMatches] = useState<LinkTargetCandidate[]>([]);
   const [linkTargetId, setLinkTargetId] = useState<string | null>(null);
   const [linkHover, setLinkHover] = useState<LinkHoverState | null>(null);
   const [editLink, setEditLink] = useState<ExistingLinkEditState | null>(null);
@@ -1073,6 +1050,9 @@ export function PaperEditor({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const blocksRef = useRef<HTMLDivElement>(null);
   const linkInputRef = useRef<HTMLInputElement>(null);
+  const linkTriggerRef = useRef<HTMLDivElement>(null);
+  const linkSearchTimerRef = useRef<number | null>(null);
+  const linkSearchTokenRef = useRef(0);
   const linkRangeRef = useRef<{ range: Range; editable: HTMLElement; blockId: string; itemId?: string } | null>(null);
   const linkHoverRef = useRef<LinkHoverState | null>(null);
   const linkHoverBarRef = useRef<HTMLDivElement>(null);
@@ -1099,6 +1079,14 @@ export function PaperEditor({
   const outlineListRef = useRef<HTMLElement>(null);
   const outlineMarqueeFramesRef = useRef(new Map<HTMLElement, number>());
   const outlineLabelTextRef = useRef(new Map<string, string>());
+
+  useEffect(() => () => {
+    if (linkSearchTimerRef.current !== null) {
+      window.clearTimeout(linkSearchTimerRef.current);
+      linkSearchTimerRef.current = null;
+    }
+    linkSearchTokenRef.current += 1;
+  }, []);
 
   // The outline stays single-line with an ellipsis at rest. Only a row that
   // hides more than 8px travels, at the library title's 30px/s, and only while
@@ -1843,10 +1831,9 @@ export function PaperEditor({
     setOverflowOpen(false);
     setTableSizePicker(null);
     setMoreOpen(false);
+    cancelInsertLinkSearch();
     setLinkOpen(false);
     setLinkError("");
-    setLinkSelected(-1);
-    setLinkSuggestionOpen(false);
     linkRangeRef.current = null;
     closeSecretInsertPopover(false);
     closeEditSecretForm(false);
@@ -2008,11 +1995,6 @@ export function PaperEditor({
         title: candidate.title.trim() || "未命名笔记",
         tag: candidate.tag || "笔记",
       }));
-  }
-
-  /** Search notes by title, tag or id; empty queries never open a list. */
-  function linkCandidates(query: string): LinkTargetCandidate[] {
-    return searchLinkCandidates(Object.values(allNotesRef.current), noteRef.current.id, query);
   }
 
   function updateWikiFromEditable(editable: HTMLElement | null, blockId: string, itemId?: string): void {
@@ -2774,6 +2756,73 @@ export function PaperEditor({
     window.setTimeout(updateInlineStateFromSelection, 0);
   }
 
+  function cancelInsertLinkSearch(): void {
+    if (linkSearchTimerRef.current !== null) {
+      window.clearTimeout(linkSearchTimerRef.current);
+      linkSearchTimerRef.current = null;
+    }
+    linkSearchTokenRef.current += 1;
+    setLinkLoading(false);
+    setLinkMatches([]);
+    setLinkSelected(-1);
+    setLinkSuggestionOpen(false);
+  }
+
+  function updateInsertLinkQuery(next: string): void {
+    setLinkValue(next);
+    setLinkTargetId(null);
+    setLinkError("");
+    if (linkSearchTimerRef.current !== null) {
+      window.clearTimeout(linkSearchTimerRef.current);
+      linkSearchTimerRef.current = null;
+    }
+    const query = next.trim();
+    const token = ++linkSearchTokenRef.current;
+    if (!query) {
+      setLinkSuggestionOpen(false);
+      setLinkLoading(false);
+      setLinkMatches([]);
+      setLinkSelected(-1);
+      return;
+    }
+    setLinkSuggestionOpen(true);
+    setLinkLoading(true);
+    setLinkMatches([]);
+    setLinkSelected(-1);
+    linkSearchTimerRef.current = window.setTimeout(() => {
+      linkSearchTimerRef.current = null;
+      if (token !== linkSearchTokenRef.current) return;
+      if (linkInputRef.current?.value.trim() !== query) return;
+      const results = searchLinkCandidates(Object.values(allNotesRef.current), noteRef.current.id, query);
+      setLinkMatches(results);
+      setLinkSelected(results.length ? 0 : -1);
+      setLinkLoading(false);
+    }, SEARCH_DELAY_MS);
+  }
+
+  function chooseInsertLinkSuggestion(index: number): void {
+    const candidate = linkMatches[index];
+    if (!candidate) return;
+    cancelInsertLinkSearch();
+    setLinkValue(candidate.title);
+    setLinkTargetId(candidate.id);
+    setLinkError("");
+    window.setTimeout(() => {
+      const input = linkInputRef.current;
+      if (!input) return;
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(candidate.title.length, candidate.title.length);
+    }, 0);
+  }
+
+  function clearInsertLinkSearch(): void {
+    cancelInsertLinkSearch();
+    setLinkValue("");
+    setLinkTargetId(null);
+    setLinkError("");
+    linkInputRef.current?.focus({ preventScroll: true });
+  }
+
   function openLinkPopover(): void {
     if (mode !== "edit") return;
     closeSecretInsertPopover(false);
@@ -2813,11 +2862,10 @@ export function PaperEditor({
       onToast("先把光标放进正文、引用、待办或列表的文字中");
       return;
     }
+    cancelInsertLinkSearch();
     setLinkOpen(true);
     setLinkValue("");
     setLinkError("");
-    setLinkSelected(-1);
-    setLinkSuggestionOpen(false);
     setLinkTargetId(null);
     setHeadingMenuOpen(false);
     setBlockMenuOpen(false);
@@ -2826,11 +2874,10 @@ export function PaperEditor({
 
   function closeLinkPopover(restoreEditorFocus = false): void {
     const saved = linkRangeRef.current;
+    cancelInsertLinkSearch();
     setLinkOpen(false);
     setLinkValue("");
     setLinkError("");
-    setLinkSelected(-1);
-    setLinkSuggestionOpen(false);
     setLinkTargetId(null);
     linkRangeRef.current = null;
     if (restoreEditorFocus && saved && saved.editable.isConnected) {
@@ -2907,11 +2954,10 @@ export function PaperEditor({
     } else onUpdateInlineHtml(saved.blockId, html);
     setActiveBlockId(saved.blockId);
     recordEdit();
+    cancelInsertLinkSearch();
     setLinkOpen(false);
     setLinkValue("");
     setLinkError("");
-    setLinkSelected(-1);
-    setLinkSuggestionOpen(false);
     setLinkTargetId(null);
     linkRangeRef.current = null;
     updateInlineStateFromSelection();
@@ -5368,7 +5414,13 @@ export function PaperEditor({
       }
       if (moreOpen && !target.closest("#moreBtn") && !target.closest("#moreMenu")) setMoreOpen(false);
       if (editLinkRef.current && !target.closest("[data-link-edit-scope]")) closeEditLinkForm(false);
-      if (linkOpen && !target.closest(".editor-link-anchor")) closeLinkPopover(false);
+      if (
+        linkOpen &&
+        !target.closest(".editor-link-anchor") &&
+        !target.closest("#insertLinkSuggestions")
+      ) {
+        closeLinkPopover(false);
+      }
       if (
         secretInsertRangeRef.current &&
         !secretInsertBusyRef.current &&
@@ -5716,10 +5768,11 @@ export function PaperEditor({
     : null;
   const codeOptionsBlock = codeOptions && codeOptions.kind !== "table" && optionsBlock?.type === "code" ? optionsBlock : null;
   const tableOptionsBlock = codeOptions?.kind === "table" && optionsBlock?.type === "table" ? optionsBlock : null;
-  const linkSuggestions = linkSuggestionOpen ? linkCandidates(linkValue) : [];
-  const linkSelectedSafe = linkSuggestions.length
-    ? Math.min(Math.max(linkSelected, 0), linkSuggestions.length - 1)
-    : -1;
+  const linkMenuOpen = linkOpen && linkSuggestionOpen && Boolean(linkValue.trim());
+  const linkSelectedSafe =
+    linkMenuOpen && !linkLoading && linkMatches.length
+      ? Math.min(Math.max(linkSelected, 0), linkMatches.length - 1)
+      : -1;
   const orderedListStarts = listDisplayStarts(note.blocks);
 
   const blockHandlers: BlockHandlers = {
@@ -6425,139 +6478,59 @@ export function PaperEditor({
                   <strong className="editor-link-title" id="insertLinkTitle">链接到笔记</strong>
                   <p className="editor-link-hint" id="insertLinkHint">搜索标题或标签；选中文字会成为显示文字。</p>
                 </div>
-                <div className="editor-link-field">
-                  <Icon name="ic-tabler-search-outline" className="icon editor-link-search-icon" />
-                  <input
-                    id={linkInputId}
-                    ref={linkInputRef}
-                    type="text"
-                    role="combobox"
-                    aria-autocomplete="list"
-                    aria-expanded={linkSuggestionOpen && Boolean(linkValue.trim())}
-                    aria-controls="insertLinkSuggestions"
-                    aria-activedescendant={
-                      linkSuggestionOpen && linkSelectedSafe >= 0 ? `insertLinkOption-${linkSelectedSafe}` : undefined
+                <RemoteSearchTrigger
+                  rootId="insertLinkSearch"
+                  triggerId="insertLinkTrigger"
+                  triggerRef={linkTriggerRef}
+                  inputRef={linkInputRef}
+                  id={linkInputId}
+                  aria-controls="insertLinkSuggestions"
+                  aria-activedescendant={
+                    linkMenuOpen && linkSelectedSafe >= 0
+                      ? `insertLinkOption-${linkSelectedSafe}`
+                      : undefined
+                  }
+                  aria-describedby="insertLinkHint insertLinkError"
+                  placeholder="搜索笔记标题或标签…"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={linkValue}
+                  open={linkMenuOpen}
+                  invalid={Boolean(linkError)}
+                  clearId="insertLinkClear"
+                  onValueChange={(event) => updateInsertLinkQuery(event.target.value)}
+                  onClear={clearInsertLinkSearch}
+                  onKeyDown={(event) => {
+                    if (isComposingKeyboardEvent(event)) return;
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      const chosen = linkSelectedSafe >= 0 ? linkMatches[linkSelectedSafe] : undefined;
+                      insertLink(chosen?.title, chosen?.id ?? linkTargetId ?? undefined);
+                    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                      if (!linkMenuOpen || linkLoading || !linkMatches.length) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      const delta = event.key === "ArrowDown" ? 1 : -1;
+                      setLinkSelected((previous) => {
+                        const current = Math.min(Math.max(previous, 0), linkMatches.length - 1);
+                        return (current + delta + linkMatches.length) % linkMatches.length;
+                      });
+                    } else if (event.key === "Escape") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      closeLinkPopover(true);
                     }
-                    placeholder="输入标题或标签搜索…"
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={linkValue}
-                    aria-invalid={linkError ? true : undefined}
-                    aria-describedby="insertLinkHint insertLinkError"
-                    onChange={(event) => {
-                      const next = event.target.value;
-                      setLinkValue(next);
-                      setLinkTargetId(null);
-                      setLinkSelected(next.trim() ? 0 : -1);
-                      setLinkSuggestionOpen(Boolean(next.trim()));
-                      if (linkError) setLinkError("");
-                    }}
-                    onKeyDown={(event) => {
-                      if (isComposingKeyboardEvent(event)) return;
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        const chosen =
-                          linkSuggestionOpen && linkSelectedSafe >= 0
-                            ? linkSuggestions[linkSelectedSafe]
-                            : undefined;
-                        insertLink(chosen?.title, chosen?.id ?? linkTargetId ?? undefined);
-                      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                        if (!linkSuggestionOpen || !linkSuggestions.length) return;
-                        event.preventDefault();
-                        event.stopPropagation();
-                        const delta = event.key === "ArrowDown" ? 1 : -1;
-                        setLinkSelected((previous) => {
-                          const current = Math.min(Math.max(previous, 0), linkSuggestions.length - 1);
-                          return (current + delta + linkSuggestions.length) % linkSuggestions.length;
-                        });
-                      } else if (event.key === "Escape") {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        closeLinkPopover(true);
-                      }
-                    }}
-                  />
-                  <button
-                    className="editor-link-clear"
-                    id="insertLinkClear"
-                    type="button"
-                    aria-label="清空搜索"
-                    title="清空搜索"
-                    hidden={!linkValue}
-                    onClick={() => {
-                      setLinkValue("");
-                      setLinkTargetId(null);
-                      setLinkSelected(-1);
-                      setLinkSuggestionOpen(false);
-                      setLinkError("");
-                      linkInputRef.current?.focus({ preventScroll: true });
-                    }}
-                  >
-                    <Icon name="ic-tabler-x-outline" />
-                  </button>
-                </div>
-                {linkSuggestionOpen && linkValue.trim() ? (
-                  <div
-                    className="editor-link-suggestions"
-                    id="insertLinkSuggestions"
-                    role="listbox"
-                    aria-label="匹配的笔记"
-                  >
-                    {linkSuggestions.length ? (
-                      linkSuggestions.map((candidate, index) => {
-                        const active = index === linkSelectedSafe;
-                        return (
-                          <button
-                            className={`editor-link-option${active ? " is-selected" : ""}`}
-                            id={`insertLinkOption-${index}`}
-                            key={candidate.id}
-                            type="button"
-                            role="option"
-                            aria-selected={active}
-                            tabIndex={-1}
-                            data-link-option-index={index}
-                            onMouseDown={(event) => event.preventDefault()}
-                            onClick={() => {
-                              setLinkValue(candidate.title);
-                              setLinkTargetId(candidate.id);
-                              setLinkError("");
-                              setLinkSelected(-1);
-                              setLinkSuggestionOpen(false);
-                              window.setTimeout(() => {
-                                const input = linkInputRef.current;
-                                if (!input) return;
-                                input.focus({ preventScroll: true });
-                                input.setSelectionRange(candidate.title.length, candidate.title.length);
-                              }, 0);
-                            }}
-                          >
-                            <Icon name="ic-tabler-file-outline" />
-                            <span className="editor-link-option-copy">
-                              <span className="editor-link-option-title">
-                                {highlightLinkTitle(candidate.title, linkValue)}
-                              </span>
-                              <span className="editor-link-option-meta">{candidate.meta}</span>
-                            </span>
-                          </button>
-                        );
-                      })
-                    ) : (
-                      <div className="editor-link-no-results" role="status">
-                        没有匹配的笔记
-                        <span>仍可按当前文字插入链接</span>
-                      </div>
-                    )}
-                  </div>
-                ) : null}
+                  }}
+                />
                 <p
                   className="editor-link-status"
                   id="insertLinkStatus"
                   aria-live="polite"
-                  hidden={!(linkSuggestionOpen && linkSelectedSafe >= 0)}
+                  hidden={linkSelectedSafe < 0}
                 >
-                  {linkSuggestionOpen && linkSelectedSafe >= 0
-                    ? `${linkSuggestions.length} 篇匹配；已选第 ${linkSelectedSafe + 1} 篇：${linkSuggestions[linkSelectedSafe]?.title ?? ""}`
+                  {linkSelectedSafe >= 0
+                    ? `${linkMatches.length} 篇匹配；已选第 ${linkSelectedSafe + 1} 篇：${linkMatches[linkSelectedSafe]?.title ?? ""}`
                     : ""}
                 </p>
                 <p className="editor-link-error" id="insertLinkError" role="alert" hidden={!linkError}>{linkError}</p>
@@ -6571,10 +6544,7 @@ export function PaperEditor({
                     id="insertLinkConfirm"
                     type="button"
                     onClick={() => {
-                      const chosen =
-                        linkSuggestionOpen && linkSelectedSafe >= 0
-                          ? linkSuggestions[linkSelectedSafe]
-                          : undefined;
+                      const chosen = linkSelectedSafe >= 0 ? linkMatches[linkSelectedSafe] : undefined;
                       insertLink(chosen?.title, chosen?.id ?? linkTargetId ?? undefined);
                     }}
                   >
@@ -6582,6 +6552,18 @@ export function PaperEditor({
                   </button>
                 </div>
               </div>
+              <RemoteSearchMenu
+                id="insertLinkSuggestions"
+                anchorRef={linkTriggerRef}
+                open={linkMenuOpen}
+                loading={linkLoading}
+                selected={linkSelectedSafe}
+                query={linkValue}
+                matches={linkMatches}
+                emptyHint="仍可按当前文字插入链接"
+                optionIdPrefix="insertLinkOption"
+                onChoose={chooseInsertLinkSuggestion}
+              />
             </div>
             {usesOverflow ? (
               <>

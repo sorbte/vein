@@ -458,7 +458,7 @@ export const initialNotifications: NotificationItem[] = [
     time: "09:30",
     title: "2 条笔记需要重新评审",
     body: "未发现断链或索引异常。",
-    action: "查看",
+    action: "查看评审笔记",
     target: "patrol:review",
     unread: true,
   },

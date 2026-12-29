@@ -42,7 +42,6 @@ export const initialArchivedMetadata: Record<string, DocumentMetadata> = {
     reviewAfter: "2027-03-18",
     expiresAt: "",
     supersededBy: "",
-    archiveReturnLabel: "项目",
   },
 };
 

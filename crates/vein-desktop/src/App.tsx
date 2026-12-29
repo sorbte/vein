@@ -175,6 +175,10 @@ const RIGHT_RAIL_WIDTH = { default: 260, min: 228, max: 360, hideBelow: 196, ste
 const LIBRARY_WIDTH = { default: 220, min: 180, max: 340, hideBelow: 156, step: 16 } as const;
 const BLANK_PREFIX = "__blank__";
 const GRAPH_TAB = "__graph__";
+// The prototype defines a slow-start message but no activation threshold.
+// Four seconds separates a genuinely slow initial load from the normal
+// launch screen, whose messages cycle every 1.9 seconds.
+const SLOW_LAUNCH_DELAY_MS = 4000;
 const blankPrefix = (id: string) => id.startsWith(BLANK_PREFIX);
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const DEMO_PATROL_RUN: RuntimePatrolRun = {
@@ -425,6 +429,7 @@ export default function App() {
   const [backendStatus, setBackendStatus] = useState<BackendStatus>(() =>
     usesNativeBackend() ? "loading" : "demo",
   );
+  const [slowLaunch, setSlowLaunch] = useState(false);
   const [backendError, setBackendError] = useState("");
   const [runtimeInfo, setRuntimeInfo] = useState<RuntimeSnapshot | null>(null);
   const [trayAvailable, setTrayAvailable] = useState(false);
@@ -1776,7 +1781,12 @@ export default function App() {
           const latestNote = notesRef.current[id] ?? note;
           const latestMeta = metadataRef.current[id] ?? noteMeta;
           const latestVerification = verificationsRef.current[id] ?? noteVerification;
-          const archivedMeta: DocumentMetadata = { ...latestMeta, status: "archived" };
+          const sourceLabel = folderForId(latestNote.folder).label;
+          const archivedMeta: DocumentMetadata = {
+            ...latestMeta,
+            status: "archived",
+            archiveReturnLabel: sourceLabel,
+          };
           const saved = await backendSaveNote({
             id,
             expectedRevision,
@@ -1789,7 +1799,9 @@ export default function App() {
           });
           revisionsRef.current[id] = saved.revision;
           const finalMeta = uiMetadataFromWire(saved.metadata);
-          finalMeta.archiveReturnLabel = latestMeta.archiveReturnLabel;
+          // archiveReturnLabel is UI-only and not part of the native save DTO,
+          // so restore it after the save round-trip.
+          finalMeta.archiveReturnLabel = sourceLabel;
           const finalVerification = uiVerificationFromWire(saved.verification);
           if (saved.warnings.length > 0) toast(saved.warnings[0]);
           moveNoteToArchivedUi(
@@ -1814,10 +1826,15 @@ export default function App() {
       });
       return;
     }
+    const archivedMeta: DocumentMetadata = {
+      ...noteMeta,
+      status: "archived",
+      archiveReturnLabel: folderForId(note.folder).label,
+    };
     moveNoteToArchivedUi(
       id,
       note,
-      noteMeta,
+      archivedMeta,
       noteVerification,
       "已归档并关闭对应标签；归档笔记只能取消归档或删除（当前界面状态，未写入真实 vault）",
     );
@@ -1827,7 +1844,9 @@ export default function App() {
     const note = archivedRef.current[id];
     if (!note) return;
     const archivedMeta = archivedMetadataRef.current[id] ?? emptyMetadata(note.tag);
-    const noteMeta: DocumentMetadata = archivedMeta.status === "archived" ? { ...archivedMeta, status: "active" } : archivedMeta;
+    const noteMeta: DocumentMetadata =
+      archivedMeta.status === "archived" ? { ...archivedMeta, status: "active" } : { ...archivedMeta };
+    delete noteMeta.archiveReturnLabel;
     const noteVerification = archivedVerificationsRef.current[id] ?? emptyVerification();
     if (backendEnabledRef.current) {
       if (!backendReadyRef.current) {
@@ -1842,6 +1861,7 @@ export default function App() {
           revisionsRef.current[id] = saved.revision;
           const activeNote = noteFromWire(saved);
           const activeMeta = uiMetadataFromWire(saved.metadata);
+          delete activeMeta.archiveReturnLabel;
           const activeVerification = uiVerificationFromWire(saved.verification);
           const nextArchived = { ...archivedRef.current };
           delete nextArchived[id];
@@ -3064,10 +3084,9 @@ export default function App() {
     if (ids.length === 0) return;
     if (backendEnabledRef.current) {
       setConfirmRequest({
-        title: `永久删除所选 ${ids.length} 篇归档笔记？`,
-        description:
-          "将直接从本地 vault 删除对应的 Markdown 文件，不可恢复，也没有回收站。",
-        confirmLabel: "删除所选",
+        title: ids.length === 1 ? "删除这篇归档笔记？" : `删除这 ${ids.length} 篇归档笔记？`,
+        description: "将永久删除，无法恢复。",
+        confirmLabel: ids.length === 1 ? "直接删除" : `删除 ${ids.length} 篇`,
         onConfirm: () => {
           setConfirmRequest(null);
           void (async () => {
@@ -3125,10 +3144,9 @@ export default function App() {
       return;
     }
     setConfirmRequest({
-      title: `删除所选 ${ids.length} 篇归档笔记？`,
-      description:
-        "删除不可恢复。当前 Tauri 版本尚未接入真实 vault；此操作只会从当前界面移除所选归档笔记，不会删除磁盘上的 Markdown 文件。",
-      confirmLabel: "删除所选",
+      title: ids.length === 1 ? "删除这篇归档笔记？" : `删除这 ${ids.length} 篇归档笔记？`,
+      description: "将永久删除，无法恢复。",
+      confirmLabel: ids.length === 1 ? "直接删除" : `删除 ${ids.length} 篇`,
       onConfirm: () => {
         const nextArchived = { ...archivedRef.current };
         const nextArchivedMetadata = { ...archivedMetadataRef.current };
@@ -3284,6 +3302,18 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
+  }, [backendStatus]);
+
+  useEffect(() => {
+    if (backendStatus !== "loading") {
+      setSlowLaunch(false);
+      return;
+    }
+    // Reset on every loading attempt (including retry after an error) and
+    // clear the pending timer as soon as loading finishes or fails.
+    setSlowLaunch(false);
+    const timer = window.setTimeout(() => setSlowLaunch(true), SLOW_LAUNCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
   }, [backendStatus]);
 
   useEffect(() => {
@@ -3498,7 +3528,7 @@ export default function App() {
     "--left-w": `${libraryWidth}px`,
     "--right-w": `${rightRailValue}px`,
   } as CSSProperties;
-  if (backendStatus === "loading") return <LaunchScreen />;
+  if (backendStatus === "loading") return <LaunchScreen slow={slowLaunch} />;
   if (backendStatus === "error") {
     return (
       <div className="app" id="app" style={appStyle}>
@@ -3819,6 +3849,8 @@ export default function App() {
       {modal === "archive" ? (
         <ArchiveModal
           notes={Object.values(archived)}
+          metadata={archivedMetadata}
+          folders={folders}
           onClose={() => setModal(null)}
           onUnarchive={unarchiveNote}
           onDelete={deleteArchivedNotes}

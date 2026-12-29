@@ -916,13 +916,28 @@ test("inline encrypted fields insert, edit/copy, update Markdown, edit outer tex
       get: () => Boolean(window.__allowTauri),
     });
     let seq = 0;
+    let callbackId = 0;
     const b64url = (text) => btoa(text).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
     window.__TAURI_INTERNALS__ = {
+      // A transient shell-aware render can install a native window listener
+      // while __allowTauri is true; give the mock the same minimal window
+      // metadata/event bridge a real Tauri runtime provides.
+      metadata: { currentWindow: { label: "main" } },
+      transformCallback: () => {
+        callbackId += 1;
+        return callbackId;
+      },
+      unregisterCallback: () => {},
       invoke: async (cmd, args) => {
         if (!String(cmd).startsWith("secret_")) {
           // Only the secret backend is under test; other shell commands a
           // transient desktop-shell check might probe stay inert.
           if (cmd === "window_is_maximized") return false;
+          if (cmd === "plugin:event|listen") {
+            callbackId += 1;
+            return callbackId;
+          }
+          if (cmd === "plugin:event|unlisten") return null;
           return null;
         }
         window.__secretCalls.push({ cmd, args });
@@ -2635,6 +2650,506 @@ test("a successful prune retires still-referenced ids from the pending queue wit
     );
     assert.equal(second.storeHas, true, "the still-referenced keystore entry must remain available");
     assert.ok(second.text.includes("保持引用"), second.text);
+    await assertNoRuntimeErrors();
+  } finally {
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  }
+});
+
+test("insert-link uses the shared remote-search portal, loading state and keyboard selection", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await selectLeadPrefix(4);
+  const openInsertLink = async () => {
+    await evaluate(`document.querySelector('.editor-insert-group button[aria-label="插入链接"]').click()`);
+    await waitFor(
+      `Boolean(document.getElementById("insertLinkPopover")) && !document.getElementById("insertLinkPopover").hidden`,
+      { label: "insert-link popover" },
+    );
+    await sleep(80);
+  };
+  await openInsertLink();
+
+  const initial = await evaluate(`(() => {
+    const popover = document.getElementById("insertLinkPopover");
+    const trigger = document.getElementById("insertLinkTrigger");
+    const input = document.getElementById("insertLinkInput");
+    const clear = document.getElementById("insertLinkClear");
+    return {
+      triggerClass: trigger?.className,
+      inputClass: input?.className,
+      clearClass: clear?.className,
+      rootId: trigger?.closest(".remote-search")?.id,
+      placeholder: input?.getAttribute("placeholder"),
+      clearHidden: clear?.hidden,
+      oldField: Boolean(popover.querySelector(".editor-link-field")),
+      oldSuggestions: Boolean(document.querySelector(".editor-link-suggestions")),
+      menuNow: Boolean(document.getElementById("insertLinkSuggestions")),
+      ariaControls: input?.getAttribute("aria-controls"),
+      controlId: popover.getAttribute("aria-controls"),
+      expanded: input?.getAttribute("aria-expanded"),
+    };
+  })()`);
+  assert.equal(initial.triggerClass, "remote-search-trigger");
+  assert.equal(initial.inputClass, "remote-search-input");
+  assert.equal(initial.clearClass, "remote-search-clear");
+  assert.equal(initial.rootId, "insertLinkSearch");
+  assert.equal(initial.placeholder, "搜索笔记标题或标签…");
+  assert.equal(initial.clearHidden, true);
+  assert.equal(initial.oldField, false);
+  assert.equal(initial.oldSuggestions, false);
+  assert.equal(initial.menuNow, false);
+  assert.equal(initial.ariaControls, "insertLinkSuggestions");
+  assert.equal(initial.expanded, "false");
+
+  await setInput("#insertLinkInput", "可信");
+  const loading = await evaluate(`(() => {
+    const popover = document.getElementById("insertLinkPopover");
+    const trigger = document.getElementById("insertLinkTrigger");
+    const input = document.getElementById("insertLinkInput");
+    const menu = document.getElementById("insertLinkSuggestions");
+    return {
+      parentIsBody: menu?.parentElement === document.body,
+      menuClass: menu?.className,
+      insidePopover: popover.contains(menu),
+      spinner: Boolean(menu?.querySelector(".remote-search-spinner")),
+      copy: menu?.textContent?.trim() ?? "",
+      dataOpen: trigger?.getAttribute("data-open"),
+      expanded: input?.getAttribute("aria-expanded"),
+      activeDescendant: input?.getAttribute("aria-activedescendant"),
+      options: menu?.querySelectorAll(".remote-search-option").length ?? 0,
+      statusHidden: document.getElementById("insertLinkStatus")?.hidden,
+    };
+  })()`);
+  assert.equal(loading.parentIsBody, true);
+  assert.equal(loading.menuClass, "popover info-select-menu remote-search-menu");
+  assert.equal(loading.insidePopover, false);
+  assert.equal(loading.spinner, true);
+  assert.match(loading.copy, /正在搜索笔记…/);
+  assert.equal(loading.dataOpen, "true");
+  assert.equal(loading.expanded, "true");
+  assert.equal(loading.activeDescendant, null);
+  assert.equal(loading.options, 0);
+  assert.equal(loading.statusHidden, true);
+
+  await waitFor(`document.querySelectorAll("#insertLinkSuggestions .remote-search-option").length > 0`, {
+    label: "insert-link remote results",
+  });
+  await sleep(230);
+  const results = await evaluate(`(() => {
+    const popover = document.getElementById("insertLinkPopover");
+    const trigger = document.getElementById("insertLinkTrigger");
+    const input = document.getElementById("insertLinkInput");
+    const menu = document.getElementById("insertLinkSuggestions");
+    const options = [...menu.querySelectorAll(".remote-search-option")];
+    const first = options[0];
+    const menuRect = menu.getBoundingClientRect();
+    const triggerRect = trigger.getBoundingClientRect();
+    const oldCopy = first?.querySelector(".editor-link-option-copy");
+    return {
+      parentIsBody: menu.parentElement === document.body,
+      insidePopover: popover.contains(menu),
+      menuClass: menu.className,
+      options: options.map((option) => ({
+        className: option.className,
+        role: option.getAttribute("role"),
+        selected: option.getAttribute("aria-selected"),
+        title: option.querySelector(".remote-search-option-title")?.textContent?.trim(),
+        meta: option.querySelector(".remote-search-option-meta")?.textContent?.trim(),
+        check: Boolean(option.querySelector(".info-select-check")),
+        oldCopy: Boolean(oldCopy),
+      })),
+      activeDescendant: input.getAttribute("aria-activedescendant"),
+      display: document.getElementById("insertLinkTrigger")?.getAttribute("data-open"),
+      statusHidden: document.getElementById("insertLinkStatus")?.hidden,
+      gap: Math.round((menuRect.top - triggerRect.bottom) * 100) / 100,
+      widthDelta: Math.abs(menuRect.width - triggerRect.width),
+      placeholder: input.getAttribute("placeholder"),
+    };
+  })()`);
+  assert.equal(results.parentIsBody, true);
+  assert.equal(results.insidePopover, false);
+  assert.equal(results.menuClass, "popover info-select-menu remote-search-menu");
+  assert.equal(results.placeholder, "搜索笔记标题或标签…");
+  assert.equal(results.options.length, 1);
+  assert.match(results.options[0].className, /info-select-option/);
+  assert.match(results.options[0].className, /remote-search-option/);
+  assert.equal(results.options[0].role, "option");
+  assert.equal(results.options[0].selected, "true");
+  assert.equal(results.options[0].title, "可信，才值得被检索");
+  assert.ok(results.options[0].meta);
+  assert.equal(results.options[0].check, true);
+  assert.equal(results.options[0].oldCopy, false);
+  assert.equal(results.activeDescendant, "insertLinkOption-0");
+  assert.equal(results.display, "true");
+  assert.equal(results.statusHidden, false);
+  assert.ok(results.gap >= 5 && results.gap <= 9, `remote-search menu gap was ${results.gap}px`);
+  assert.ok(results.widthDelta <= 1, `remote-search menu width differed by ${results.widthDelta}px`);
+
+  // A real pointer click on the portaled option must not dismiss the parent
+  // link popover through its global pointerdown handler.
+  const beforeLinks = await evaluate(`document.querySelectorAll("#blocks a.wikilink").length`);
+  const option = await rect("#insertLinkSuggestions .remote-search-option");
+  await movePointer(option.cx, option.cy, 2);
+  await clickPoint(option.cx, option.cy);
+  await waitFor(`!document.getElementById("insertLinkSuggestions")`, { label: "remote-search menu closes after choose" });
+  const chosen = await evaluate(`(() => {
+    const input = document.getElementById("insertLinkInput");
+    const popover = document.getElementById("insertLinkPopover");
+    return {
+      open: Boolean(popover) && !popover.hidden,
+      value: input.value,
+      focused: document.activeElement === input,
+      caret: input.selectionStart,
+      valueLength: input.value.length,
+    };
+  })()`);
+  assert.equal(chosen.open, true, "the parent insert-link popover stays open after choosing a portaled option");
+  assert.equal(chosen.value, "可信，才值得被检索");
+  assert.equal(chosen.focused, true);
+  assert.equal(chosen.caret, chosen.valueLength);
+  await evaluate(`document.getElementById("insertLinkConfirm").click()`);
+  await waitFor(`document.getElementById("insertLinkPopover")?.hidden === true`, { label: "insert link committed" });
+  const inserted = await evaluate(`(() => ({
+    count: document.querySelectorAll("#blocks a.wikilink").length,
+    targets: [...document.querySelectorAll("#blocks a.wikilink")].map((link) => link.textContent?.trim()),
+  }))()`);
+  assert.equal(inserted.count, beforeLinks + 1);
+  assert.ok(inserted.targets.includes("可信，才值得被检索"));
+
+  // No-match state uses the shared empty-result row inside the body portal.
+  await selectLeadPrefix(4);
+  await openInsertLink();
+  await setInput("#insertLinkInput", "zzzzz");
+  await waitFor(`document.querySelector("#insertLinkSuggestions .remote-search-status-copy")`, {
+    label: "insert-link no-match row",
+  });
+  const empty = await evaluate(`(() => {
+    const menu = document.getElementById("insertLinkSuggestions");
+    const copy = menu?.querySelector(".remote-search-status-copy");
+    return {
+      parentIsBody: menu?.parentElement === document.body,
+      options: menu?.querySelectorAll(".remote-search-option").length ?? 0,
+      copy: copy?.textContent?.replace(/\\s+/g, " ").trim() ?? "",
+      spinner: Boolean(menu?.querySelector(".remote-search-spinner")),
+      activeDescendant: document.getElementById("insertLinkInput")?.getAttribute("aria-activedescendant"),
+      statusHidden: document.getElementById("insertLinkStatus")?.hidden,
+    };
+  })()`);
+  assert.equal(empty.parentIsBody, true);
+  assert.equal(empty.options, 0);
+  assert.match(empty.copy, /没有匹配的笔记/);
+  assert.match(empty.copy, /仍可按当前文字插入链接/);
+  assert.equal(empty.spinner, false);
+  assert.equal(empty.activeDescendant, null);
+  assert.equal(empty.statusHidden, true);
+  await keydown("#insertLinkInput", "Escape");
+  await waitFor(`document.getElementById("insertLinkPopover")?.hidden === true`, { label: "Esc closes insert-link popover" });
+
+  // A stale debounce result from the previous query must not replace the
+  // current query's results.
+  await selectLeadPrefix(4);
+  await openInsertLink();
+  await setInput("#insertLinkInput", "设计");
+  await sleep(60);
+  await setInput("#insertLinkInput", "可信");
+  await waitFor(`document.querySelectorAll("#insertLinkSuggestions .remote-search-option").length > 0`, {
+    timeout: 3000,
+    label: "second insert-link query results",
+  });
+  await sleep(140);
+  const stale = await evaluate(`[...document.querySelectorAll("#insertLinkSuggestions .remote-search-option-title")].map((el) => el.textContent?.trim() ?? "")`);
+  assert.deepEqual(stale, ["可信，才值得被检索"]);
+  assert.equal(await evaluate(`document.getElementById("insertLinkInput")?.getAttribute("aria-activedescendant")`), "insertLinkOption-0");
+  await assertNoRuntimeErrors();
+});
+
+test("note-info selects portal to body, right-align the check, and settings match the design", async () => {
+  const DESIGN_HINT = "四项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选「加密」后，AI 才能使用加密内容。";
+  await gotoFresh();
+  await evaluate(`document.getElementById("moreBtn").click()`);
+  await waitFor(`!document.getElementById("moreMenu")?.hidden`, { label: "note more menu" });
+  await evaluate(`Array.from(document.querySelectorAll("#moreMenu .menu-item")).find((el) => el.textContent.includes("笔记信息与时效"))?.click()`);
+  await waitFor(`Boolean(document.getElementById("infoModal")) && Boolean(document.getElementById("infoKindTrigger"))`, {
+    label: "note info modal",
+  });
+  // Let the modal's pop-in animation settle before opening the anchored list,
+  // as a normal user would; otherwise the captured trigger rect is scaled.
+  await sleep(340);
+  await evaluate(`document.getElementById("infoKindTrigger").click()`);
+  await waitFor(`!document.getElementById("infoKindMenu")?.hidden`, { label: "note-info kind listbox" });
+  await sleep(280);
+  const info = await evaluate(`(() => {
+    const trigger = document.getElementById("infoKindTrigger");
+    const menu = document.getElementById("infoKindMenu");
+    const modal = document.getElementById("infoModal");
+    const selected = menu.querySelector('.info-select-option[aria-selected="true"]');
+    const check = selected?.querySelector(".info-select-check");
+    const label = selected?.querySelector(".info-select-option-text");
+    const optionRect = selected.getBoundingClientRect();
+    const checkRect = check.getBoundingClientRect();
+    const labelRect = label.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    const triggerRect = trigger.getBoundingClientRect();
+    return {
+      persistentMenusOnBody: ["infoKind", "infoStatus", "infoSupersededBy"].map(
+        (id) => document.getElementById(id + "Menu")?.parentElement === document.body,
+      ),
+      menuInModal: modal.contains(menu),
+      menuClass: menu.className,
+      menuGap: Math.round((menuRect.top - triggerRect.bottom) * 100) / 100,
+      optionClass: selected?.className,
+      labelClass: label?.className,
+      labelText: label?.textContent?.trim(),
+      labelWidth: labelRect.width,
+      oldCheck: Boolean(selected?.querySelector(".menu-check")),
+      checkClass: check?.getAttribute("class") ?? "",
+      checkRightGap: Math.round((optionRect.right - checkRect.right) * 100) / 100,
+      checkBetweenLabelAndRightEdge: checkRect.left > labelRect.right && checkRect.left > optionRect.left + optionRect.width / 2,
+    };
+  })()`);
+  assert.deepEqual(info.persistentMenusOnBody, [true, true, true]);
+  assert.equal(info.menuInModal, false);
+  assert.equal(info.menuClass, "popover info-select-menu");
+  assert.ok(info.menuGap >= 5 && info.menuGap <= 9, `info-select gap was ${info.menuGap}px`);
+  assert.equal(info.optionClass, "info-select-option");
+  assert.equal(info.labelClass, "info-select-option-text");
+  assert.ok(info.labelText);
+  assert.ok(info.labelWidth > 100, `info-select label column was only ${info.labelWidth}px`);
+  assert.equal(info.oldCheck, false);
+  assert.match(info.checkClass, /info-select-check/);
+  assert.ok(info.checkRightGap >= 4 && info.checkRightGap <= 24, `info-select check right gap was ${info.checkRightGap}px`);
+  assert.equal(info.checkBetweenLabelAndRightEdge, true, "the check should sit at the right edge, not after the label text");
+
+  const nextOptionValue = await evaluate(`(() => {
+    const option = document.querySelector('#infoKindMenu .info-select-option[aria-selected="false"]');
+    if (!option) return null;
+    const value = option.dataset.infoSelectValue;
+    return { value, label: option.querySelector(".info-select-option-text")?.textContent?.trim() ?? "" };
+  })()`);
+  assert.ok(nextOptionValue, "the kind listbox must have another option to choose");
+  const kindOption = await rect(`#infoKindMenu .info-select-option[data-info-select-value="${nextOptionValue.value}"]`);
+  await movePointer(kindOption.cx, kindOption.cy, 2);
+  await clickPoint(kindOption.cx, kindOption.cy);
+  await waitFor(`document.getElementById("infoKindMenu")?.hidden === true`, { label: "info-select option commits" });
+  const chosenKind = await evaluate(`(() => ({
+    label: document.getElementById("infoKindValue")?.textContent?.trim() ?? document.getElementById("infoKindTrigger")?.textContent?.trim() ?? "",
+    value: document.getElementById("infoKindValue")?.textContent?.trim() ?? "",
+    modalOpen: Boolean(document.getElementById("infoModal")),
+    activeTrigger: document.activeElement?.id,
+  }))()`);
+  assert.ok(chosenKind.modalOpen);
+  // The chosen option label is rendered in the trigger. Different notes can
+  // have different defaults; assert the selected trigger label equals the
+  // option that was clicked.
+  assert.match(chosenKind.label, new RegExp(nextOptionValue.label));
+
+  await gotoFresh();
+  await evaluate(`document.querySelector('.nav-item[data-view="settings"]').click()`);
+  await waitFor(`Boolean(document.querySelector(".settings-modal .settings-nav-item"))`, { label: "desktop settings modal" });
+  await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).find((el) => el.textContent.includes("AI 与 MCP"))?.click()`);
+  await waitFor(`document.querySelector(".settings-nav-item.is-active")?.textContent?.includes("AI 与 MCP")`, {
+    label: "MCP settings tab",
+  });
+  await sleep(360);
+  await evaluate(`(() => {
+    if (!document.getElementById("stdioModeSelectTrigger")) document.querySelector("#stdioCard .switch")?.click();
+  })()`);
+  await waitFor(`Boolean(document.getElementById("stdioModeSelectTrigger"))`, { label: "stdio write-permission select" });
+  await evaluate(`(() => {
+    if (!document.getElementById("httpWriteModeRow")) document.querySelector("#httpServiceCard .switch")?.click();
+    if (!document.getElementById("httpsWriteModeRow")) document.querySelector("#httpsServiceCard .switch")?.click();
+  })()`);
+  await waitFor(`Boolean(document.getElementById("httpWriteModeRow")) && Boolean(document.getElementById("httpsWriteModeRow"))`, {
+    label: "all MCP protocol cards expanded",
+  });
+  const hints = await evaluate(`(() => ({
+    stdio: document.querySelector("#stdioModeRow .setting-copy p")?.textContent?.trim(),
+    http: document.querySelector("#httpWriteModeRow .setting-copy p")?.textContent?.trim(),
+    https: document.querySelector("#httpsWriteModeRow .setting-copy p")?.textContent?.trim(),
+    oldSentencePresent: ["#stdioModeRow", "#httpWriteModeRow", "#httpsWriteModeRow"].some(
+      (selector) => document.querySelector(selector + " .setting-copy p")?.textContent?.includes("勾选或取消任一项都只影响该项"),
+    ),
+  }))()`);
+  assert.equal(hints.stdio, DESIGN_HINT);
+  assert.equal(hints.http, DESIGN_HINT);
+  assert.equal(hints.https, DESIGN_HINT);
+  assert.equal(hints.oldSentencePresent, false);
+
+  await evaluate(`document.querySelector("#stdioClientConfigRow button").click()`);
+  await waitFor(`Boolean(document.getElementById("subStdioModal"))`, { label: "stdio client config modal" });
+  await sleep(220);
+  const stdio = await evaluate(`(() => {
+    const code = document.getElementById("stdioConfigCode")?.textContent?.trim() ?? "";
+    const copy = document.getElementById("stdioConfigCopyBtn");
+    let parsed = null;
+    try { parsed = JSON.parse(code); } catch {}
+    return {
+      code,
+      lines: code.split("\\n"),
+      parsedArgs: parsed?.mcpServers?.vein?.args ?? null,
+      copyClass: copy?.className ?? "",
+      modalHeight: document.getElementById("subStdioModal")?.getBoundingClientRect().height ?? null,
+    };
+  })()`);
+  assert.equal(
+    stdio.code,
+    [
+      "{",
+      '  "mcpServers": {',
+      '    "vein": {',
+      '      "command": "vein",',
+      '      "args": ["mcp", "--vault", "<VAULT_PATH>"]',
+      "    }",
+      "  }",
+      "}",
+    ].join("\n"),
+  );
+  assert.deepEqual(stdio.parsedArgs, ["mcp", "--vault", "<VAULT_PATH>"]);
+  assert.deepEqual(stdio.lines.slice(4, 5), ['      "args": ["mcp", "--vault", "<VAULT_PATH>"]']);
+  assert.match(stdio.copyClass, /is-primary/);
+  assert.ok(stdio.modalHeight && stdio.modalHeight < 400, `stdio config modal should be compact, was ${stdio.modalHeight}px`);
+  await assertNoRuntimeErrors();
+});
+
+test("archive management preserves source folder grouping/order and uses the design delete copy", async () => {
+  await gotoFresh();
+  await evaluate(`document.querySelector('button[aria-label="归档笔记"]').click()`);
+  await waitFor(`Boolean(document.getElementById("archiveModal"))`, { label: "archive management modal" });
+  await sleep(240);
+  const initial = await evaluate(`(() => ({
+    groups: [...document.querySelectorAll("#archiveTree .archive-folder-name")].map((el) => el.textContent?.trim() ?? ""),
+    notes: [...document.querySelectorAll("#archiveTree .archive-note-title")].map((el) => el.textContent?.trim() ?? ""),
+  }))()`);
+  assert.deepEqual(initial.groups, ["记录"]);
+  assert.deepEqual(initial.notes, ["每周回顾"]);
+  await evaluate(`document.querySelector("#archiveModal .modal-close-btn").click()`);
+  await waitFor(`!document.getElementById("archiveModal")`, { label: "archive modal closes" });
+
+  const archiveButton = await evaluate(`(() => {
+    const button = document.querySelector('button[aria-label="归档：把知识写进一张网"]');
+    if (button) button.click();
+    return Boolean(button);
+  })()`);
+  assert.equal(archiveButton, true, "the library should offer an archive button for 把知识写进一张网");
+  await waitFor(`!document.querySelector('button[aria-label="归档：把知识写进一张网"]')`, {
+    label: "知识写进一张网 leaves the active library",
+  });
+  await evaluate(`document.querySelector('button[aria-label="归档笔记"]').click()`);
+  await waitFor(`Boolean(document.getElementById("archiveModal"))`, { label: "archive modal after archiving" });
+  await sleep(240);
+  const afterArchive = await evaluate(`(() => ({
+    groups: [...document.querySelectorAll("#archiveTree .archive-group")].map((group) => ({
+      label: group.querySelector(".archive-folder-name")?.textContent?.trim() ?? "",
+      notes: [...group.querySelectorAll(".archive-note-title")].map((el) => el.textContent?.trim() ?? ""),
+    })),
+    selectedButtonsDisabled: document.getElementById("archiveDeleteBtn")?.disabled,
+  }))()`);
+  assert.deepEqual(afterArchive.groups, [
+    { label: "原则", notes: ["把知识写进一张网"] },
+    { label: "记录", notes: ["每周回顾"] },
+  ]);
+  assert.equal(afterArchive.selectedButtonsDisabled, true);
+
+  // Single archived note: design's singular title, description and button.
+  await evaluate(`document.querySelector('#archiveTree .archive-note-row [role="checkbox"]').click()`);
+  await waitFor(`document.getElementById("archiveDeleteBtn")?.disabled === false`, { label: "archive selection enables delete" });
+  await evaluate(`document.getElementById("archiveDeleteBtn").click()`);
+  await waitFor(`Boolean(document.getElementById("dialogTitle"))`, { label: "single archive delete confirmation" });
+  const single = await evaluate(`(() => ({
+    title: document.getElementById("dialogTitle")?.textContent?.trim(),
+    description: document.getElementById("dialogDesc")?.textContent?.trim(),
+    buttons: [...document.querySelectorAll(".dialog-actions .page-action")].map((el) => el.textContent?.trim() ?? ""),
+  }))()`);
+  assert.equal(single.title, "删除这篇归档笔记？");
+  assert.equal(single.description, "将永久删除，无法恢复。");
+  assert.deepEqual(single.buttons, ["取消", "直接删除"]);
+  await evaluate(`document.querySelector(".dialog-actions .page-action").click()`);
+  await waitFor(`!document.getElementById("dialogTitle")`, { label: "delete confirmation cancels" });
+  assert.equal(await evaluate(`Boolean(document.getElementById("archiveModal"))`), true);
+
+  // Two selected archived notes: plural wording and count-specific confirm.
+  await evaluate(`document.querySelectorAll('#archiveTree .archive-note-row [role="checkbox"]')[1].click()`);
+  await waitFor(`document.getElementById("archiveDeleteBtn")?.textContent?.includes("2")`, { label: "two archived notes selected" });
+  await evaluate(`document.getElementById("archiveDeleteBtn").click()`);
+  await waitFor(`Boolean(document.getElementById("dialogTitle"))`, { label: "plural archive delete confirmation" });
+  const plural = await evaluate(`(() => ({
+    title: document.getElementById("dialogTitle")?.textContent?.trim(),
+    description: document.getElementById("dialogDesc")?.textContent?.trim(),
+    buttons: [...document.querySelectorAll(".dialog-actions .page-action")].map((el) => el.textContent?.trim() ?? ""),
+  }))()`);
+  assert.equal(plural.title, "删除这 2 篇归档笔记？");
+  assert.equal(plural.description, "将永久删除，无法恢复。");
+  assert.deepEqual(plural.buttons, ["取消", "删除 2 篇"]);
+  await assertNoRuntimeErrors();
+});
+
+test("notification inspection action matches the design wording", async () => {
+  await gotoFresh();
+  await evaluate(`document.querySelector('button[aria-label="通知"]').click()`);
+  await waitFor(`Boolean(document.querySelector('.notice-item[data-notice-id="notice-inspection"]'))`, {
+    label: "inspection notification card",
+  });
+  const action = await evaluate(`document.querySelector('.notice-item[data-notice-id="notice-inspection"] .quiet-link span')?.textContent?.trim()`);
+  assert.equal(action, "查看评审笔记");
+  const other = await evaluate(`document.querySelector('.notice-item[data-notice-id="notice-recheck"] .quiet-link span')?.textContent?.trim()`);
+  assert.equal(other, "打开笔记");
+  await assertNoRuntimeErrors();
+});
+
+test("onboarding footer follows the design baseline without a top divider", async () => {
+  const css = await readFile(path.join(packageRoot, "src", "styles", "onboarding.css"), "utf8");
+  const footer = css.match(/\.onboarding-footer\s*\{([^}]*)\}/);
+  assert.ok(footer, "missing .onboarding-footer rule");
+  assert.doesNotMatch(footer[1], /border-top\s*:/, "the design onboarding footer has no divider");
+  assert.match(footer[1], /padding\s*:/);
+});
+
+test("slow launch copy activates when native bootstrap takes longer than the threshold", async () => {
+  const mockSource = await readFile(path.join(packageRoot, "tests", "desktop-ui-backend-mock.js"), "utf8");
+  const hold = `(() => {
+    const originalInvoke = window.__TAURI_INTERNALS__.invoke;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    window.__releaseBackendBootstrap = release;
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === "workspace_bootstrap") await gate;
+      return originalInvoke(cmd, args);
+    };
+    const nativeSetTimeout = window.setTimeout;
+    window.setTimeout = (handler, timeout, ...args) => {
+      const delay = Number(timeout);
+      // Compress only the multi-second slow-launch thresholds for this test.
+      return nativeSetTimeout(handler, delay >= 3000 && delay <= 6000 ? 140 : timeout, ...args);
+    };
+  })();`;
+  const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", { source: mockSource + "\n" + hold });
+  try {
+    visit += 1;
+    const query = `?ui-test=${visit}`;
+    runtimeErrors = [];
+    await send("Page.navigate", { url: baseUrl + query });
+    await waitFor(
+      `location.search === ${JSON.stringify(query)} && document.readyState === "complete" && Boolean(document.querySelector(".launch-screen"))`,
+      { timeout: 15000, label: "native launch screen" },
+    );
+    await waitFor(`document.getElementById("launchMessage")?.textContent === "知识库有点大，正在整理本地索引与连接…"`, {
+      timeout: 3000,
+      label: "slow launch message",
+    });
+    const during = await evaluate(`(() => ({
+      message: document.getElementById("launchMessage")?.textContent?.trim(),
+      launchVisible: Boolean(document.querySelector(".launch-screen")),
+      appMounted: Boolean(document.querySelector(".paper")),
+    }))()`);
+    assert.equal(during.message, "知识库有点大，正在整理本地索引与连接…");
+    assert.equal(during.launchVisible, true);
+    assert.equal(during.appMounted, false);
+    await evaluate(`window.__releaseBackendBootstrap()`);
+    await waitFor(`Boolean(document.querySelector(".paper")) && !document.querySelector(".launch-screen")`, {
+      timeout: 15000,
+      label: "app mounts after bootstrap is released",
+    });
     await assertNoRuntimeErrors();
   } finally {
     await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });

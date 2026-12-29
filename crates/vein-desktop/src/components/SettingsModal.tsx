@@ -1003,18 +1003,17 @@ export function SettingsModal({
     return () => window.removeEventListener("keydown", handleKey, true);
   }, [subModal]);
 
-  const stdioConfigText = JSON.stringify(
-    {
-      mcpServers: {
-        vein: {
-          command: "vein",
-          args: ["mcp", "--vault", runtime?.vault ?? "<VAULT_PATH>"],
-        },
-      },
-    },
-    null,
-    2,
-  );
+  const stdioArgs = ["mcp", "--vault", runtime?.vault ?? "<VAULT_PATH>"];
+  const stdioConfigText = [
+    "{",
+    '  "mcpServers": {',
+    '    "vein": {',
+    '      "command": "vein",',
+    `      "args": [${stdioArgs.map((arg) => JSON.stringify(arg)).join(", ")}]`,
+    "    }",
+    "  }",
+    "}",
+  ].join("\n");
 
   const copyStdioConfig = async () => {
     try {
@@ -1834,7 +1833,7 @@ export function SettingsModal({
                       <div className="setting-row" id="stdioModeRow">
                         <div className="setting-copy">
                           <h3 id="stdioModeLabel">stdio 写权限</h3>
-                          <p>四项彼此独立，可任意勾选；只有勾选「加密」，AI 才能使用加密内容；全不选为只读；读取与检索始终允许。勾选或取消任一项都只影响该项。</p>
+                          <p>四项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选「加密」后，AI 才能使用加密内容。</p>
                         </div>
                         <SettingsSelect
                           id="stdioModeSelect"
@@ -1882,7 +1881,7 @@ export function SettingsModal({
                       <div className="http-config-row" id="httpWriteModeRow">
                         <div className="setting-copy">
                           <h3 id="httpWriteModeLabel">HTTP 写权限</h3>
-                          <p>四项彼此独立，可任意勾选；只有勾选「加密」，AI 才能使用加密内容；全不选为只读；读取与检索始终允许。勾选或取消任一项都只影响该项。</p>
+                          <p>四项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选「加密」后，AI 才能使用加密内容。</p>
                         </div>
                         <SettingsSelect
                           id="httpWriteModeSelect"
@@ -1984,7 +1983,7 @@ export function SettingsModal({
                       <div className="http-config-row" id="httpsWriteModeRow">
                         <div className="setting-copy">
                           <h3 id="httpsWriteModeLabel">HTTPS 写权限</h3>
-                          <p>四项彼此独立，可任意勾选；只有勾选「加密」，AI 才能使用加密内容；全不选为只读；读取与检索始终允许。勾选或取消任一项都只影响该项。</p>
+                          <p>四项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选「加密」后，AI 才能使用加密内容。</p>
                         </div>
                         <SettingsSelect
                           id="httpsWriteModeSelect"
@@ -2689,7 +2688,7 @@ export function SettingsModal({
                 <pre className="config-code"><code id="stdioConfigCode">{stdioConfigText}</code></pre>
               </div>
               <footer className="sub-modal-actions">
-                <button className="page-action" id="stdioConfigCopyBtn" type="button" onClick={() => void copyStdioConfig()}><Icon name="ic-tabler-copy-outline" /><span>复制</span></button>
+                <button className="page-action is-primary" id="stdioConfigCopyBtn" type="button" onClick={() => void copyStdioConfig()}><Icon name="ic-tabler-copy-outline" /><span>复制</span></button>
               </footer>
             </section>
           ) : null}

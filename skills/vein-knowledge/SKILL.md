@@ -9,7 +9,7 @@ description: 在知脉（Vein）中写入、导入、整理、更新文章或笔
 
 写入和信任记录使用 **MCP 工具**（这样来源/评审者会如实记为 AI，并受同样的权限、revision 与信任约束）；CLI 仅用于只读验证（如 `vein graph`、`vein backlinks`、`vein doctor`），不要让 AI 通过默认 `human` 来源的 CLI 写入来冒充人工来源。
 
-开始写入前先确认当前端点的独立 MCP 权限：HTTP/HTTPS 默认只读。「创建」「修改」「删除」互不联动；若只开启了「创建」，可以新建，但不能更新、核实、信任、移动、获取租约或删除，请用户按最小需要单独开启对应权限，不要改用 CLI 写入来绕过。工具返回 `READ_ONLY` 时检查 `details.required_permission`（`create` / `modify` / `delete`）和 `hint`，按同样方式停下并如实报告。**永久删除是独立能力**：只有端点启用了「删除」权限（桌面设置的写权限多选中单独勾选「删除」即可，无需勾选「创建」或「修改」）时 `vein_delete_preview` / `vein_delete` 才可用；否则返回 `READ_ONLY`（`details.reason` 为 `permission_disabled`），必须停止并请用户调整设置，绝不用 CLI 或直接改文件绕过。删除不在本技能的默认入库动作内，仅在用户明确要求删除时按第 8 步执行。
+开始写入前先确认当前端点的独立 MCP 权限：HTTP/HTTPS 默认只读。「创建」「修改」「删除」「加密」互不联动；若只开启了「创建」，可以新建，但不能更新、核实、信任、移动、获取租约或删除，请用户按最小需要单独开启对应权限，不要改用 CLI 写入来绕过。全部加密秘密工具都需要独立的「加密」权限（`vein_secret_update` 还需「修改」）；只有用户明确要求在笔记中保存或更新加密内容时，才先调用 `vein_secret_encrypt` 并把返回的 `field` 原样放进 `vein_create`/`vein_update` 正文，或用 `vein_secret_update` 重新加密已有字段。工具返回 `READ_ONLY` 时检查 `details.required_permission`（`create` / `modify` / `delete` / `encrypt`）和 `hint`，按同样方式停下并如实报告。**永久删除是独立能力**：只有端点启用了「删除」权限（桌面设置的写权限多选中单独勾选「删除」即可，无需勾选「创建」或「修改」）时 `vein_delete_preview` / `vein_delete` 才可用；否则返回 `READ_ONLY`（`details.reason` 为 `permission_disabled`），必须停止并请用户调整设置，绝不用 CLI 或直接改文件绕过。删除不在本技能的默认入库动作内，仅在用户明确要求删除时按第 8 步执行。
 
 ## 笔记结构与命名规范（MCP 会校验）
 
@@ -190,13 +190,13 @@ description: 在知脉（Vein）中写入、导入、整理、更新文章或笔
 
 ## 回执与错误处理
 
-- 写工具（`vein_create`、`vein_update`、`vein_verify`、`vein_trust`、`vein_move`、`vein_delete`、`vein_lease`）成功时会在 `structuredContent.receipt` 返回统一回执：`tool`、`ok`、`summary`（中文一行）、`target`（`id`/`title`/`path`/`folder`）、`changed`、`warnings`，并按工具提供 `revision_before`、`revision_after` 与 `state`（`status`/`verified`/`trust`/`freshness`）。向用户汇报时优先引用/呈现 `receipt.summary`，再补充实际未完成的事项与 `warnings`；不要声称未执行的核实、信任、链接更新或检索自测已完成。`vein_lease` 的回执不含租约令牌，顶层返回的令牌字段（`token`）仍只应保存在当前任务上下文中，不写入笔记、文件、日志或展示给无关方。
+- 写工具（`vein_create`、`vein_update`、`vein_verify`、`vein_trust`、`vein_move`、`vein_delete`、`vein_lease`、`vein_secret_update`）成功时会在 `structuredContent.receipt` 返回统一回执：`tool`、`ok`、`summary`（中文一行）、`target`（`id`/`title`/`path`/`folder`）、`changed`、`warnings`，并按工具提供 `revision_before`、`revision_after` 与 `state`（`status`/`verified`/`trust`/`freshness`）。向用户汇报时优先引用/呈现 `receipt.summary`，再补充实际未完成的事项与 `warnings`；不要声称未执行的核实、信任、链接更新或检索自测已完成。`vein_lease` 的回执不含租约令牌，顶层返回的令牌字段（`token`）仍只应保存在当前任务上下文中，不写入笔记、文件、日志或展示给无关方。
 - 工具错误返回 `isError: true`，`structuredContent.error` 保留 `code`、`message`、`current_revision`、`expires_at`、`details`，并带 `hint`、`retryable` 与（能判断时）`field`。先按 `hint` 修正参数或流程；`retryable` 为 `true`（仅 `REVISION_CONFLICT`、`LEASE_HELD`、`BUSY`、`INDEX_UNAVAILABLE`）只表示按提示处理后可以安全重试同一逻辑操作，不代表可以绕过权限、修订或确认要求。权限错误绝不建议或改用 CLI、直接改文件绕过。
 
 ## 常见失败与处理
 
 - `REVISION_CONFLICT`：重新 `vein_read`，把修改意图基于最新正文重放后再 `vein_update`；不要只替换旧全文的 revision 硬覆盖。若在删除流程中遇到，按第 8 步重新预览并再次取得用户确认。
-- 写工具返回权限错误（`READ_ONLY` 且 `details.reason = "permission_disabled"`）：读取 `details.required_permission`，停止写入并说明当前缺少「创建」「修改」或「删除」中的哪一项，请用户按最小权限单独开启所需项（三项互不联动，不必同时开启其他权限）；不要改用 CLI 冒充人工写入绕过。按 `hint` 停止并请用户显式开启，不要绕过。
+- 写工具返回权限错误（`READ_ONLY` 且 `details.reason = "permission_disabled"`）：读取 `details.required_permission`，停止写入并说明当前缺少「创建」「修改」「删除」或「加密」中的哪一项（四项互不联动，不必同时开启其他权限；加密秘密工具需要「加密」，`vein_secret_update` 还需「修改」），请用户按最小权限单独开启所需项；不要改用 CLI 冒充人工写入绕过。按 `hint` 停止并请用户显式开启，不要绕过。
 - 删除返回 `INVALID_INPUT` 且 `field` 为 `preview_token`：令牌过期、无效、服务进程已重启或与目标/revision 不匹配，本次调用未执行删除；但若此前同 `idempotency_key` 的调用可能已成功（响应丢失后重试等），笔记可能已被删除。先重新 `vein_delete_preview` 核实（`NOT_FOUND` 说明已不存在）；目标仍在时展示确认卡并等用户下一条明确确认，不要复用旧令牌或只改参数硬试，也不要直接断言“笔记未被删除”。
 - 权限错误（`READ_ONLY`）、`INVALID_INPUT`、`LEASE_HELD`、`LEASE_LOST`、`TARGET_EXISTS`、`NOT_FOUND` 等：先读 `structuredContent.error` 的 `hint`、`retryable` 与 `field`；`retryable=true` 也只表示按提示修正后可安全重试，不代表可以越过权限、修订或人工确认。权限不足时绝不改用 CLI 或直接改文件。
 - 创建成功但默认搜不到：检查是否调用了 `vein_trust`、是否被设为 archived/deprecated/superseded、是否过期、是否刚改过正文导致 trust 失效。

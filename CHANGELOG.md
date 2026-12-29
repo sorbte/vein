@@ -2,7 +2,7 @@
 
 本文件记录面向用户公开发布的版本。项目仍在开发调试阶段，**只发布 preview 预览版，不发布生产版或任何正式版本**；Release 标题与资产命名使用英文。此前未公开发布的内部迭代与内部会话记录不再逐条列出，也不随公开仓库发布。实际发布日期、下载文件与校验值以 [GitHub Releases](https://github.com/sorbte/vein/releases) 为准。
 
-## 0.1.0-preview.12 — Preview（本地构建，尚未公开发布）
+## 0.1.0-preview.12 — Preview（2026-12-29）
 
 ### 改进
 

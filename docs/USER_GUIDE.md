@@ -1,6 +1,6 @@
 # 用户指南
 
-本指南面向安装和使用知脉（Vein）桌面预览版的用户。当前版本是 **`0.1.0-preview.12`**（本地/仓库预览构建；已公开版本与可下载资产以 GitHub Releases 为准；开发调试阶段只发布 preview 预览版，不提供生产/正式版本），请先阅读下面的预览版边界；开发、贡献与架构细节分别见 [DEVELOPMENT.md](DEVELOPMENT.md)、[CONTRIBUTING.md](../CONTRIBUTING.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)。
+本指南面向安装和使用知脉（Vein）桌面预览版的用户。当前公开预览版本是 **`0.1.0-preview.12`**（开发调试阶段只发布 preview 预览版，不提供生产/正式版本），请先阅读下面的预览版边界；开发、贡献与架构细节分别见 [DEVELOPMENT.md](DEVELOPMENT.md)、[CONTRIBUTING.md](../CONTRIBUTING.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ## 1. 体验版边界
 

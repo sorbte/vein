@@ -8,7 +8,7 @@ Vein keeps your notes as ordinary Markdown files on your computer. YAML frontmat
 
 ## Status
 
-- Current preview version in this repository: **`0.1.0-preview.12`** (local development build; published previews and downloadable assets are listed on [GitHub Releases](https://github.com/sorbte/vein/releases) — if `.12` is not yet published, the latest public preview remains `.11`). During development Vein publishes **preview builds only**; production/stable releases are disabled. Preview features, data formats and interfaces may change; back up your vault before upgrading.
+- Current public preview: **`0.1.0-preview.12`**. During development Vein publishes **preview builds only**; production/stable releases are disabled. Preview features, data formats and interfaces may change; back up your vault before upgrading.
 - Preview builds are **not code-signed or notarized**. Windows SmartScreen or macOS Gatekeeper may block the first launch. On macOS you can allow the app under “System Settings → Privacy & Security”; the exact prompt depends on your OS version and is not guaranteed to succeed. The app can check official GitHub Releases manually or automatically (off by default), download the platform installer in the background and verify its SHA-256 against `SHA256SUMS.txt`; installation or restart always requires your confirmation and is never silent.
 - No telemetry or cloud sync is included; the app does not upload your notes.
 

@@ -6,7 +6,7 @@
 
 ### Rust
 
-- Rust stable，版本至少为 `1.95`（见根目录 [Cargo.toml](../Cargo.toml) 的 `rust-version`）；workspace 使用 edition 2024。
+- Rust `1.100.1` 或更新的稳定版本（见根目录 [Cargo.toml](../Cargo.toml) 的 `rust-version`）；workspace 使用 edition 2024。`1.100.1` 是实测构建边界，CI 会用它执行完整检查，其他平台同时验证当前稳定版。
 - 安装 `rustfmt` 与 `clippy` 组件，CI 会运行格式检查与 Clippy。
 - 首次构建会下载 workspace 的全部 Cargo 依赖；Linux 还需要 `pkg-config` 等系统工具。
 

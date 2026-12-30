@@ -78,7 +78,7 @@ CLI、MCP 与桌面端调用同一套 `vein-core` 服务，读取和写入同一
 
 ### 从源码运行桌面端
 
-需要 Rust stable（`rust-version = "1.95"` 及以上）、Node.js 24、pnpm 11.21.0，以及对应平台的 Tauri 2 系统依赖。完整说明与 Linux 软件包列表见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+需要 Rust `1.100.1` 或更新的稳定版本、Node.js 24、pnpm 11.21.0，以及对应平台的 Tauri 2 系统依赖。完整说明与 Linux 软件包列表见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 ```sh
 git clone https://github.com/sorbte/vein.git

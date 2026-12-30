@@ -51,7 +51,7 @@ The CLI, MCP server and desktop app share one `vein-core` service and one Markdo
 
 ### Run from source
 
-You need Rust stable (`rust-version = "1.95"` or newer), Node.js 24, pnpm 11.21.0, and the Tauri 2 system prerequisites for your platform. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for details and the Linux package list.
+You need Rust `1.100.1` or newer, Node.js 24, pnpm 11.21.0, and the Tauri 2 system prerequisites for your platform. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for details and the Linux package list.
 
 ```sh
 git clone https://github.com/sorbte/vein.git

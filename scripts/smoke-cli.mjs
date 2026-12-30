@@ -75,6 +75,24 @@ function sha256(file) {
   return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 
+// Windows temp paths can arrive through an 8.3 alias or with a different
+// drive/component casing. Resolve both sides and compare case-insensitively
+// there; POSIX keeps the exact path comparison.
+function canonicalForCompare(file) {
+  const resolved = path.resolve(file);
+  try {
+    return fs.realpathSync.native(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+function samePath(left, right) {
+  const a = canonicalForCompare(left);
+  const b = canonicalForCompare(right);
+  return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
 function walkFiles(directory, prefix = "") {
   const found = [];
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -289,11 +307,22 @@ try {
   const preview = runJson(binary, [...globalArgs, "setup", "--print"], "setup --print");
   const previewEntry = preview.mcpServers?.vein;
   if (!previewEntry) fail("setup --print 缺少 mcpServers.vein");
-  if (path.resolve(previewEntry.command) !== fs.realpathSync(binary)) {
-    fail(`setup --print 的 command 应为绝对可执行文件路径：${previewEntry.command}`);
+  if (!samePath(previewEntry.command, binary)) {
+    fail(
+      `setup --print 的 command 应指向当前可执行文件：${previewEntry.command}（期望 ${canonicalForCompare(binary)}）`,
+    );
   }
-  for (const expected of ["mcp", "--vault", fs.realpathSync(vault), "--cache-dir", cache, "--config-dir", config]) {
-    if (!previewEntry.args?.includes(expected)) fail(`setup --print 的 args 缺少 ${expected}`);
+  if (previewEntry.args?.[0] !== "mcp") fail("setup --print 的 args 应以 mcp 开头");
+  for (const [flag, expected] of [
+    ["--vault", vault],
+    ["--cache-dir", cache],
+    ["--config-dir", config],
+  ]) {
+    const flagIndex = previewEntry.args?.indexOf(flag) ?? -1;
+    const actual = flagIndex >= 0 ? previewEntry.args?.[flagIndex + 1] : undefined;
+    if (!actual || !samePath(actual, expected)) {
+      fail(`setup --print 的 args 缺少或无法解析 ${flag} 路径：${actual ?? "(missing)"}`);
+    }
   }
   const afterPreviewConfig = runJson(binary, [...globalArgs, "config", "get"], "config get");
   if (afterPreviewConfig.mcp?.stdio?.enabled !== false) fail("setup --print 不应修改 vault 配置");

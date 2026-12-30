@@ -29,13 +29,13 @@ export const nativeUpdaterApi: UpdaterApi = {
 /* Browser-only preview backend. The packaged desktop app always uses the
    native Rust updater above; this keeps the static frontend demo interactive
    without ever contacting the network or touching files. */
-const DEMO_VERSION = "0.2.0-preview.10";
-const DEMO_NEXT_VERSION = "0.2.0-preview.11";
+const DEMO_VERSION = "0.2.0-preview.11";
+const DEMO_NEXT_VERSION = "0.2.0-preview.12";
 const DEMO_TOTAL_BYTES = 60_817_408;
 const DEMO_RELEASE_NOTES = [
-  "全部弹窗统一四边 24px 安全区：标题、表单与信息卡、关闭按钮及底部操作组都落在同一内边界，不再混用 16/18/20/22px 局部边距。",
-  "「笔记信息」表单顶部与底部留白修正为 24px，字段左右与「保存信息」按钮到底边、右边均为 24px；「关于知脉」信息卡左右与底部同步为 24px。",
-  "本次仅修正样式与布局，不改内部间距、文案、交互、数据或后端行为；相关几何断言已补进现有 UI 回归。",
+  "修复待办、列表或正文中的笔记链接文字内直接回车时，新行出现蓝色裸 id: 或重复空链接的问题。",
+  "清理内联 HTML 时丢弃拆分产生的空链接外壳，不再把内部 data-link 当作可见文字；原项保留完整“未命名笔记”链接，新项保持空白。",
+  "真实有文字的链接与普通文本不受影响，已保存的历史异常行不会被自动改写；行为已同步到正式设计并补充真实 Chrome UI 回归。",
 ];
 
 function demoInitialState(): UpdateStateDto {
@@ -88,7 +88,7 @@ const demoUpdaterApi: UpdaterApi = {
       tag: `v${DEMO_NEXT_VERSION}`,
       publishedAt: "2026-12-30",
       notes: [...DEMO_RELEASE_NOTES],
-      assetName: "vein-0.2.0-preview.11-windows-x64-setup.exe",
+      assetName: "vein-0.2.0-preview.12-windows-x64-setup.exe",
       assetSize: DEMO_TOTAL_BYTES,
     };
     return demoSnapshot();

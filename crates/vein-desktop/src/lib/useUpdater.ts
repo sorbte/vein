@@ -19,7 +19,7 @@ export interface UpdaterController {
   cancelDownload: () => void;
   installNow: () => void;
   retry: () => void;
-  toggleAutoUpdate: () => void;
+  toggleAutoUpdate: () => Promise<void>;
 }
 
 function messageOf(error: unknown): string {
@@ -340,6 +340,6 @@ export function useUpdater(
     cancelDownload: () => void cancelDownload(),
     installNow: () => void installNow(),
     retry,
-    toggleAutoUpdate: () => void toggleAutoUpdate(),
+    toggleAutoUpdate,
   };
 }

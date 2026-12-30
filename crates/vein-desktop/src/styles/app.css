@@ -6093,7 +6093,9 @@ body *::-webkit-scrollbar {
   padding: 0 10px;
   border: 0;
   border-radius: 8px;
-  background: rgba(254, 255, 255, 0.16);
+  /* Toast surfaces are inverted per theme, so derive the action tint from the
+     current label color instead of hard-coding a white-on-dark tint. */
+  background: color-mix(in srgb, currentColor 16%, transparent);
   color: inherit;
   font-family: var(--font-ui);
   font-size: 13px;
@@ -6104,14 +6106,61 @@ body *::-webkit-scrollbar {
 }
 
 .toast-action:hover {
-  background: rgba(254, 255, 255, 0.26);
+  background: color-mix(in srgb, currentColor 26%, transparent);
 }
 
 .toast-action:active {
-  background: rgba(254, 255, 255, 0.34);
+  background: color-mix(in srgb, currentColor 34%, transparent);
 }
 
 .toast-action:focus-visible {
-  outline: 2px solid rgba(254, 255, 255, 0.72);
+  outline: 2px solid color-mix(in srgb, currentColor 72%, transparent);
   outline-offset: 1px;
+}
+
+/* ─────────────────────────  Library rail · narrow header  ─────────────────────────
+   The header is its own width container. At narrow rail widths the four
+   tools keep their 32px hit areas and the low-information rail title yields
+   instead of letting the last icon overflow and get clipped by the rail. */
+.library .workspace-header {
+  container-type: inline-size;
+}
+
+@container (max-width: 204px) {
+  .library .workspace-title {
+    display: none;
+  }
+
+  .library .workspace-tools {
+    margin-left: auto;
+  }
+}
+
+/* ─────────────────────────  Editor spacing system  ─────────────────────────
+   The document canvas uses one rhythmic pair: 16px above/below and 32px
+   left/right. The top chrome row and reading footer use the same horizontal
+   inset on both sides and equal top/bottom padding, independent of mode or
+   responsive width. */
+.paper .editor-bar {
+  padding: 6px var(--editor-chrome-pad-x);
+}
+
+.paper .doc-scroller {
+  padding-bottom: 0;
+}
+
+.paper .sheet {
+  padding: var(--editor-gutter-y) 0;
+}
+
+.paper .doc-title {
+  margin-bottom: var(--editor-gutter-y);
+}
+
+.paper .empty-page {
+  padding: var(--editor-gutter-y) var(--editor-gutter-x);
+}
+
+.paper .doc-footer {
+  padding: 8px var(--editor-chrome-pad-x);
 }

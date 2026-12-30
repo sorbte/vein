@@ -80,7 +80,7 @@ interface SettingsModalProps {
   trayAvailable?: boolean;
   appVersion?: string;
   autoUpdate?: boolean;
-  onToggleAutoUpdate?: () => void;
+  onToggleAutoUpdate?: () => Promise<void> | void;
   onChangeVaultLocation?: (target: string) => Promise<void>;
 }
 
@@ -120,14 +120,26 @@ const DEMO_AUTO_CERT =
 const DEMO_AUTO_KEY =
   "-----BEGIN PRIVATE KEY-----\nZHIMAI AUTO-GENERATED PRIVATE KEY (DEMO)\n-----END PRIVATE KEY-----";
 
-function Switch({ checked, label, onToggle }: { checked: boolean; label: string; onToggle: () => void }) {
+function Switch({
+  checked,
+  label,
+  pending = false,
+  onToggle,
+}: {
+  checked: boolean;
+  label: string;
+  pending?: boolean;
+  onToggle: () => void;
+}) {
   return (
     <button
-      className="switch"
+      className={`switch${pending ? " is-pending" : ""}`}
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-busy={pending || undefined}
       aria-label={label}
+      disabled={pending}
       onClick={onToggle}
     />
   );
@@ -415,9 +427,9 @@ export function SettingsModal({
   const [indexBusy, setIndexBusy] = useState(false);
   const [indexNotice, setIndexNotice] = useState("");
   const [mcpPending, setMcpPending] = useState(0);
+  const [pendingControls, setPendingControls] = useState<Set<string>>(() => new Set());
   const [mcpNotice, setMcpNotice] = useState("");
   const [mcpError, setMcpError] = useState("");
-  const [pendingTheme, setPendingTheme] = useState<ThemePreference | null>(null);
   const [graphLimitDraft, setGraphLimitDraft] = useState(String(normalizeGraphMaxNodes(graphPreferences.maxNodes)));
   const [graphLimitError, setGraphLimitError] = useState("");
   const [subModal, setSubModal] = useState<SubModal>(null);
@@ -457,12 +469,29 @@ export function SettingsModal({
   const httpsDraftRef = useRef(httpsDraft);
   httpsDraftRef.current = httpsDraft;
   const mountedRef = useRef(true);
-  const themeTimerRef = useRef<number | null>(null);
   const mcpSeqRef = useRef(0);
   const backgroundSeqRef = useRef(0);
   const mcpHadFailureRef = useRef(false);
   const subReturnFocusRef = useRef<HTMLElement | null>(null);
   const subPanelRef = useRef<HTMLElement | null>(null);
+
+  // Per-control in-flight state for switches and permission options. Each
+  // entry is added when its own real write starts and removed unconditionally
+  // when that promise settles (success, stale-sequence or failure), so one
+  // slow request never locks unrelated controls and no spinner can stick.
+  const setControlPending = (key: string, pending: boolean) => {
+    setPendingControls((previous) => {
+      if (previous.has(key) === pending) return previous;
+      const next = new Set(previous);
+      if (pending) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  };
+  const pendingPermissionsFor = (scope: "stdio" | EndpointProtocol): string[] =>
+    WRITE_PERMISSION_OPTIONS.map((option) => option.value).filter((value) =>
+      pendingControls.has(`permission:${scope}:${value}`),
+    );
 
   const syncMcpFromSnapshot = (snapshot: RuntimeSnapshot) => {
     const nextHttp = draftFromHttpEndpoint(snapshot.settings.http);
@@ -534,7 +563,6 @@ export function SettingsModal({
   useEffect(
     () => () => {
       mountedRef.current = false;
-      if (themeTimerRef.current !== null) window.clearTimeout(themeTimerRef.current);
     },
     [],
   );
@@ -566,15 +594,8 @@ export function SettingsModal({
   }, []);
 
   const chooseTheme = (value: ThemePreference) => {
-    if ((pendingTheme ?? themePreference) === value) return;
-    if (themeTimerRef.current !== null) window.clearTimeout(themeTimerRef.current);
-    setPendingTheme(value);
+    if (themePreference === value) return;
     onThemePreference(value);
-    const delay = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 100 : 440;
-    themeTimerRef.current = window.setTimeout(() => {
-      themeTimerRef.current = null;
-      setPendingTheme(null);
-    }, delay);
   };
 
   const moveTypograpyChoice = <T extends string,>(
@@ -650,13 +671,16 @@ export function SettingsModal({
   const applyStdio = (
     nextEnabled: boolean,
     nextPermissions: WritePermission[],
+    pendingKey: string | null = null,
   ) => {
     setMcpError("");
     setMcpNotice("");
     const seq = ++mcpSeqRef.current;
+    if (pendingKey) setControlPending(pendingKey, true);
     setMcpPending((value) => value + 1);
     const finish = (failed: boolean) => {
       settleMcp(seq, failed);
+      if (pendingKey) setControlPending(pendingKey, false);
       setMcpPending((value) => Math.max(0, value - 1));
     };
     if (!runtimeRef.current || !onSaveStdio) {
@@ -692,13 +716,13 @@ export function SettingsModal({
   const toggleStdio = () => {
     const next = !stdio;
     setStdio(next);
-    applyStdio(next, stdioPermissions);
+    applyStdio(next, stdioPermissions, "switch:stdio");
   };
 
   const toggleStdioPermission = (permission: WritePermission) => {
     const next = toggleWritePermission(stdioPermissions, permission);
     setStdioPermissions(next);
-    applyStdio(stdio, next);
+    applyStdio(stdio, next, `permission:stdio:${permission}`);
   };
 
   const endpointPayload = (
@@ -744,6 +768,7 @@ export function SettingsModal({
     candidateHttp: EndpointDraftState,
     candidateHttps: HttpsDraftState,
     toastText: string,
+    pendingKey: string | null = null,
   ): Promise<{ ok: boolean; error?: string }> => {
     const validation =
       validateEndpointDraft(protocol === "http" ? candidateHttp : candidateHttps, protocol) ||
@@ -767,23 +792,30 @@ export function SettingsModal({
     }
     setMcpError("");
     setMcpNotice("");
+    if (pendingKey) setControlPending(pendingKey, true);
     setMcpPending((value) => value + 1);
     if (!runtimeRef.current || !onUpdateRuntimeSettings) {
-      await sleep(120);
-      let finalHttps = candidateHttps;
-      if (finalHttps.enabled && !finalHttps.tlsCert.trim() && !finalHttps.tlsKey.trim()) {
-        finalHttps = { ...finalHttps, tlsCert: DEMO_AUTO_CERT, tlsKey: DEMO_AUTO_KEY, tlsAuto: true };
-      }
-      if (seq === mcpSeqRef.current) {
-        httpDraftRef.current = candidateHttp;
-        setHttpDraft(candidateHttp);
-        httpsDraftRef.current = finalHttps;
-        setHttpsDraft(finalHttps);
+      try {
+        await sleep(120);
+        let finalHttps = candidateHttps;
+        if (finalHttps.enabled && !finalHttps.tlsCert.trim() && !finalHttps.tlsKey.trim()) {
+          finalHttps = { ...finalHttps, tlsCert: DEMO_AUTO_CERT, tlsKey: DEMO_AUTO_KEY, tlsAuto: true };
+        }
+        // Balance the shared busy count even when a newer demo request
+        // superseded this one; otherwise the status badge would stay busy.
         setMcpPending((value) => Math.max(0, value - 1));
-        setMcpNotice("已即时生效（界面演示）：MCP 设置在界面中更新，不写入本机配置。");
-        onToast(`${toastText}（界面演示）`);
+        if (seq === mcpSeqRef.current) {
+          httpDraftRef.current = candidateHttp;
+          setHttpDraft(candidateHttp);
+          httpsDraftRef.current = finalHttps;
+          setHttpsDraft(finalHttps);
+          setMcpNotice("已即时生效（界面演示）：MCP 设置在界面中更新，不写入本机配置。");
+          onToast(`${toastText}（界面演示）`);
+        }
+        return { ok: true };
+      } finally {
+        if (pendingKey) setControlPending(pendingKey, false);
       }
-      return { ok: true };
     }
     try {
       const snapshot = await onUpdateRuntimeSettings((latest) =>
@@ -809,6 +841,8 @@ export function SettingsModal({
         onToast("MCP 设置未生效，已恢复原配置");
       }
       return { ok: false, error: `应用 MCP 设置失败：${message}` };
+    } finally {
+      if (pendingKey) setControlPending(pendingKey, false);
     }
   };
 
@@ -823,6 +857,7 @@ export function SettingsModal({
         next,
         httpsDraftRef.current,
         current.enabled ? "本机 HTTP 服务已关闭" : "本机 HTTP 服务已开启",
+        "switch:http",
       );
       return;
     }
@@ -835,6 +870,7 @@ export function SettingsModal({
       httpDraftRef.current,
       next,
       current.enabled ? "本机 HTTPS 服务已关闭" : "本机 HTTPS 服务已开启",
+      "switch:https",
     );
   };
 
@@ -851,6 +887,7 @@ export function SettingsModal({
         { ...current, permissions },
         httpsDraftRef.current,
         `${label} 写权限已更新为「${permissionSummary(permissions)}」`,
+        `permission:http:${permission}`,
       );
       return;
     }
@@ -861,6 +898,7 @@ export function SettingsModal({
       httpDraftRef.current,
       { ...current, permissions },
       `${label} 写权限已更新为「${permissionSummary(permissions)}」`,
+      `permission:https:${permission}`,
     );
   };
 
@@ -1137,18 +1175,20 @@ export function SettingsModal({
   const applyBackgroundChange = async (
     update: (background: RuntimeDesktopSettings["background"]) => RuntimeDesktopSettings["background"],
     toastText: string,
+    pendingKey: string | null = null,
   ): Promise<boolean> => {
     setInspectError("");
     setInspectNotice("");
     const seq = ++backgroundSeqRef.current;
+    if (pendingKey) setControlPending(pendingKey, true);
     setBackgroundPending((value) => value + 1);
-    if (!runtimeRef.current || !onUpdateRuntimeSettings) {
-      await sleep(120);
-      setBackgroundPending((value) => Math.max(0, value - 1));
-      onToast(`${toastText}（界面演示）`);
-      return true;
-    }
     try {
+      if (!runtimeRef.current || !onUpdateRuntimeSettings) {
+        await sleep(120);
+        setBackgroundPending((value) => Math.max(0, value - 1));
+        onToast(`${toastText}（界面演示）`);
+        return true;
+      }
       const snapshot = await onUpdateRuntimeSettings((latest) => ({
         ...latest,
         background: update(latest.background),
@@ -1170,6 +1210,8 @@ export function SettingsModal({
       }
       setBackgroundPending((value) => Math.max(0, value - 1));
       return false;
+    } finally {
+      if (pendingKey) setControlPending(pendingKey, false);
     }
   };
 
@@ -1179,6 +1221,7 @@ export function SettingsModal({
     void applyBackgroundChange(
       (background) => ({ ...background, patrol: { ...background.patrol, enabled: next } }),
       next ? "后台定时巡检已开启并即时生效" : "后台定时巡检已关闭并即时生效",
+      "switch:patrolEnabled",
     );
   };
 
@@ -1227,7 +1270,16 @@ export function SettingsModal({
         patrol: { ...background.patrol, notifications_paused: paused },
       }),
       paused ? "通知已暂停并即时生效" : "通知已开启并即时生效",
+      "switch:notificationsPaused",
     );
+  };
+
+  const toggleAutoUpdatePreference = () => {
+    if (pendingControls.has("switch:autoUpdate")) return;
+    const pendingRequest = onToggleAutoUpdate?.();
+    if (!pendingRequest) return;
+    setControlPending("switch:autoUpdate", true);
+    void pendingRequest.finally(() => setControlPending("switch:autoUpdate", false));
   };
 
   const rebuildIndex = () => {
@@ -1826,7 +1878,7 @@ export function SettingsModal({
                       <h3>本地 stdio</h3>
                       <p>按需启动，不常驻后台。</p>
                     </div>
-                    <Switch checked={stdio} label="本地 stdio" onToggle={toggleStdio} />
+                    <Switch checked={stdio} label="本地 stdio" pending={pendingControls.has("switch:stdio")} onToggle={toggleStdio} />
                   </div>
                   {stdio ? (
                     <>
@@ -1842,6 +1894,7 @@ export function SettingsModal({
                           value={stdioPermissions}
                           options={WRITE_PERMISSION_OPTIONS}
                           emptyLabel="只读"
+                          pendingValues={pendingPermissionsFor("stdio")}
                           formatSummary={formatPermissionSelection}
                           onChange={(next) => {
                             if (isWritePermission(next)) {
@@ -1874,7 +1927,7 @@ export function SettingsModal({
                       <h3>本机 HTTP 服务</h3>
                       <p>{httpServiceDesc}</p>
                     </div>
-                    <Switch checked={httpDraft.enabled} label="本机 HTTP 服务" onToggle={() => toggleEndpoint("http")} />
+                    <Switch checked={httpDraft.enabled} label="本机 HTTP 服务" pending={pendingControls.has("switch:http")} onToggle={() => toggleEndpoint("http")} />
                   </div>
                   {httpDraft.enabled ? (
                     <div className="http-config" id="mcpHttpConfig" role="group" aria-label="HTTP 协议设置">
@@ -1890,6 +1943,7 @@ export function SettingsModal({
                           value={httpDraft.permissions}
                           options={WRITE_PERMISSION_OPTIONS}
                           emptyLabel="只读"
+                          pendingValues={pendingPermissionsFor("http")}
                           formatSummary={formatPermissionSelection}
                           onChange={(next) => {
                             if (isWritePermission(next)) {
@@ -1976,7 +2030,7 @@ export function SettingsModal({
                       <h3>本机 HTTPS 服务</h3>
                       <p>{httpsServiceDesc}</p>
                     </div>
-                    <Switch checked={httpsDraft.enabled} label="本机 HTTPS 服务" onToggle={() => toggleEndpoint("https")} />
+                    <Switch checked={httpsDraft.enabled} label="本机 HTTPS 服务" pending={pendingControls.has("switch:https")} onToggle={() => toggleEndpoint("https")} />
                   </div>
                   {httpsDraft.enabled ? (
                     <div className="http-config" id="mcpHttpsConfig" role="group" aria-label="HTTPS 协议设置">
@@ -1992,6 +2046,7 @@ export function SettingsModal({
                           value={httpsDraft.permissions}
                           options={WRITE_PERMISSION_OPTIONS}
                           emptyLabel="只读"
+                          pendingValues={pendingPermissionsFor("https")}
                           formatSummary={formatPermissionSelection}
                           onChange={(next) => {
                             if (isWritePermission(next)) {
@@ -2234,7 +2289,7 @@ export function SettingsModal({
                 <div className="settings-card">
                   <div className="setting-row">
                     <div className="setting-copy"><h3>后台定时巡检</h3><p>只读检查，不修改笔记。</p></div>
-                    <Switch checked={patrolEnabled} label="后台定时巡检" onToggle={togglePatrolEnabled} />
+                    <Switch checked={patrolEnabled} label="后台定时巡检" pending={pendingControls.has("switch:patrolEnabled")} onToggle={togglePatrolEnabled} />
                   </div>
                   {patrolEnabled ? (
                     <div className="setting-row" id="inspectConfigRow">
@@ -2283,9 +2338,9 @@ export function SettingsModal({
                 </div>
                 <p className="settings-section-label">通知</p>
                 <div className="settings-card">
-                  <div className="setting-row"><div className="setting-copy"><h3>系统通知</h3><p>巡检发现待处理项时提醒。</p></div><Switch checked={systemNotify} label="系统通知" onToggle={() => { const next = !systemNotify; setSystemNotify(next); void applyBackgroundChange((background) => ({ ...background, system_notifications: next }), next ? "系统通知已开启并即时生效" : "系统通知已关闭并即时生效"); }} /></div>
-                  <div className="setting-row"><div className="setting-copy"><h3>应用内通知</h3><p>写入通知中心。</p></div><Switch checked={inAppNotify} label="应用内通知" onToggle={() => { const next = !inAppNotify; setInAppNotify(next); void applyBackgroundChange((background) => ({ ...background, in_app_notifications: next }), next ? "应用内通知已开启并即时生效" : "应用内通知已关闭并即时生效"); }} /></div>
-            <div className="setting-row"><div className="setting-copy"><h3>通知中包含标题</h3><p>在系统通知与应用内通知正文中显示笔记标题（最多 5 个）。</p></div><Switch checked={includeTitles} label="通知中包含标题" onToggle={() => { const next = !includeTitles; setIncludeTitles(next); void applyBackgroundChange((background) => ({ ...background, include_titles_in_notifications: next }), next ? "通知标题已开启并即时生效" : "通知标题已关闭并即时生效"); }} /></div>
+                  <div className="setting-row"><div className="setting-copy"><h3>系统通知</h3><p>巡检发现待处理项时提醒。</p></div><Switch checked={systemNotify} label="系统通知" pending={pendingControls.has("switch:systemNotify")} onToggle={() => { const next = !systemNotify; setSystemNotify(next); void applyBackgroundChange((background) => ({ ...background, system_notifications: next }), next ? "系统通知已开启并即时生效" : "系统通知已关闭并即时生效", "switch:systemNotify"); }} /></div>
+                  <div className="setting-row"><div className="setting-copy"><h3>应用内通知</h3><p>写入通知中心。</p></div><Switch checked={inAppNotify} label="应用内通知" pending={pendingControls.has("switch:inAppNotify")} onToggle={() => { const next = !inAppNotify; setInAppNotify(next); void applyBackgroundChange((background) => ({ ...background, in_app_notifications: next }), next ? "应用内通知已开启并即时生效" : "应用内通知已关闭并即时生效", "switch:inAppNotify"); }} /></div>
+            <div className="setting-row"><div className="setting-copy"><h3>通知中包含标题</h3><p>在系统通知与应用内通知正文中显示笔记标题（最多 5 个）。</p></div><Switch checked={includeTitles} label="通知中包含标题" pending={pendingControls.has("switch:includeTitles")} onToggle={() => { const next = !includeTitles; setIncludeTitles(next); void applyBackgroundChange((background) => ({ ...background, include_titles_in_notifications: next }), next ? "通知标题已开启并即时生效" : "通知标题已关闭并即时生效", "switch:includeTitles"); }} /></div>
                   <div className="setting-row setting-row-last">
                     <div className="setting-copy">
                       <h3>通知状态</h3>
@@ -2294,6 +2349,7 @@ export function SettingsModal({
                     <Switch
                       checked={!notificationsPaused}
                       label="通知状态"
+                      pending={pendingControls.has("switch:notificationsPaused")}
                       onToggle={() => toggleNotificationPaused(!notificationsPaused)}
                     />
                   </div>
@@ -2302,11 +2358,11 @@ export function SettingsModal({
                 <div className="settings-card">
                   <div className="setting-row">
                     <div className="setting-copy"><h3>关闭窗口时驻留系统托盘</h3><p>关闭窗口后继续在托盘运行。</p></div>
-                    <Switch checked={trayResident} label="关闭窗口时驻留系统托盘" onToggle={() => { const next = !trayResident; setTrayResident(next); void applyBackgroundChange((background) => ({ ...background, tray_resident: next }), next ? "关闭窗口时驻留托盘已开启并即时生效" : "关闭窗口时驻留托盘已关闭并即时生效"); }} />
+                    <Switch checked={trayResident} label="关闭窗口时驻留系统托盘" pending={pendingControls.has("switch:trayResident")} onToggle={() => { const next = !trayResident; setTrayResident(next); void applyBackgroundChange((background) => ({ ...background, tray_resident: next }), next ? "关闭窗口时驻留托盘已开启并即时生效" : "关闭窗口时驻留托盘已关闭并即时生效", "switch:trayResident"); }} />
                   </div>
                   <div className="setting-row setting-row-last">
                     <div className="setting-copy"><h3>开机自启</h3><p>登录系统后自动启动。</p></div>
-                    <Switch checked={autostart} label="开机自启" onToggle={() => { const next = !autostart; setAutostart(next); void applyBackgroundChange((background) => ({ ...background, autostart: next }), next ? "开机自启已开启并即时生效" : "开机自启已关闭并即时生效"); }} />
+                    <Switch checked={autostart} label="开机自启" pending={pendingControls.has("switch:autostart")} onToggle={() => { const next = !autostart; setAutostart(next); void applyBackgroundChange((background) => ({ ...background, autostart: next }), next ? "开机自启已开启并即时生效" : "开机自启已关闭并即时生效", "switch:autostart"); }} />
                   </div>
                 </div>
                 {inspectError ? <p className="settings-inline-notice" role="alert" style={{ display: "block" }}>{inspectError}</p> : null}
@@ -2480,10 +2536,9 @@ export function SettingsModal({
                       <h3>主题模式</h3>
                     </div>
                     <div
-                      className={`theme-mode-control${pendingTheme ? " is-switching" : ""}`}
+                      className="theme-mode-control"
                       role="radiogroup"
                       aria-label="主题模式"
-                      aria-busy={pendingTheme ? true : undefined}
                       style={{ "--segment-count": 3, "--segment-index": themePreference === "system" ? 0 : themePreference === "dark" ? 1 : 2 } as CSSProperties}
                     >
                       <span className="segment-indicator" aria-hidden="true" />
@@ -2493,11 +2548,10 @@ export function SettingsModal({
                         ["light", "亮色", "ic-tabler-sun-outline"],
                       ] as const).map(([value, label, icon]) => (
                         <button
-                          className={`theme-mode-btn${themePreference === value ? " is-active" : ""}${pendingTheme === value ? " is-pending" : ""}`}
+                          className={`theme-mode-btn${themePreference === value ? " is-active" : ""}`}
                           type="button"
                           role="radio"
                           aria-checked={themePreference === value}
-                          aria-label={pendingTheme === value ? `${label}，正在应用` : undefined}
                           tabIndex={themePreference === value ? 0 : -1}
                           key={value}
                           onClick={() => chooseTheme(value)}
@@ -2651,7 +2705,8 @@ export function SettingsModal({
                     <Switch
                       checked={autoUpdate}
                       label="自动更新"
-                      onToggle={() => onToggleAutoUpdate?.()}
+                      pending={pendingControls.has("switch:autoUpdate")}
+                      onToggle={toggleAutoUpdatePreference}
                     />
                   </div>
                 </div>

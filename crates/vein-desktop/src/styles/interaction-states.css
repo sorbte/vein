@@ -1,0 +1,121 @@
+/* 知脉 Vein · In-control async loading
+   One shared source for the in-flight visuals of switches, multi-select
+   permission rows, key-status pills and the encrypted-field popovers. These
+   states are driven by real pending promises in the components; this sheet
+   only supplies the visual cue and never adds a delay or changes layout.
+   Colour/size tokens and `page-spin` stay owned by tokens.css / pages.css. */
+
+/* ─────────────────────────────  Switch  ───────────────────────────── */
+
+.switch.is-pending {
+  cursor: progress;
+  pointer-events: none;
+}
+
+/* Keep the optimistic destination state visible while the write is in flight.
+   The ring sits inside the thumb's target position so it travels with the
+   120ms knob transition instead of introducing a second moving piece. */
+.switch.is-pending::before {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: calc(var(--switch-height) / 2);
+  box-sizing: border-box;
+  width: calc(var(--switch-height) * 0.5);
+  height: calc(var(--switch-height) * 0.5);
+  margin-top: calc(var(--switch-height) * -0.25);
+  margin-left: calc(var(--switch-height) * -0.25);
+  border: 2px solid rgba(23, 24, 26, 0.82);
+  border-right-color: transparent;
+  border-radius: 50%;
+  content: "";
+  animation: page-spin 760ms linear infinite;
+  transition: left 120ms ease;
+}
+
+.switch.is-pending[aria-checked="true"]::before {
+  left: calc(var(--switch-width) - var(--switch-height) / 2);
+}
+
+/* In the dark theme the checked thumb is ink-dark on a paper-white track;
+   use a light ring there so it never becomes dark-on-dark. The unchecked
+   thumb stays light in both themes, so the default dark ring is readable. */
+html[data-theme="dark"] .switch.is-pending[aria-checked="true"]::before {
+  border-color: rgba(254, 255, 255, 0.92);
+  border-right-color: transparent;
+}
+
+.switch.is-pending:disabled {
+  cursor: progress;
+  opacity: 0.9;
+}
+
+/* ─────────────────────────  Permission option  ───────────────────────── */
+
+.info-select-option.is-pending:disabled {
+  cursor: progress;
+  opacity: 1;
+  pointer-events: none;
+}
+
+/* Trailing mini spinner: keeps the checkbox, label, hint, row height, width
+   and the other selectable rows untouched. */
+.info-select-option.is-pending::after {
+  flex: none;
+  box-sizing: border-box;
+  width: 11px;
+  height: 11px;
+  margin-left: 2px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  content: "";
+  opacity: 0.72;
+  animation: page-spin 760ms linear infinite;
+}
+
+/* ─────────────────────────  Key-status pill  ───────────────────────── */
+
+.key-status.is-loading::before {
+  box-sizing: border-box;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  background: transparent;
+  animation: page-spin 760ms linear infinite;
+}
+
+/* ─────────────────────────  Decrypting fields  ───────────────────────── */
+
+.secret-read-status,
+.secret-pop-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.secret-read-status::before,
+.secret-pop-status::before {
+  flex: none;
+  box-sizing: border-box;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  content: "";
+  animation: page-spin 760ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch.is-pending::before,
+  .info-select-option.is-pending::after,
+  .key-status.is-loading::before,
+  .secret-read-status::before,
+  .secret-pop-status::before {
+    animation: none !important;
+    transition: none !important;
+  }
+}

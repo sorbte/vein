@@ -256,15 +256,32 @@ export function AboutDialog({
         >
           <Icon name="ic-tabler-x-outline" />
         </button>
-        <div className="about-hero">
-          <img className="about-app-icon" src="/brand/vein-app-icon.svg" alt="" draggable={false} />
-          <div>
-            <p className="about-eyebrow">关于</p>
-            <h1 className="about-title" id="aboutTitle">
-              知脉 <span>Vein</span>
-            </h1>
-            <span className="about-version-pill">v{version}</span>
-          </div>
+        <div className="about-body">
+          <p className="about-eyebrow">关于</p>
+          <h1 className="about-title" id="aboutTitle">
+            知脉 <span>Vein</span>
+          </h1>
+          <p className="about-tagline">本地优先的 Markdown 个人知识库</p>
+          <dl className="about-facts">
+            <div>
+              <dt>版本</dt>
+              <dd><span className="about-version-pill">v{version}</span></dd>
+            </div>
+            <div>
+              <dt>GitHub</dt>
+              <dd>
+                <a
+                  className="about-repo"
+                  href="https://github.com/sorbte/vein"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  <span>sorbte/vein</span>
+                  <Icon name="ic-tabler-external-link-outline" />
+                </a>
+              </dd>
+            </div>
+          </dl>
         </div>
       </section>
     </div>

@@ -6,12 +6,35 @@
 export const EDITOR_TOOLBAR_MIN_WIDTH = 260;
 
 /** Fixed dimensions from the editor toolbar CSS (border-box pixels). */
-const TOOL_WIDTH = 28;
-const TOOL_GROUP_GAP = 2;
-const SEPARATOR_WIDTH = 8;
-const TOOLBAR_PADDING_X = 8;
-const OVERFLOW_TRIGGER_WIDTH = 28;
-const OVERFLOW_TRIGGER_MARGIN = 2;
+export interface ToolbarMetrics {
+  /** Square width of an `.editor-tool-button.editor-icon-button` (32px at medium). */
+  toolWidth: number;
+  /** Gap between adjacent icon buttons inside one `.editor-tool-group`. */
+  groupGap: number;
+  /** A `.editor-tool-sep`: 6px width plus 1px inline margin on each side. */
+  separatorWidth: number;
+  /** Left + right padding on `.editor-toolbar` (2px each). */
+  paddingX: number;
+  /** Width of the trailing "更多编辑操作" icon button. */
+  overflowTriggerWidth: number;
+  /** Left margin before the trailing overflow button. */
+  overflowTriggerMargin: number;
+}
+
+/**
+ * Fallback metrics matching the current medium-size toolbar CSS. The live
+ * toolbar reads these from computed style instead of trusting literals: icon
+ * buttons are `var(--control-height)` (32px, not the old 28px estimate), and
+ * the 2px group gap / 8px separator / 4px total padding are CSS-owned too.
+ */
+export const DEFAULT_TOOLBAR_METRICS: ToolbarMetrics = {
+  toolWidth: 32,
+  groupGap: 2,
+  separatorWidth: 8,
+  paddingX: 4,
+  overflowTriggerWidth: 32,
+  overflowTriggerMargin: 2,
+};
 
 export type ToolbarToolId =
   | "undo"
@@ -66,8 +89,8 @@ export function overflowedToolbarTools(count: number): ReadonlySet<ToolbarToolId
   return new Set(TOOLBAR_MOVABLE_TOOLS.slice(TOOLBAR_MOVABLE_TOOLS.length - moved));
 }
 
-function iconGroupWidth(count: number): number {
-  return count > 0 ? count * TOOL_WIDTH + (count - 1) * TOOL_GROUP_GAP : 0;
+function iconGroupWidth(count: number, metrics: ToolbarMetrics): number {
+  return count > 0 ? count * metrics.toolWidth + (count - 1) * metrics.groupGap : 0;
 }
 
 /**
@@ -75,7 +98,11 @@ function iconGroupWidth(count: number): number {
  * moved into the overflow menu. Fixed picker widths are measured from the DOM
  * so long block labels are accounted for.
  */
-export function toolbarRequiredWidth(overflowCount: number, widths: ToolbarPickerWidths): number {
+export function toolbarRequiredWidth(
+  overflowCount: number,
+  widths: ToolbarPickerWidths,
+  metrics: ToolbarMetrics = DEFAULT_TOOLBAR_METRICS,
+): number {
   const moved = clampOverflowCount(overflowCount);
   const hidden = overflowedToolbarTools(moved);
   const visibleCount = (groupIndex: number) =>
@@ -86,19 +113,19 @@ export function toolbarRequiredWidth(overflowCount: number, widths: ToolbarPicke
   const insert = visibleCount(3);
 
   let width =
-    TOOLBAR_PADDING_X +
+    metrics.paddingX +
     Math.max(0, widths.blockPicker) +
     Math.max(0, widths.headingPicker);
-  if (history > 0) width += iconGroupWidth(history) + SEPARATOR_WIDTH;
-  if (format > 0) width += iconGroupWidth(format) + SEPARATOR_WIDTH * 2;
-  if (headingQuick > 0) width += TOOL_GROUP_GAP + iconGroupWidth(headingQuick);
+  if (history > 0) width += iconGroupWidth(history, metrics) + metrics.separatorWidth;
+  if (format > 0) width += iconGroupWidth(format, metrics) + metrics.separatorWidth * 2;
+  if (headingQuick > 0) width += metrics.groupGap + iconGroupWidth(headingQuick, metrics);
   // The link picker stays in the insert group; secret, table and divider may move.
-  width += TOOL_WIDTH;
-  if (insert > 0) width += TOOL_GROUP_GAP + iconGroupWidth(insert);
+  width += metrics.toolWidth;
+  if (insert > 0) width += metrics.groupGap + iconGroupWidth(insert, metrics);
   // The heading picker and link picker are always present, so this separator
   // remains even when every movable tool has moved into the menu.
-  width += SEPARATOR_WIDTH;
-  if (moved > 0) width += OVERFLOW_TRIGGER_WIDTH + OVERFLOW_TRIGGER_MARGIN;
+  width += metrics.separatorWidth;
+  if (moved > 0) width += metrics.overflowTriggerWidth + metrics.overflowTriggerMargin;
   return width;
 }
 
@@ -115,10 +142,11 @@ export interface ToolbarOverflowDecision {
 export function chooseToolbarOverflow(
   availableWidth: number,
   widths: ToolbarPickerWidths,
+  metrics: ToolbarMetrics = DEFAULT_TOOLBAR_METRICS,
 ): ToolbarOverflowDecision {
   if (Number.isFinite(availableWidth) && availableWidth > 0) {
     for (let count = 0; count <= TOOLBAR_MAX_OVERFLOW; count += 1) {
-      const requiredWidth = toolbarRequiredWidth(count, widths);
+      const requiredWidth = toolbarRequiredWidth(count, widths, metrics);
       if (requiredWidth <= availableWidth + 0.5) {
         return { overflowCount: count, requiredWidth };
       }
@@ -126,7 +154,7 @@ export function chooseToolbarOverflow(
   }
   return {
     overflowCount: TOOLBAR_MAX_OVERFLOW,
-    requiredWidth: toolbarRequiredWidth(TOOLBAR_MAX_OVERFLOW, widths),
+    requiredWidth: toolbarRequiredWidth(TOOLBAR_MAX_OVERFLOW, widths, metrics),
   };
 }
 

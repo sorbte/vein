@@ -651,6 +651,7 @@ test("desktop control scale defaults to medium and keeps compact modules on smal
     const first = (selector) => measure(document.querySelector(selector));
     const dataSize = (selector) => document.querySelector(selector)?.getAttribute("data-size") ?? null;
     const pageAction = document.querySelector("#newNoteBtn");
+    const css = (selector) => getComputedStyle(document.querySelector(selector));
     const probe = document.createElement("button");
     probe.className = "page-action is-primary";
     probe.innerHTML = '<svg class="icon"><use href="/icons.svg#ic-tabler-check-outline"></use></svg><span>probe</span>';
@@ -677,6 +678,22 @@ test("desktop control scale defaults to medium and keeps compact modules on smal
       codeIconButton: first(".block-code-icon-btn"),
       folderButtons: Array.from(document.querySelectorAll(".folder-action-btn, .folder-new-btn")).filter(visible).slice(0, 2).map((el) => ({ size: el.getAttribute("data-size"), ...measure(el) })),
       probes,
+      spacing: (() => {
+        const bar = css(".paper .editor-bar");
+        const sheet = css(".paper .sheet");
+        const scroller = css(".paper .doc-scroller");
+        const title = css(".paper .doc-title");
+        const footer = css(".paper .doc-footer");
+        const empty = document.querySelector(".paper .empty-page") ? css(".paper .empty-page") : null;
+        return {
+          bar: { top: bar.paddingTop, right: bar.paddingRight, bottom: bar.paddingBottom, left: bar.paddingLeft },
+          sheet: { top: sheet.paddingTop, right: sheet.paddingRight, bottom: sheet.paddingBottom, left: sheet.paddingLeft },
+          scrollerBottom: scroller.paddingBottom,
+          titleMarginBottom: title.marginBottom,
+          footer: { top: footer.paddingTop, right: footer.paddingRight, bottom: footer.paddingBottom, left: footer.paddingLeft },
+          empty: empty ? { top: empty.paddingTop, right: empty.paddingRight, bottom: empty.paddingBottom, left: empty.paddingLeft } : null,
+        };
+      })(),
       noHorizontalScroll: document.documentElement.scrollWidth === innerWidth,
     };
   })()`);
@@ -705,12 +722,21 @@ test("desktop control scale defaults to medium and keeps compact modules on smal
   for (const folderControl of editor.folderButtons) {
     assert.deepEqual({ size: folderControl.size, h: folderControl.h, icon: folderControl.icon }, { size: "small", h: 28, icon: 14 });
   }
+  assert.deepEqual(editor.spacing.bar, { top: "6px", right: "16px", bottom: "6px", left: "16px" });
+  assert.deepEqual(editor.spacing.sheet, { top: "16px", right: "0px", bottom: "16px", left: "0px" });
+  assert.equal(editor.spacing.scrollerBottom, "0px");
+  assert.equal(editor.spacing.titleMarginBottom, "16px");
+  assert.deepEqual(editor.spacing.footer, { top: "8px", right: "16px", bottom: "8px", left: "16px" });
+  if (editor.spacing.empty) {
+    assert.deepEqual(editor.spacing.empty, { top: "16px", right: "32px", bottom: "16px", left: "32px" });
+  }
   assert.equal(editor.noHorizontalScroll, true);
 
   await evaluate(`document.querySelector('.nav-item[data-view="settings"]').click()`);
   await waitFor(`Boolean(document.querySelector(".settings-modal .settings-nav-item"))`, { label: "desktop settings modal" });
   await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).find((el) => el.textContent.includes("外观"))?.click()`);
   await waitFor(`document.querySelector(".settings-nav-item.is-active")?.textContent?.includes("外观")`, { label: "appearance settings tab" });
+  await sleep(360);
   const settings = await evaluate(`(() => {
     const modal = document.querySelector(".settings-modal");
     const measure = (selector) => {
@@ -727,6 +753,32 @@ test("desktop control scale defaults to medium and keeps compact modules on smal
       themeButton: measure(".theme-mode-btn"),
       segmented: measure(".segmented-btn"),
       toggle: measure(".switch"),
+      layout: (() => {
+        const modalBox = modal.getBoundingClientRect();
+        const card = modal.querySelector(".settings-card")?.getBoundingClientRect();
+        const modalStyle = getComputedStyle(modal);
+        const nav = modal.querySelector(".settings-nav")?.getBoundingClientRect();
+        const content = modal.querySelector(".settings-content")?.getBoundingClientRect();
+        const navItem = modal.querySelector(".settings-nav-item")?.getBoundingClientRect();
+        const panelHead = modal.querySelector(".settings-panel-head")?.getBoundingClientRect();
+        return {
+          padding: modalStyle.padding,
+          gap: modalStyle.gap,
+          modalWidth: Math.round(modalBox.width),
+          navWidth: Math.round(nav?.width ?? 0),
+          contentWidth: Math.round(content?.width ?? 0),
+          cardWidth: Math.round(card?.width ?? 0),
+          headHeight: Math.round(modal.querySelector(".settings-modal-head")?.getBoundingClientRect().height ?? 0),
+          navPaddingTop: getComputedStyle(modal.querySelector(".settings-nav")).paddingTop,
+          contentPadding: getComputedStyle(modal.querySelector(".settings-content")).padding,
+          navItemHeight: Math.round(navItem?.height ?? 0),
+          panelHeadHeight: Math.round(panelHead?.height ?? 0),
+          navLeftInset: Math.round(nav ? nav.left - modalBox.left : 0),
+          contentRightInset: Math.round(content ? modalBox.right - content.right : 0),
+          cardLeftInset: Math.round(card ? card.left - modalBox.left : 0),
+          cardRightInset: Math.round(card ? modalBox.right - card.right : 0),
+        };
+      })(),
       overflowX: modal.scrollWidth - modal.clientWidth,
       overflowY: modal.scrollHeight - modal.clientHeight,
     };
@@ -736,6 +788,21 @@ test("desktop control scale defaults to medium and keeps compact modules on smal
   assert.deepEqual({ h: settings.track.h, font: settings.themeButton.font, icon: settings.themeButton.icon, btn: settings.themeButton.h }, { h: 32, font: 13, icon: 14, btn: 26 });
   assert.deepEqual({ h: settings.segmented.h, font: settings.segmented.font }, { h: 26, font: 13 });
   assert.deepEqual({ h: settings.toggle.h }, { h: 20 });
+  assert.equal(settings.layout.padding, "24px");
+  assert.equal(settings.layout.gap, "16px");
+  assert.equal(settings.layout.headHeight, 32);
+  assert.equal(settings.layout.navPaddingTop, "0px");
+  assert.equal(settings.layout.contentPadding, "0px");
+  assert.equal(settings.layout.navItemHeight, 40);
+  assert.equal(settings.layout.panelHeadHeight, 40);
+  assert.equal(settings.layout.navLeftInset, 24);
+  assert.equal(settings.layout.contentRightInset, 24);
+  assert.equal(settings.layout.cardLeftInset, 244);
+  assert.equal(settings.layout.cardRightInset, 24);
+  assert.equal(settings.layout.modalWidth, 840);
+  assert.equal(settings.layout.navWidth, 196);
+  assert.equal(settings.layout.contentWidth, 572);
+  assert.equal(settings.layout.cardWidth, 572);
   assert.equal(settings.overflowX, 0);
   assert.equal(settings.overflowY, 0);
   await assertNoRuntimeErrors();
@@ -762,6 +829,8 @@ test("write-permission multi-select keeps every option label readable beside its
   const menu = await evaluate(`(() => {
     const trigger = document.getElementById("stdioModeSelectTrigger");
     const listbox = document.getElementById("stdioModeSelectMenu");
+    const value = document.getElementById("stdioModeValue");
+    const valueStyle = getComputedStyle(value);
     const optionBox = (selector) => {
       const element = selector;
       const box = element.getBoundingClientRect();
@@ -787,6 +856,16 @@ test("write-permission multi-select keeps every option label readable beside its
     const listBox = optionBox(listbox);
     return {
       triggerWidth: trigger.getBoundingClientRect().width,
+      triggerSummary: value.textContent?.trim() ?? "",
+      triggerTitle: trigger.title,
+      triggerValueOverflow: valueStyle.overflow,
+      triggerValueOverflowX: valueStyle.overflowX,
+      triggerValueTextOverflow: valueStyle.textOverflow,
+      triggerValueWhiteSpace: valueStyle.whiteSpace,
+      triggerValueClient: value.clientWidth,
+      triggerValueScroll: value.scrollWidth,
+      triggerRight: trigger.getBoundingClientRect().right,
+      chevronRight: trigger.querySelector(".info-select-chevron")?.getBoundingClientRect().right,
       menuWidth: listBox.width,
       menuClient: listbox.clientWidth,
       menuScroll: listbox.scrollWidth,
@@ -796,7 +875,18 @@ test("write-permission multi-select keeps every option label readable beside its
   })()`);
 
   assert.equal(menu.options.length, 4);
-  assert.equal(menu.triggerWidth, menu.menuWidth);
+  // The trigger keeps the standard 200px settings control width; only the
+  // with-hint listbox expands independently so every hint stays readable.
+  assert.equal(menu.triggerWidth, 200);
+  assert.equal(menu.menuWidth, 240);
+  assert.equal(menu.triggerSummary, "创建、修改");
+  assert.equal(menu.triggerTitle, "创建、修改");
+  assert.equal(menu.triggerValueOverflow, "hidden");
+  assert.equal(menu.triggerValueOverflowX, "hidden");
+  assert.equal(menu.triggerValueTextOverflow, "ellipsis");
+  assert.equal(menu.triggerValueWhiteSpace, "nowrap");
+  assert.ok(menu.triggerValueScroll <= menu.triggerValueClient, "the two-permission summary should fit");
+  assert.ok(menu.chevronRight <= menu.triggerRight - 8, "the chevron must stay inside the 200px trigger");
   assert.equal(menu.menuScroll, menu.menuClient);
   assert.equal(menu.overflowX, 0);
   assert.deepEqual(menu.options.map((option) => option.label), ["创建", "修改", "删除", "加密"]);
@@ -831,6 +921,37 @@ test("toggling a write permission changes only that permission", async () => {
   await waitFor(`!document.getElementById("stdioModeSelectMenu")?.hidden`, { label: "write-permission listbox" });
   await sleep(360);
 
+  // Record the in-flight DOM synchronously: the demo write settles after
+  // 120ms, so polling alone could miss the pending state on a loaded machine.
+  await evaluate(`(() => {
+    window.__uiPermissionPending = [];
+    const menu = document.getElementById("stdioModeSelectMenu");
+    const snapshots = () => {
+      const option = menu.querySelector('[data-info-select-value="encrypt"]');
+      if (!option?.classList.contains("is-pending")) return;
+      if (window.__uiPermissionPending.some((entry) => entry.value === "encrypt")) return;
+      const spinner = getComputedStyle(option, "::after");
+      window.__uiPermissionPending.push({
+        value: "encrypt",
+        busy: option.getAttribute("aria-busy"),
+        disabled: option.disabled,
+        selected: option.getAttribute("aria-selected"),
+        spinnerContent: spinner.content,
+        spinnerWidth: spinner.width,
+        spinnerAnimation: spinner.animationName,
+        othersEnabled: Array.from(menu.querySelectorAll(".info-select-option:not(.is-pending)")).every((item) => !item.disabled),
+        othersCount: menu.querySelectorAll(".info-select-option:not(.is-pending)").length,
+      });
+    };
+    window.__uiPermissionObserver = new MutationObserver(snapshots);
+    window.__uiPermissionObserver.observe(menu, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["class", "aria-busy", "aria-selected", "disabled"],
+    });
+    snapshots();
+  })()`);
   const selectedValues = () =>
     evaluate(`Array.from(document.querySelectorAll('#stdioModeSelectMenu .info-select-option[aria-selected="true"]')).map((el) => el.dataset.infoSelectValue).join(",")`);
   const summary = () => evaluate(`document.getElementById("stdioModeValue")?.textContent?.trim()`);
@@ -839,12 +960,30 @@ test("toggling a write permission changes only that permission", async () => {
     await waitFor(`Array.from(document.querySelectorAll('#stdioModeSelectMenu .info-select-option[aria-selected="true"]')).map((el) => el.dataset.infoSelectValue).join(",") === ${JSON.stringify(expected)}`, {
       label: `${permission} toggle => ${expected}`,
     });
+    // A pending option is deliberately locked until its real write settles.
+    await waitFor(
+      `(() => {
+        const option = document.querySelector('#stdioModeSelectMenu [data-info-select-value="${permission}"]');
+        return option && !option.classList.contains("is-pending") && option.getAttribute("aria-busy") === null && !option.disabled;
+      })()`,
+      { label: `${permission} write settles` },
+    );
   };
 
   assert.equal(await selectedValues(), "create,modify");
   // Encrypt permission is independent too: selecting it names it explicitly
   // and unselecting it restores the original read-write set.
   await toggle("encrypt", "create,modify,encrypt");
+  const pendingEncrypt = await evaluate(`window.__uiPermissionPending.find((entry) => entry.value === "encrypt") ?? null`);
+  assert.ok(pendingEncrypt, "the encrypt permission must expose an in-flight state");
+  assert.equal(pendingEncrypt.busy, "true");
+  assert.equal(pendingEncrypt.disabled, true);
+  assert.equal(pendingEncrypt.selected, "true");
+  assert.equal(pendingEncrypt.spinnerContent, '""');
+  assert.equal(pendingEncrypt.spinnerWidth, "11px");
+  assert.equal(pendingEncrypt.spinnerAnimation, "page-spin");
+  assert.equal(pendingEncrypt.othersEnabled, true, "only the pending permission row is locked");
+  assert.equal(pendingEncrypt.othersCount, 3);
   assert.equal(await summary(), "创建、修改、加密");
   assert.equal(await evaluate(`document.getElementById("stdioModeSelectTrigger").title`), "创建、修改、加密");
   await toggle("encrypt", "create,modify");
@@ -868,6 +1007,7 @@ test("toggling a write permission changes only that permission", async () => {
   assert.equal(await summary(), "创建、修改");
   assert.equal(await evaluate(`document.getElementById("stdioModeSelectTrigger").getAttribute("aria-expanded")`), "true");
   assert.equal(await evaluate(`document.getElementById("stdioModeSelectMenu").hidden`), false);
+  await evaluate(`window.__uiPermissionObserver?.disconnect(); delete window.__uiPermissionObserver;`);
   await assertNoRuntimeErrors();
 });
 
@@ -1106,6 +1246,7 @@ test("inline encrypted fields insert, edit/copy, update Markdown, edit outer tex
     window.__secretCalls = [];
     window.__secretStore = new Map();
     window.__allowTauri = false;
+    window.__secretDecryptGate = null;
     Object.defineProperty(globalThis, "isTauri", {
       configurable: true,
       get: () => Boolean(window.__allowTauri),
@@ -1144,6 +1285,8 @@ test("inline encrypted fields insert, edit/copy, update Markdown, edit outer tex
           return { v: 1, id, alg: "chacha20-poly1305", nonce: b64url("nonce-" + seq), ciphertext: b64url("cipher-" + args.plaintext + "-" + seq) };
         }
         if (cmd === "secret_decrypt") {
+          const gate = window.__secretDecryptGate;
+          if (gate) await gate;
           if (!window.__secretStore.has(args.block.id)) throw "密钥库里没有这个秘密";
           return window.__secretStore.get(args.block.id);
         }
@@ -1295,16 +1438,18 @@ test("inline encrypted fields insert, edit/copy, update Markdown, edit outer tex
   ]);
   assert.equal(hover.linkBar, false);
 
-  const openEditFromHover = async () => {
+  const openEditFromHover = async ({ waitForDecrypted = true, holdTauri = false } = {}) => {
     const bar = await rect("#secretHoverEdit");
     await movePointer(bar.cx, bar.cy, 3);
     await evaluate(`window.__allowTauri = true`);
     try {
       await clickPoint(bar.cx, bar.cy);
       await waitFor(`Boolean(document.getElementById("secretEditPopover"))`, { label: "secret edit popup" });
-      await waitFor(`document.getElementById("secretEditPlaintext")?.disabled === false`, { label: "decrypted secret textarea" });
+      if (waitForDecrypted) {
+        await waitFor(`document.getElementById("secretEditPlaintext")?.disabled === false`, { label: "decrypted secret textarea" });
+      }
     } finally {
-      await evaluate(`window.__allowTauri = false`);
+      if (!holdTauri) await evaluate(`window.__allowTauri = false`);
     }
   };
   await openEditFromHover();
@@ -1341,7 +1486,49 @@ test("inline encrypted fields insert, edit/copy, update Markdown, edit outer tex
   fieldRect = await rect("#blocks .vein-secret-field");
   await movePointer(fieldRect.cx, fieldRect.cy, 3);
   await waitFor(`Boolean(document.getElementById("secretHoverBar"))`, { label: "secret hover toolbar reopened" });
-  await openEditFromHover();
+  await evaluate(`(() => { window.__secretDecryptGate = new Promise((resolve) => { window.__releaseSecretEditDecrypt = resolve; }); })()`);
+  await openEditFromHover({ waitForDecrypted: false, holdTauri: true });
+  await waitFor(`Boolean(document.querySelector("#secretEditPopover .secret-pop-status:not([hidden])"))`, {
+    label: "edit decrypting status",
+  });
+  const editLoading = await evaluate(`(() => {
+    const popover = document.getElementById("secretEditPopover");
+    const status = popover.querySelector(".secret-pop-status");
+    const textarea = document.getElementById("secretEditPlaintext");
+    const spinner = getComputedStyle(status, "::before");
+    return {
+      busy: popover.getAttribute("aria-busy"),
+      statusText: status.textContent.trim(),
+      statusDisplay: getComputedStyle(status).display,
+      spinnerContent: spinner.content,
+      spinnerWidth: spinner.width,
+      spinnerHeight: spinner.height,
+      spinnerAnimation: spinner.animationName,
+      textareaDisabled: textarea.disabled,
+      placeholder: textarea.placeholder,
+      copyDisabled: document.getElementById("secretEditCopy").disabled,
+      saveDisabled: document.getElementById("secretEditSave").disabled,
+      cancelDisabled: document.getElementById("secretEditCancel").disabled,
+    };
+  })()`);
+  assert.equal(editLoading.busy, "true");
+  assert.equal(editLoading.statusText, "正在解密…");
+  assert.match(editLoading.statusDisplay, /^(inline-)?flex$/);
+  assert.equal(editLoading.spinnerContent, '""');
+  assert.equal(editLoading.spinnerWidth, "11px");
+  assert.equal(editLoading.spinnerHeight, "11px");
+  assert.equal(editLoading.spinnerAnimation, "page-spin");
+  assert.equal(editLoading.textareaDisabled, true);
+  assert.equal(editLoading.placeholder, "正在解密…");
+  assert.equal(editLoading.copyDisabled, true);
+  assert.equal(editLoading.saveDisabled, true);
+  assert.equal(editLoading.cancelDisabled, false, "cancel stays available while decrypting");
+  await evaluate(`window.__releaseSecretEditDecrypt(); window.__secretDecryptGate = null;`);
+  await waitFor(`document.getElementById("secretEditPlaintext")?.disabled === false && document.getElementById("secretEditPlaintext")?.value === "s3cr3t!"`, {
+    label: "decrypted secret fills textarea after gate",
+  });
+  await evaluate(`window.__allowTauri = false`);
+  assert.equal(await evaluate(`document.getElementById("secretEditPopover")?.getAttribute("aria-busy")`), null);
   assert.equal(await evaluate(`document.getElementById("secretEditPlaintext").value`), "s3cr3t!");
   await setTextarea("#secretEditPlaintext", "new-pass-2");
   await evaluate(`(() => {
@@ -1385,8 +1572,35 @@ test("inline encrypted fields insert, edit/copy, update Markdown, edit outer tex
   await movePointer(40, 700, 3);
   fieldRect = await rect("#blocks .vein-secret-field");
   await evaluate(`window.__allowTauri = true; window.__uiCopied = undefined;`);
+  await evaluate(`(() => { window.__secretDecryptGate = new Promise((resolve) => { window.__releaseSecretReadDecrypt = resolve; }); })()`);
   await movePointer(fieldRect.cx, fieldRect.cy, 3);
   await waitFor(`Boolean(document.getElementById("secretReadPopover"))`, { label: "read-mode secret plaintext preview" });
+  await waitFor(`Boolean(document.querySelector("#secretReadPopover .secret-read-status"))`, {
+    label: "read preview decrypting status",
+  });
+  const readLoading = await evaluate(`(() => {
+    const status = document.querySelector("#secretReadPopover .secret-read-status");
+    const spinner = getComputedStyle(status, "::before");
+    return {
+      statusText: status.textContent.trim(),
+      statusDisplay: getComputedStyle(status).display,
+      spinnerContent: spinner.content,
+      spinnerWidth: spinner.width,
+      spinnerHeight: spinner.height,
+      spinnerAnimation: spinner.animationName,
+      copyDisabled: document.getElementById("secretReadCopy").disabled,
+      plaintextVisible: (document.getElementById("secretReadText")?.textContent ?? "").includes("new-pass-2"),
+    };
+  })()`);
+  assert.equal(readLoading.statusText, "正在解密…");
+  assert.match(readLoading.statusDisplay, /^(inline-)?flex$/);
+  assert.equal(readLoading.spinnerContent, '""');
+  assert.equal(readLoading.spinnerWidth, "11px");
+  assert.equal(readLoading.spinnerHeight, "11px");
+  assert.equal(readLoading.spinnerAnimation, "page-spin");
+  assert.equal(readLoading.copyDisabled, true);
+  assert.equal(readLoading.plaintextVisible, false, "no plaintext may render before decryption resolves");
+  await evaluate(`window.__releaseSecretReadDecrypt(); window.__secretDecryptGate = null;`);
   await waitFor(`document.getElementById("secretReadText")?.textContent === "new-pass-2"`, { label: "preview decrypted plaintext" });
   await sleep(240);
   const readPreview = await evaluate(`(() => {
@@ -2656,7 +2870,7 @@ test("unreadable key status keeps import recovery reachable and only refreshes a
   // failing status read is the real-world corrupt/foreign-keystore case.
   await evaluate(`(() => {
     window.__uiKeyCalls = [];
-    window.__uiKeyState = { importFails: true };
+    window.__uiKeyState = { importFails: true, releaseStatus: null };
     let callbackId = 0;
     window.isTauri = true;
     window.__TAURI_INTERNALS__ = {
@@ -2675,6 +2889,7 @@ test("unreadable key status keeps import recovery reachable and only refreshes a
         }
         if (cmd === "plugin:event|unlisten") return null;
         if (cmd === "secret_key_status") {
+          if (window.__uiKeyState.releaseStatus) await window.__uiKeyState.releaseStatus;
           throw new Error("密钥库无法解锁：当前系统凭据不匹配");
         }
         if (cmd === "secret_key_import") {
@@ -2695,8 +2910,38 @@ test("unreadable key status keeps import recovery reachable and only refreshes a
     };
   })()`);
 
+  await evaluate(`(() => { window.__uiKeyState.releaseStatus = new Promise((resolve) => { window.__uiKeyState.releaseKeyStatus = resolve; }); })()`);
   await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).find((el) => el.textContent.includes("加密密钥"))?.click()`);
   await waitFor(`document.querySelector(".settings-nav-item.is-active")?.textContent?.includes("加密密钥")`, { label: "encrypted keys settings tab" });
+  await waitFor(`Boolean(document.querySelector('[data-settings-panel="keys"] .key-status.is-loading'))`, {
+    label: "key status loading pill",
+  });
+  const keyLoading = await evaluate(`(() => {
+    const panel = document.querySelector('[data-settings-panel="keys"]');
+    const status = panel.querySelector(".key-status.is-loading");
+    const spinner = getComputedStyle(status, "::before");
+    return {
+      badge: document.getElementById("keyStatusBadge")?.textContent?.trim(),
+      title: panel.querySelector(".key-state-card .key-hero h3")?.textContent?.trim(),
+      copy: panel.querySelector(".key-state-card .key-hero .setting-copy p")?.textContent?.trim(),
+      statusText: status.textContent?.trim(),
+      spinnerContent: spinner.content,
+      spinnerWidth: spinner.width,
+      spinnerHeight: spinner.height,
+      spinnerAnimation: spinner.animationName,
+      spinnerRadius: spinner.borderRadius,
+    };
+  })()`);
+  assert.equal(keyLoading.badge, "正在读取…");
+  assert.equal(keyLoading.title, "正在读取密钥状态…");
+  assert.equal(keyLoading.copy, "正在确认当前笔记库的密钥库与保护方式。");
+  assert.equal(keyLoading.statusText, "读取中");
+  assert.equal(keyLoading.spinnerContent, '""');
+  assert.equal(keyLoading.spinnerWidth, "11px");
+  assert.equal(keyLoading.spinnerHeight, "11px");
+  assert.equal(keyLoading.spinnerAnimation, "page-spin");
+  assert.equal(keyLoading.spinnerRadius, "50%");
+  await evaluate(`window.__uiKeyState.releaseKeyStatus()`);
   await waitFor(`/无法读取密钥库状态/.test(document.querySelector('[data-settings-panel="keys"] .key-load-error')?.textContent ?? "")`, {
     label: "unreadable key status notice",
   });
@@ -4085,15 +4330,535 @@ test("slow launch copy activates when native bootstrap takes longer than the thr
       message: document.getElementById("launchMessage")?.textContent?.trim(),
       launchVisible: Boolean(document.querySelector(".launch-screen")),
       appMounted: Boolean(document.querySelector(".paper")),
+      logo: (() => {
+        const logo = document.querySelector(".launch-logo");
+        const wrap = document.querySelector(".launch-mark-wrap");
+        const mark = document.querySelector(".launch-mark");
+        if (!logo || !wrap || !mark) return null;
+        const style = getComputedStyle(logo);
+        return {
+          viewBox: logo.getAttribute("viewBox"),
+          width: style.width,
+          height: style.height,
+          wrapWidth: getComputedStyle(wrap).width,
+          wrapHeight: getComputedStyle(wrap).height,
+          markWidth: getComputedStyle(mark).width,
+          markHeight: getComputedStyle(mark).height,
+          gradientCount: logo.querySelectorAll("linearGradient").length,
+          sheen: Boolean(logo.querySelector(".launch-sheen-band")),
+          outline: Boolean(logo.querySelector("#outline")),
+        };
+      })(),
+      animations: [...new Set(document.getAnimations().map((animation) => animation.animationName).filter(Boolean))].sort(),
+      sheenRunning: Boolean(document.querySelector(".launch-sheen-band")?.getAnimations().some((animation) => animation.playState === "running")),
     }))()`);
     assert.equal(during.message, "知识库有点大，正在整理本地索引与连接…");
     assert.equal(during.launchVisible, true);
     assert.equal(during.appMounted, false);
+    assert.ok(during.logo, "launch screen must render the approved inline logo");
+    assert.equal(during.logo.viewBox, "271 324 754 628");
+    assert.equal(during.logo.width, "112px");
+    assert.equal(during.logo.height, "94px");
+    assert.equal(during.logo.wrapWidth, "116px");
+    assert.equal(during.logo.wrapHeight, "98px");
+    assert.equal(during.logo.markWidth, "112px");
+    assert.equal(during.logo.markHeight, "94px");
+    assert.ok(during.logo.gradientCount >= 6, "the inline logo keeps its color gradients");
+    assert.equal(during.logo.sheen, true);
+    assert.equal(during.logo.outline, true);
+    for (const animation of ["launch-halo", "launch-logo-breathe", "launch-sheen", "launch-progress"]) {
+      assert.ok(during.animations.includes(animation), `launch animation ${animation} should be running (got ${during.animations.join(", ")})`);
+    }
+    assert.equal(during.sheenRunning, true);
     await evaluate(`window.__releaseBackendBootstrap()`);
     await waitFor(`Boolean(document.querySelector(".paper")) && !document.querySelector(".launch-screen")`, {
       timeout: 15000,
       label: "app mounts after bootstrap is released",
     });
+    await assertNoRuntimeErrors();
+  } finally {
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  }
+});
+
+test("About dialog contains only product facts and the GitHub link", async () => {
+  await gotoFresh();
+  await evaluate(`document.getElementById("appMenuBtn")?.click()`);
+  await waitFor(`Boolean(document.getElementById("appMenuPopover"))`, { label: "application menu open" });
+  const menuVersion = await evaluate(`document.querySelector("#appMenuPopover .app-menu-note")?.textContent?.trim()`);
+  assert.match(menuVersion, /^v\d+\.\d+\.\d+-preview\.\d+$/);
+  await evaluate(`Array.from(document.querySelectorAll("#appMenuPopover .app-menu-item")).find((item) => item.textContent.includes("关于知脉"))?.click()`);
+  await waitFor(`Boolean(document.getElementById("aboutModal"))`, { label: "about dialog open" });
+  await sleep(320);
+  const about = await evaluate(`(() => {
+    const modal = document.getElementById("aboutModal");
+    const dialog = modal.querySelector(".about-dialog");
+    const box = dialog.getBoundingClientRect();
+    const style = getComputedStyle(dialog);
+    const repo = dialog.querySelector(".about-repo");
+    return {
+      images: modal.querySelectorAll("img").length,
+      heroNodes: modal.querySelectorAll(".about-hero, .about-app-icon").length,
+      width: Math.round(box.width),
+      height: Math.round(box.height),
+      padding: style.padding,
+      eyebrow: dialog.querySelector(".about-eyebrow")?.textContent?.trim(),
+      title: document.getElementById("aboutTitle")?.textContent?.trim().split(/\\s+/).join(" "),
+      tagline: dialog.querySelector(".about-tagline")?.textContent?.trim(),
+      version: dialog.querySelector(".about-version-pill")?.textContent?.trim(),
+      labels: Array.from(dialog.querySelectorAll(".about-facts dt")).map((dt) => dt.textContent?.trim()),
+      repoText: repo?.textContent?.trim(),
+      href: repo?.getAttribute("href"),
+      target: repo?.getAttribute("target"),
+      rel: repo?.getAttribute("rel"),
+      buttons: Array.from(dialog.querySelectorAll("button")).map((button) => button.getAttribute("aria-label") ?? button.textContent?.trim()),
+      text: dialog.innerText,
+    };
+  })()`);
+  assert.equal(about.images, 0);
+  assert.equal(about.heroNodes, 0);
+  assert.equal(about.width, 404);
+  assert.ok(about.height >= 200 && about.height <= 235, `expected a compact About dialog, got ${about.height}px`);
+  assert.equal(about.padding, "24px");
+  assert.equal(about.eyebrow, "关于");
+  assert.equal(about.title, "知脉 Vein");
+  assert.equal(about.tagline, "本地优先的 Markdown 个人知识库");
+  assert.equal(about.version, menuVersion);
+  assert.deepEqual(about.labels, ["版本", "GitHub"]);
+  assert.equal(about.repoText, "sorbte/vein");
+  assert.equal(about.href, "https://github.com/sorbte/vein");
+  assert.equal(about.target, "_blank");
+  assert.equal(about.rel, "noopener");
+  assert.deepEqual(about.buttons, ["关闭关于知脉"]);
+  assert.equal(/检查更新|立即更新|下载更新/.test(about.text), false, "About links out but does not embed update actions");
+  await assertNoRuntimeErrors();
+});
+
+test("editor toolbar overflow never reaches under the edit/read actions", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await evaluate(`(() => {
+    const app = document.getElementById("app");
+    if (app.classList.contains("context-hidden")) document.getElementById("utilityToggle")?.click();
+  })()`);
+  await waitFor(`!document.getElementById("app")?.classList.contains("context-hidden")`, {
+    label: "utility rail open",
+  });
+  await sleep(350);
+  try {
+    for (const [width, height] of [[1440, 900], [1280, 800], [1200, 800], [1101, 640]]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      await waitFor(`window.innerWidth === ${width} && window.innerHeight === ${height}`, {
+        label: `${width}x${height} viewport`,
+      });
+      await sleep(420);
+      const fit = await evaluate(`(() => {
+        const app = document.getElementById("app");
+        const toolbar = document.getElementById("editorToolbar");
+        const actions = document.querySelector(".editor-actions");
+        const overflow = document.getElementById("toolbarOverflowBtn");
+        if (!toolbar || !actions || !overflow) return null;
+        const tb = toolbar.getBoundingClientRect();
+        const ar = actions.getBoundingClientRect();
+        const buttons = Array.from(toolbar.querySelectorAll(".editor-tool-button")).filter((button) => {
+          const style = getComputedStyle(button);
+          return button.getClientRects().length > 0 && style.visibility !== "hidden" && style.display !== "none";
+        });
+        const maxButtonRight = Math.max(...buttons.map((button) => button.getBoundingClientRect().right));
+        return {
+          contextHidden: app.classList.contains("context-hidden"),
+          toolbarWidth: Math.round(tb.width),
+          toolbarRight: tb.right,
+          actionsLeft: ar.left,
+          maxButtonRight,
+          buttons: buttons.length,
+          overflowWidth: Math.round(overflow.getBoundingClientRect().width),
+        };
+      })()`);
+      assert.ok(fit, `toolbar geometry missing at ${width}`);
+      assert.equal(fit.contextHidden, false, `utility rail must stay open at ${width}`);
+      assert.ok(fit.toolbarWidth > 0);
+      assert.ok(fit.buttons >= 6, `expected visible toolbar tools at ${width}, got ${fit.buttons}`);
+      assert.ok(fit.overflowWidth > 0, `the overflow trigger must remain visible with the utility rail at ${width}`);
+      assert.ok(
+        fit.maxButtonRight <= fit.toolbarRight + 0.5,
+        `visible toolbar content overflows its box at ${width}: ${fit.maxButtonRight} > ${fit.toolbarRight}`,
+      );
+      assert.ok(
+        fit.maxButtonRight <= fit.actionsLeft - 1,
+        `overflow trigger overlaps edit/read actions at ${width}: ${fit.maxButtonRight} >= ${fit.actionsLeft}`,
+      );
+    }
+  } finally {
+    await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  }
+  await assertNoRuntimeErrors();
+});
+
+test("narrow library rail hides its title so all four tools stay visible", async () => {
+  await gotoFresh();
+  const measure = () => evaluate(`(() => {
+    const library = document.querySelector(".library").getBoundingClientRect();
+    const header = document.querySelector(".workspace-header");
+    const headerBox = header.getBoundingClientRect();
+    const title = header.querySelector(".workspace-title");
+    const titleStyle = getComputedStyle(title);
+    const buttons = Array.from(header.querySelectorAll(".workspace-tools .workspace-tool-btn")).map((button) => {
+      const box = button.getBoundingClientRect();
+      return {
+        width: Math.round(box.width),
+        height: Math.round(box.height),
+        right: box.right,
+        visible: button.getClientRects().length > 0 && getComputedStyle(button).visibility !== "hidden",
+        label: button.getAttribute("aria-label"),
+      };
+    });
+    return {
+      value: document.querySelector(".library-resizer")?.getAttribute("aria-valuenow"),
+      libraryRight: library.right,
+      headerRight: headerBox.right,
+      headerClient: header.clientWidth,
+      headerScroll: header.scrollWidth,
+      containerType: getComputedStyle(header).containerType,
+      titleDisplay: titleStyle.display,
+      titleWidth: title.getBoundingClientRect().width,
+      titleText: title.textContent?.trim(),
+      maxToolRight: Math.max(...buttons.map((button) => button.right)),
+      buttons,
+    };
+  })()`);
+
+  await evaluate(`document.querySelector(".library-resizer").focus()`);
+  await keydown(null, "Home");
+  await waitFor(`document.querySelector(".library-resizer")?.getAttribute("aria-valuenow") === "180"`, {
+    label: "library rail at minimum width",
+  });
+  await sleep(220);
+  const narrow = await measure();
+  assert.equal(narrow.value, "180");
+  assert.equal(narrow.containerType, "inline-size");
+  assert.equal(narrow.titleDisplay, "none");
+  assert.equal(Math.round(narrow.titleWidth), 0);
+  assert.equal(narrow.buttons.length, 4);
+  assert.ok(narrow.buttons.every((button) => button.visible && button.width === 32 && button.height === 32));
+  assert.deepEqual(narrow.buttons.map((button) => button.label), ["搜索笔记", "归档笔记", "筛选笔记", "新建文件夹"]);
+  assert.ok(narrow.maxToolRight <= narrow.headerRight + 0.5, `library tools clip past header: ${narrow.maxToolRight} > ${narrow.headerRight}`);
+  assert.ok(narrow.maxToolRight <= narrow.libraryRight + 0.5);
+  assert.ok(narrow.headerScroll <= narrow.headerClient + 1, `library header overflows: ${narrow.headerScroll} > ${narrow.headerClient}`);
+
+  await evaluate(`document.querySelector(".library-resizer").dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, view: window }))`);
+  await waitFor(`document.querySelector(".library-resizer")?.getAttribute("aria-valuenow") === "220"`, {
+    label: "library rail restored to default width",
+  });
+  await sleep(220);
+  const restored = await measure();
+  assert.equal(restored.value, "220");
+  assert.equal(restored.titleDisplay, "block");
+  assert.equal(restored.titleText, "笔记库");
+  assert.ok(restored.titleWidth > 30);
+  assert.equal(restored.buttons.length, 4);
+  assert.ok(restored.buttons.every((button) => button.visible && button.width === 32 && button.height === 32));
+  assert.ok(restored.maxToolRight <= restored.headerRight + 0.5);
+  assert.ok(restored.headerScroll <= restored.headerClient + 1);
+  await assertNoRuntimeErrors();
+});
+
+test("appearance theme applies immediately without a pending loading stage", async () => {
+  await gotoFresh();
+  await evaluate(`document.querySelector('.nav-item[data-view="settings"]').click()`);
+  await waitFor(`Boolean(document.querySelector(".settings-modal .settings-nav-item"))`, { label: "desktop settings modal" });
+  await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).find((el) => el.textContent.includes("外观"))?.click()`);
+  await waitFor(`document.querySelector(".settings-nav-item.is-active")?.textContent?.includes("外观")`, { label: "appearance settings tab" });
+  await sleep(180);
+
+  const chooseTheme = async (label, resolved) => evaluate(`new Promise((resolve) => {
+    const control = document.querySelector(".theme-mode-control");
+    const target = Array.from(control.querySelectorAll(".theme-mode-btn")).find((button) => button.textContent.includes(${JSON.stringify(label)}));
+    if (!target) throw new Error("missing theme button");
+    let pendingSeen = false;
+    const inspect = () => {
+      if (control.querySelector(".is-pending, .is-switching") || control.hasAttribute("aria-busy")) pendingSeen = true;
+    };
+    const observer = new MutationObserver(inspect);
+    observer.observe(control, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "aria-busy"] });
+    const started = performance.now();
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      inspect();
+      observer.disconnect();
+      resolve({
+        elapsed: Math.round((performance.now() - started) * 10) / 10,
+        theme: document.documentElement.dataset.theme,
+        controlBusy: control.getAttribute("aria-busy"),
+        controlSwitching: control.classList.contains("is-switching"),
+        pendingNow: control.querySelectorAll(".is-pending").length,
+        pendingSeen,
+        targetChecked: target.getAttribute("aria-checked"),
+        targetActive: target.classList.contains("is-active"),
+        activeButtons: control.querySelectorAll(".theme-mode-btn.is-active").length,
+        checkedButtons: control.querySelectorAll('.theme-mode-btn[aria-checked="true"]').length,
+      });
+    };
+    target.click();
+    const poll = () => {
+      if (document.documentElement.dataset.theme === ${JSON.stringify(resolved)} && target.getAttribute("aria-checked") === "true") {
+        window.setTimeout(finish, 80);
+        return;
+      }
+      if (performance.now() - started > 350) {
+        finish();
+        return;
+      }
+      window.setTimeout(poll, 4);
+    };
+    window.setTimeout(poll, 0);
+  })`);
+
+  try {
+    const dark = await chooseTheme("暗色", "dark");
+    assert.equal(dark.theme, "dark");
+    assert.equal(dark.targetChecked, "true");
+    assert.equal(dark.targetActive, true);
+    assert.equal(dark.activeButtons, 1);
+    assert.equal(dark.checkedButtons, 1);
+    assert.equal(dark.controlBusy, null);
+    assert.equal(dark.controlSwitching, false);
+    assert.equal(dark.pendingNow, 0);
+    assert.equal(dark.pendingSeen, false, "theme selection must never enter a pending/loading state");
+    assert.ok(dark.elapsed < 250, `theme should apply immediately, took ${dark.elapsed}ms`);
+    await sleep(480);
+    const later = await evaluate(`(() => {
+      const control = document.querySelector(".theme-mode-control");
+      return {
+        theme: document.documentElement.dataset.theme,
+        busy: control.getAttribute("aria-busy"),
+        switching: control.classList.contains("is-switching"),
+        pending: control.querySelectorAll(".is-pending").length,
+        darkChecked: Array.from(control.querySelectorAll(".theme-mode-btn")).find((button) => button.textContent.includes("暗色"))?.getAttribute("aria-checked"),
+      };
+    })()`);
+    assert.deepEqual(later, { theme: "dark", busy: null, switching: false, pending: 0, darkChecked: "true" });
+
+    const light = await chooseTheme("亮色", "light");
+    assert.equal(light.theme, "light");
+    assert.equal(light.targetChecked, "true");
+    assert.equal(light.pendingSeen, false);
+    assert.ok(light.elapsed < 250, `switching back should also apply immediately, took ${light.elapsed}ms`);
+  } finally {
+    await evaluate(`(() => {
+      if (document.documentElement.dataset.theme !== "light") {
+        Array.from(document.querySelectorAll(".theme-mode-btn")).find((button) => button.textContent.includes("亮色"))?.click();
+      }
+    })()`);
+    await waitFor(`document.documentElement.dataset.theme === "light"`, { label: "light theme restored" });
+  }
+  await assertNoRuntimeErrors();
+});
+
+test("persisted setting switches show an in-thumb spinner until their write settles", async () => {
+  await gotoFresh();
+  await evaluate(`document.querySelector('.nav-item[data-view="settings"]').click()`);
+  await waitFor(`Boolean(document.querySelector(".settings-modal .settings-nav-item"))`, { label: "desktop settings modal" });
+  await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).find((el) => el.textContent.includes("巡检与通知"))?.click()`);
+  await waitFor(`document.querySelector(".settings-nav-item.is-active")?.textContent?.includes("巡检与通知")`, { label: "patrol settings tab" });
+  await waitFor(`Boolean(document.querySelector('[data-settings-panel="inspect"] .switch[aria-label="系统通知"]'))`, {
+    label: "system notification switch",
+  });
+  await sleep(200);
+  const initialChecked = await evaluate(`document.querySelector('[data-settings-panel="inspect"] .switch[aria-label="系统通知"]').getAttribute("aria-checked")`);
+  await evaluate(`(() => {
+    window.__uiSwitchPending = [];
+    const panel = document.querySelector('[data-settings-panel="inspect"]');
+    const snapshot = () => {
+      const target = panel.querySelector('.switch[aria-label="系统通知"]');
+      if (!target || !target.classList.contains("is-pending") || window.__uiSwitchPending.length) return;
+      const ring = getComputedStyle(target, "::before");
+      const neighbour = panel.querySelector('.switch[aria-label="应用内通知"]');
+      const targetStyle = getComputedStyle(target);
+      window.__uiSwitchPending.push({
+        busy: target.getAttribute("aria-busy"),
+        disabled: target.disabled,
+        checked: target.getAttribute("aria-checked"),
+        opacity: Number(targetStyle.opacity),
+        pointerEvents: targetStyle.pointerEvents,
+        ringContent: ring.content,
+        ringWidth: ring.width,
+        ringHeight: ring.height,
+        ringAnimation: ring.animationName,
+        neighbourPending: Boolean(neighbour?.classList.contains("is-pending")),
+        neighbourBusy: neighbour?.getAttribute("aria-busy"),
+      });
+    };
+    window.__uiSwitchObserver = new MutationObserver(snapshot);
+    window.__uiSwitchObserver.observe(panel, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["class", "aria-busy", "disabled", "aria-checked"],
+    });
+    snapshot();
+  })()`);
+  await evaluate(`document.querySelector('[data-settings-panel="inspect"] .switch[aria-label="系统通知"]').click()`);
+  await waitFor(`window.__uiSwitchPending.length > 0`, { label: "switch pending captured" });
+  const pending = await evaluate(`window.__uiSwitchPending[0]`);
+  assert.equal(pending.busy, "true");
+  assert.equal(pending.disabled, true);
+  assert.equal(pending.checked, initialChecked === "true" ? "false" : "true");
+  assert.ok(pending.opacity >= 0.89, `pending switch must stay visible, got opacity ${pending.opacity}`);
+  assert.equal(pending.pointerEvents, "none");
+  assert.equal(pending.ringContent, '""');
+  assert.equal(pending.ringWidth, "10px");
+  assert.equal(pending.ringHeight, "10px");
+  assert.equal(pending.ringAnimation, "page-spin");
+  assert.equal(pending.neighbourPending, false, "unrelated switches are not locked by one write");
+  assert.equal(pending.neighbourBusy, null);
+  await waitFor(
+    `(() => {
+      const target = document.querySelector('[data-settings-panel="inspect"] .switch[aria-label="系统通知"]');
+      return target && !target.classList.contains("is-pending") && !target.disabled && target.getAttribute("aria-busy") === null;
+    })()`,
+    { label: "switch write settles" },
+  );
+  const settled = await evaluate(`(() => {
+    const target = document.querySelector('[data-settings-panel="inspect"] .switch[aria-label="系统通知"]');
+    return {
+      checked: target.getAttribute("aria-checked"),
+      busy: target.getAttribute("aria-busy"),
+      disabled: target.disabled,
+      pendingCount: document.querySelectorAll(".settings-modal .switch.is-pending").length,
+    };
+  })()`);
+  assert.equal(settled.checked, initialChecked === "true" ? "false" : "true");
+  assert.equal(settled.busy, null);
+  assert.equal(settled.disabled, false);
+  assert.equal(settled.pendingCount, 0);
+  await evaluate(`window.__uiSwitchObserver?.disconnect(); delete window.__uiSwitchObserver;`);
+  await assertNoRuntimeErrors();
+});
+
+test("auto-update switch stays pending until its native write resolves", async () => {
+  const mockSource = await readFile(path.join(packageRoot, "tests", "desktop-ui-backend-mock.js"), "utf8");
+  const updateMock = `(() => {
+    const originalInvoke = window.__TAURI_INTERNALS__.invoke;
+    window.__uiUpdateCalls = [];
+    window.__uiUpdateRelease = null;
+    let autoUpdate = false;
+    const state = {
+      status: "up_to_date",
+      currentVersion: "0.2.0-preview.4",
+      channel: "preview",
+      autoUpdate: false,
+      lastCheckedAt: null,
+      release: null,
+      progress: { downloadedBytes: 0, totalBytes: 0, percent: 0 },
+      error: null,
+      errorStage: null,
+      verified: false,
+    };
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === "update_status") {
+        window.__uiUpdateCalls.push({ cmd, args });
+        return { ...state, release: null, progress: { ...state.progress } };
+      }
+      if (cmd === "update_set_auto_update") {
+        window.__uiUpdateCalls.push({ cmd, args });
+        await new Promise((resolve) => { window.__uiUpdateRelease = resolve; });
+        autoUpdate = Boolean(args.enabled);
+        return { ...state, autoUpdate, release: null, progress: { ...state.progress } };
+      }
+      if (cmd === "update_check") {
+        window.__uiUpdateCalls.push({ cmd, args });
+        return { ...state, autoUpdate, lastCheckedAt: "2026-12-30T15:00:00Z", release: null, progress: { ...state.progress } };
+      }
+      return originalInvoke(cmd, args);
+    };
+  })();`;
+  const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", { source: mockSource + "\n" + updateMock });
+  try {
+    visit += 1;
+    const query = `?ui-test=${visit}`;
+    runtimeErrors = [];
+    await send("Page.navigate", { url: baseUrl + query });
+    await waitFor(`location.search === ${JSON.stringify(query)} && Boolean(window.__backend) && Boolean(document.querySelector(".paper"))`, {
+      timeout: 15000,
+      label: "native-mock app mount for auto-update",
+    });
+    await waitFor(`window.__uiUpdateCalls.some((call) => call.cmd === "update_status")`, {
+      label: "native update status loaded",
+    });
+    await evaluate(`document.querySelector('.nav-item[data-view="settings"]').click()`);
+    await waitFor(`Boolean(document.querySelector(".settings-modal .settings-nav-item"))`, { label: "desktop settings modal" });
+    await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).find((el) => el.textContent.includes("更新与关于"))?.click()`);
+    await waitFor(`document.querySelector(".settings-nav-item.is-active")?.textContent?.includes("更新与关于")`, { label: "update settings tab" });
+    await waitFor(`Boolean(document.querySelector('[data-settings-panel="update"] .switch[aria-label="自动更新"]'))`, {
+      label: "auto-update switch",
+    });
+    await evaluate(`(() => {
+      window.__uiAutoUpdatePending = [];
+      const panel = document.querySelector('[data-settings-panel="update"]');
+      const snapshot = () => {
+        const target = panel.querySelector('.switch[aria-label="自动更新"]');
+        if (!target || !target.classList.contains("is-pending") || window.__uiAutoUpdatePending.length) return;
+        const ring = getComputedStyle(target, "::before");
+        window.__uiAutoUpdatePending.push({
+          busy: target.getAttribute("aria-busy"),
+          disabled: target.disabled,
+          checked: target.getAttribute("aria-checked"),
+          ringContent: ring.content,
+          ringWidth: ring.width,
+          ringAnimation: ring.animationName,
+          pendingCount: panel.querySelectorAll(".switch.is-pending").length,
+        });
+      };
+      window.__uiAutoUpdateObserver = new MutationObserver(snapshot);
+      window.__uiAutoUpdateObserver.observe(panel, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["class", "aria-busy", "disabled", "aria-checked"],
+      });
+      snapshot();
+    })()`);
+    await evaluate(`document.querySelector('[data-settings-panel="update"] .switch[aria-label="自动更新"]').click()`);
+    await waitFor(`window.__uiAutoUpdatePending.length > 0`, { label: "auto-update pending captured" });
+    const pending = await evaluate(`window.__uiAutoUpdatePending[0]`);
+    assert.equal(pending.busy, "true");
+    assert.equal(pending.disabled, true);
+    assert.equal(pending.checked, "true");
+    assert.equal(pending.ringContent, '""');
+    assert.equal(pending.ringWidth, "10px");
+    assert.equal(pending.ringAnimation, "page-spin");
+    assert.equal(pending.pendingCount, 1);
+    const callsWhilePending = await evaluate(`window.__uiUpdateCalls.map((call) => ({ cmd: call.cmd, enabled: call.args?.enabled }))`);
+    assert.deepEqual(callsWhilePending, [
+      { cmd: "update_status" },
+      { cmd: "update_set_auto_update", enabled: true },
+    ]);
+    assert.ok(
+      await evaluate(`document.querySelector('[data-settings-panel="update"] .switch[aria-label="自动更新"]').classList.contains("is-pending")`),
+      "the switch must remain pending while the native promise is unsettled",
+    );
+    await evaluate(`window.__uiUpdateRelease()`);
+    await waitFor(
+      `(() => {
+        const target = document.querySelector('[data-settings-panel="update"] .switch[aria-label="自动更新"]');
+        return target && !target.classList.contains("is-pending") && !target.disabled && target.getAttribute("aria-busy") === null;
+      })()`,
+      { label: "auto-update write settles" },
+    );
+    const settled = await evaluate(`(() => {
+      const target = document.querySelector('[data-settings-panel="update"] .switch[aria-label="自动更新"]');
+      return {
+        checked: target.getAttribute("aria-checked"),
+        busy: target.getAttribute("aria-busy"),
+        disabled: target.disabled,
+        pendingCount: document.querySelectorAll(".settings-modal .switch.is-pending").length,
+      };
+    })()`);
+    assert.deepEqual(settled, { checked: "true", busy: null, disabled: false, pendingCount: 0 });
+    await evaluate(`window.__uiAutoUpdateObserver?.disconnect(); delete window.__uiAutoUpdateObserver;`);
     await assertNoRuntimeErrors();
   } finally {
     await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });

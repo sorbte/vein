@@ -32,6 +32,8 @@ interface SettingsSelectProps {
   multiple?: boolean;
   allLabel?: string;
   emptyLabel?: string;
+  /** Values currently awaiting an asynchronous write; only those rows lock. */
+  pendingValues?: readonly string[];
   /** Optional summary for multi-select triggers; defaults to a count summary. */
   formatSummary?: (
     selectedOptions: SettingsSelectOption[],
@@ -57,6 +59,7 @@ export function SettingsSelect({
   multiple = false,
   allLabel = "全部",
   emptyLabel = "未选择",
+  pendingValues = [],
   formatSummary,
 }: SettingsSelectProps) {
   const [open, setOpen] = useState(false);
@@ -77,6 +80,7 @@ export function SettingsSelect({
   const selectedOption = options.find((option) => option.value === currentValue);
   const selectedCount = options.filter((option) => selectedValues.includes(option.value)).length;
   const selectedOptions = options.filter((option) => selectedValues.includes(option.value));
+  const pending = new Set(pendingValues);
   const summary = multiple
     ? formatSummary
       ? formatSummary(selectedOptions, options)
@@ -87,7 +91,11 @@ export function SettingsSelect({
           : `已选 ${selectedCount} 项`
     : (selectedOption?.label ?? currentValue);
   const viewportMax = typeof window === "undefined" ? 200 : Math.max(200, window.innerWidth - 16);
-  const menuWidth = Math.min(viewportMax, Math.max(200, placement.width));
+  // The trigger stays the compact 200px settings control (long summaries use
+  // ellipsis + title). Menus with right-hand hints need their own 240px floor
+  // so every hint stays readable without widening the trigger.
+  const menuMinWidth = options.some((option) => Boolean(option.hint)) ? 240 : 200;
+  const menuWidth = Math.min(viewportMax, Math.max(menuMinWidth, placement.width));
   const valueId = id.endsWith("Select") ? `${id.slice(0, -"Select".length)}Value` : `${id}Value`;
   const menuId = `${id}Menu`;
 
@@ -318,6 +326,7 @@ export function SettingsSelect({
       >
         {options.map((option) => {
           const selected = multiple ? selectedValues.includes(option.value) : option.value === currentValue;
+          const pendingOption = pending.has(option.value);
           const activeMarquee = marquee?.value === option.value ? marquee : null;
           const textStyle = activeMarquee
             ? ({
@@ -327,11 +336,13 @@ export function SettingsSelect({
             : undefined;
           return (
             <button
-              className="info-select-option"
+              className={`info-select-option${pendingOption ? " is-pending" : ""}`}
               type="button"
               role="option"
               tabIndex={-1}
               aria-selected={selected}
+              aria-busy={pendingOption || undefined}
+              disabled={pendingOption}
               data-info-select-value={option.value}
               key={option.value}
               onClick={() => choose(option)}

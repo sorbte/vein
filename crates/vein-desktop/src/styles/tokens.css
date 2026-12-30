@@ -16,6 +16,12 @@
   /* Two inks only: both are used as text/icon colors, swapping by theme. */
   --ink: #FEFFFF;
   --ink-contrast: #17181A;
+  /* Current brand artwork: blue → violet folded ribbon, sampled from the
+     supplied 2026-12 logo SVG. Used for brand marks and launch motion. */
+  --brand-blue: #2a7dfc;
+  --brand-indigo: #161c9b;
+  --brand-violet: #824efa;
+  --brand-azure: #54b0fd;
 
   /* First base — program chrome / canvas (dark #181C25). */
   --canvas: #181C25;
@@ -142,11 +148,18 @@
 
   /* Modal footer rhythm: consistent breathing room from the last form/content
      line to the action row, plus shared action-row insets and gap. */
+  --modal-inset: 24px;
+  --modal-gap: 16px;
   --modal-footer-gap: 24px;
   --modal-footer-inset-x: 24px;
   --modal-footer-inset-bottom: 16px;
   --modal-footer-scroll-inset: 8px;
   --modal-actions-gap: 8px;
+  /* Editor layout rhythm: content uses a symmetric pair (16 top/bottom,
+     32 left/right); the chrome row and reading footer pair themselves. */
+  --editor-gutter-y: 16px;
+  --editor-gutter-x: 32px;
+  --editor-chrome-pad-x: 16px;
 
   /* Shared floating-popup rhythm: AI access, More/folder/tab menus, the
      workspace filter (+ submenu) and graph options use the same outer inset,

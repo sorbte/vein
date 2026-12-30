@@ -341,3 +341,75 @@ body.launch-body {
     transform: translateX(30%);
   }
 }
+
+/* ─────────────────────────  Launch · new brand mark loading  ─────────────────────────
+   The wide folded-ribbon mark breathes in place while a soft glint runs across
+   its silhouette (clipped to the mark outline); the halo picks up the mark's
+   blue → violet gradient. Wordmark and progress copy remain steady. */
+.launch-mark-wrap {
+  width: 116px;
+  height: 98px;
+  margin-bottom: 16px;
+}
+
+.launch-mark-wrap::before {
+  inset: -24px -28px;
+  background:
+    radial-gradient(circle at 48% 44%,
+      color-mix(in srgb, var(--brand-azure) 30%, transparent) 0%,
+      color-mix(in srgb, var(--brand-blue) 18%, transparent) 34%,
+      color-mix(in srgb, var(--brand-violet) 8%, transparent) 54%,
+      transparent 72%);
+}
+
+.launch-mark {
+  width: 112px;
+  height: 94px;
+  overflow: visible;
+}
+
+.launch-logo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  transform-origin: 50% 58%;
+  filter: drop-shadow(0 7px 14px color-mix(in srgb, var(--brand-blue) 18%, transparent));
+  animation: launch-logo-breathe 2.8s ease-in-out infinite alternate;
+}
+
+.launch-logo-sheen {
+  pointer-events: none;
+}
+
+.launch-sheen-band {
+  opacity: 0;
+  transform: translateX(-380px) skewX(-20deg);
+  animation: launch-sheen 3.2s cubic-bezier(0.35, 0, 0.25, 1) infinite;
+}
+
+@keyframes launch-logo-breathe {
+  from { transform: translateY(1.5px) scale(0.985) rotate(-0.4deg); }
+  to { transform: translateY(-2px) scale(1.015) rotate(0.5deg); }
+}
+
+@keyframes launch-sheen {
+  0%, 16% { opacity: 0; transform: translateX(-380px) skewX(-20deg); }
+  24% { opacity: 0.9; }
+  58% { opacity: 0.9; transform: translateX(820px) skewX(-20deg); }
+  69%, 100% { opacity: 0; transform: translateX(900px) skewX(-20deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .launch-logo,
+  .launch-sheen-band {
+    animation: none;
+  }
+  .launch-logo {
+    filter: none;
+    transform: none;
+  }
+  .launch-sheen-band {
+    opacity: 0;
+  }
+}

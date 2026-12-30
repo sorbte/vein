@@ -26,6 +26,7 @@ import {
   type LinkRevealRequest,
 } from "../lib/backlinks";
 import {
+  DEFAULT_TOOLBAR_METRICS,
   TOOLBAR_OVERFLOW_GROUPS,
   chooseToolbarOverflow,
   outlineMarqueeTiming,
@@ -5835,7 +5836,41 @@ export function PaperEditor({
       headingPicker: headingPicker.getBoundingClientRect().width,
     };
     if (availableWidth <= 0 || widths.blockPicker <= 0 || widths.headingPicker <= 0) return;
-    const next = chooseToolbarOverflow(availableWidth, widths).overflowCount;
+    // Read the actual control metrics from the rendered toolbar instead of
+    // estimating at 28px. Icon buttons are var(--control-height) (32px at
+    // medium), so the old estimate let the overflow trigger drift under the
+    // trailing edit/read switch. Picker widths are measured from the DOM, and
+    // the remaining values follow the same computed CSS the browser uses.
+    const toolbarStyle = window.getComputedStyle(toolbar);
+    const group = toolbar.querySelector<HTMLElement>(".editor-tool-group");
+    const separator = toolbar.querySelector<HTMLElement>(".editor-tool-sep");
+    const separatorStyle = separator ? window.getComputedStyle(separator) : null;
+    const groupStyle = group ? window.getComputedStyle(group) : null;
+    const overflowButton = overflowBtnRef.current;
+    const overflowStyle = overflowButton ? window.getComputedStyle(overflowButton) : null;
+    const toolWidth =
+      parseFloat(toolbarStyle.getPropertyValue("--control-height")) ||
+      DEFAULT_TOOLBAR_METRICS.toolWidth;
+    const metrics = {
+      toolWidth,
+      groupGap:
+        parseFloat(groupStyle?.columnGap ?? "") || DEFAULT_TOOLBAR_METRICS.groupGap,
+      separatorWidth: separatorStyle
+        ? (parseFloat(separatorStyle.width) || 0) +
+          (parseFloat(separatorStyle.marginLeft) || 0) +
+          (parseFloat(separatorStyle.marginRight) || 0)
+        : DEFAULT_TOOLBAR_METRICS.separatorWidth,
+      paddingX:
+        (parseFloat(toolbarStyle.paddingLeft) || 0) +
+        (parseFloat(toolbarStyle.paddingRight) || 0),
+      overflowTriggerWidth:
+        (overflowButton ? overflowButton.getBoundingClientRect().width : 0) ||
+        toolWidth,
+      overflowTriggerMargin: overflowStyle?.marginLeft
+        ? parseFloat(overflowStyle.marginLeft) || 0
+        : DEFAULT_TOOLBAR_METRICS.overflowTriggerMargin,
+    };
+    const next = chooseToolbarOverflow(availableWidth, widths, metrics).overflowCount;
     const update = () => setOverflowCount((previous) => (previous === next ? previous : next));
     // The workspace grid animates its rail widths, so the toolbar can shrink
     // between React renders. A ResizeObserver must flush the new overflow

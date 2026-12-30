@@ -179,11 +179,11 @@ function readme({ channel, version, builtAt, sourceCommit, sourceDirty }) {
     "- 不需要时，从笔记的「⋯」菜单归档，再到「归档」中确认永久删除；删除后不会自动重建。已使用过的知识库不会被补写入门笔记。",
     "",
     "标识使用",
-    "- 客户端应用图标、窗口图标与系统托盘：白底柔光圆角托板配墨黑标志，在深浅任务栏上都清晰。",
-    "- 应用内品牌位一律使用单色标志：启动屏、组件库页眉等在浅色界面用墨黑，深色界面用纸白反白。",
-    "- 彩色定稿仅作品牌素材保留，当前不用于界面品牌位、客户端图标或系统托盘。",
-    "- 墨黑标志同时用于客户端图标（白底墨黑）、浅底单色标记与单色印刷；母版仅作精修高光渐变源素材，不用于界面标识。",
-    "- brand/ 随包提供彩色、墨黑、纸白三套 SVG、白底墨黑应用图标与精修母版。",
+    "- 客户端应用图标、窗口图标、浏览器页签图标与系统托盘：白底柔光圆角托板配彩色新标志，在深浅任务栏上都清晰。",
+    "- 应用内品牌位一律使用彩色新主标志：启动屏、组件库页眉、关于菜单与标识规范页保持原色，浅色与深色界面共用同一份彩色母版。",
+    "- 标识以蓝紫渐变的折叠带构成 V 形；不重绘、不改色、不拉伸，展示时保留约 1.20:1 的原始宽高比。",
+    "- 旧墨黑、纸白、旧彩色与精修母版文件已移除；品牌规范与使用边界见 design/vein-editor/logo/vein/README.md。",
+    "- brand/ 随包提供彩色主标志 SVG（vein-logo-color.svg）与白底圆角托板应用图标 SVG（vein-app-icon.svg）。",
     "",
   ].join("\n");
 }
@@ -244,9 +244,6 @@ const brandSource = path.join(desktopDir, "public", "brand");
 fs.mkdirSync(path.join(staging, "brand"), { recursive: true });
 for (const fileName of [
   "vein-logo-color.svg",
-  "vein-logo-black.svg",
-  "vein-logo-white.svg",
-  "vein-logo-master.svg",
   "vein-app-icon.svg",
 ]) {
   const source = path.join(brandSource, fileName);

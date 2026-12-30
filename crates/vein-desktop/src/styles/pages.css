@@ -2979,13 +2979,9 @@
   width: 200px;
 }
 
-/* A right-hand hint must not consume the whole option label. The permission
-   menu needs 223px for 「修改」 plus its full 11-character hint at the default
-   scale; widen trigger and listbox together, while long labels still ellipsize
-   because their flex item remains shrinkable. */
-.settings-card .settings-select:has(.info-select-option-hint) {
-  width: 240px;
-}
+/* The trigger stays on the standard 200px settings-control width, so long
+   permission summaries ellipsize inside the trigger. With-hint listboxes may
+   expand independently in SettingsSelect to keep their hints readable. */
 
 .settings-card .settings-select .info-select-trigger {
   padding: 0 10px;
@@ -4791,4 +4787,85 @@
 
 .key-file-input {
   display: none;
+}
+
+/* ─────────────────────────  Dialog spacing normalization  ─────────────────────────
+   Every settings-level modal keeps one 24px safe area on all four sides.
+   Its internal rhythm pairs 16px stacks: header → content → secondary
+   dialogs share the same optical left edge and control height, while the
+   scrollable settings pane starts and ends on that safe area. */
+.settings-modal {
+  padding: var(--modal-inset);
+  gap: var(--modal-gap);
+}
+
+.settings-modal-head {
+  height: var(--control-height);
+  padding: 0;
+  align-items: center;
+  gap: var(--modal-gap);
+}
+
+.settings-modal-head-actions {
+  padding-top: 0;
+}
+
+.settings-shell {
+  padding: 0;
+  gap: 24px;
+}
+
+.settings-nav {
+  padding-top: 0;
+}
+
+.settings-modal .settings-content {
+  padding: 0;
+}
+
+.settings-panel-head {
+  min-height: 40px;
+  margin: 0 0 var(--modal-gap);
+  align-items: center;
+}
+
+.settings-panel > .settings-panel-title {
+  margin: 0 0 var(--modal-gap);
+}
+
+.settings-section-label {
+  margin: var(--modal-gap) 0 8px;
+}
+
+.settings-panel-head + .settings-section-label,
+.settings-panel-head + .settings-inline-notice + .settings-section-label {
+  margin-top: 0;
+}
+
+.settings-footnote {
+  margin: var(--modal-gap) 0 0;
+}
+
+.settings-sub-modal {
+  padding: var(--modal-inset);
+  gap: var(--modal-gap);
+}
+
+.settings-sub-modal .sub-modal-head {
+  padding: 0;
+  gap: var(--modal-gap);
+}
+
+.settings-sub-modal .sub-modal-body {
+  padding: 0;
+  gap: var(--modal-gap);
+}
+
+.settings-sub-modal .vault-location-body {
+  gap: var(--modal-gap);
+  padding-top: 0;
+}
+
+.settings-sub-modal .sub-modal-actions {
+  padding: 0;
 }

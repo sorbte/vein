@@ -33,8 +33,6 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write as _;
 use std::path::PathBuf;
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -143,7 +141,7 @@ fn sample_os() -> OsMetrics {
 #[cfg(target_os = "macos")]
 fn sample_os() -> OsMetrics {
     let pid = std::process::id().to_string();
-    let rss_bytes = Command::new("ps")
+    let rss_bytes = std::process::Command::new("ps")
         .args(["-o", "rss=", "-p", &pid])
         .output()
         .ok()
@@ -154,7 +152,7 @@ fn sample_os() -> OsMetrics {
                 .ok()
         })
         .map(|kb| kb * 1024);
-    let threads = Command::new("ps")
+    let threads = std::process::Command::new("ps")
         .args(["-M", "-p", &pid])
         .output()
         .ok()
@@ -184,7 +182,7 @@ fn sample_os() -> OsMetrics {
         "$p = Get-Process -Id {}; Write-Output ('{{0}} {{1}} {{2}}' -f $p.WorkingSet64, $p.Threads.Count, $p.HandleCount)",
         std::process::id()
     );
-    let output = Command::new("powershell")
+    let output = std::process::Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .output()
         .ok()

@@ -29,13 +29,13 @@ export const nativeUpdaterApi: UpdaterApi = {
 /* Browser-only preview backend. The packaged desktop app always uses the
    native Rust updater above; this keeps the static frontend demo interactive
    without ever contacting the network or touching files. */
-const DEMO_VERSION = "0.2.0-preview.9";
-const DEMO_NEXT_VERSION = "0.2.0-preview.10";
+const DEMO_VERSION = "0.2.0-preview.10";
+const DEMO_NEXT_VERSION = "0.2.0-preview.11";
 const DEMO_TOTAL_BYTES = 60_817_408;
 const DEMO_RELEASE_NOTES = [
-  "关于知脉与巡检详情的弹窗头部统一：去掉小字眉题，使用与通知一致的标题和右上角关闭按钮；关于知脉改为居中字标、简介与版本/GitHub 信息卡，仍不显示 logo。",
-  "通知中心移除右上角三点菜单，操作改为无图标的「全部删除」与「全部已读」；全部删除会同时清除已读和未读通知并显示“还没有通知”空态。",
-  "删除全部通知会持久化并保留巡检去重与最近巡检记录，不会让旧问题重新提醒；本次还补齐了历史通知兜底态的设计说明。",
+  "全部弹窗统一四边 24px 安全区：标题、表单与信息卡、关闭按钮及底部操作组都落在同一内边界，不再混用 16/18/20/22px 局部边距。",
+  "「笔记信息」表单顶部与底部留白修正为 24px，字段左右与「保存信息」按钮到底边、右边均为 24px；「关于知脉」信息卡左右与底部同步为 24px。",
+  "本次仅修正样式与布局，不改内部间距、文案、交互、数据或后端行为；相关几何断言已补进现有 UI 回归。",
 ];
 
 function demoInitialState(): UpdateStateDto {
@@ -88,7 +88,7 @@ const demoUpdaterApi: UpdaterApi = {
       tag: `v${DEMO_NEXT_VERSION}`,
       publishedAt: "2026-12-30",
       notes: [...DEMO_RELEASE_NOTES],
-      assetName: "vein-0.2.0-preview.10-windows-x64-setup.exe",
+      assetName: "vein-0.2.0-preview.11-windows-x64-setup.exe",
       assetSize: DEMO_TOTAL_BYTES,
     };
     return demoSnapshot();

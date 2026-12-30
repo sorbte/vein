@@ -546,7 +546,10 @@ export const sanitizeInlineHtml = (html: string): string => {
     const tag = el.tagName;
     if (tag === "BR") return document.createElement("br");
     if (tag === "A") {
-      const label = (el.textContent || el.getAttribute("data-link") || "").trim();
+      // Splitting a rich-text range at a link boundary can clone an empty
+      // anchor shell. Its data-link may be an internal id:<ULID>; never turn
+      // that into visible link text. Real labelled links remain unchanged.
+      const label = (el.textContent || "").trim();
       if (!label) return null;
       const link = document.createElement("a");
       link.className = "wikilink";

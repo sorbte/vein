@@ -4052,6 +4052,78 @@ test("wikilinks and inline encryption use the token colors, no underline, and ta
   await assertNoRuntimeErrors();
 });
 
+test("Enter inside a task wikilink keeps the link in the original item and leaves the next item empty", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await evaluate(`(() => {
+    const task = document.querySelector("#blocks .task-list .task-text");
+    if (!task) throw new Error("missing task item");
+    task.focus();
+    const range = document.createRange();
+    range.selectNodeContents(task);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await send("Input.insertText", { text: " [[" });
+  await waitFor(`Boolean(document.getElementById("wikiLinkMenu"))`, { label: "task wikilink completion menu" });
+  await keydown(null, "Enter");
+  await waitFor(`Boolean(document.querySelector("#blocks .task-list .task-text a.wikilink"))`, {
+    label: "task wikilink inserted",
+  });
+  // Native notes use a stable id target; reproduce that exact data-link while
+  // keeping the visible title, then put the caret inside the link at its end.
+  const linked = await evaluate(`(() => {
+    const task = document.querySelector("#blocks .task-list .task-text");
+    const anchor = task.querySelector("a.wikilink");
+    anchor.dataset.link = "id:01MB161NNTAT6X5NQHW8S7CXP9";
+    anchor.textContent = "未命名笔记";
+    task.focus();
+    const range = document.createRange();
+    range.setStart(anchor, anchor.childNodes.length);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return {
+      count: document.querySelectorAll("#blocks .task-list .task-text").length,
+      anchorCount: task.querySelectorAll("a.wikilink").length,
+      startIsLink: range.startContainer === anchor,
+    };
+  })()`);
+  assert.deepEqual(linked, { count: 3, anchorCount: 1, startIsLink: true });
+
+  await keydown("#blocks .task-list .task-text", "Enter");
+  await waitFor(`document.querySelectorAll("#blocks .task-list .task-text").length === 4`, {
+    label: "task split after linked text",
+  });
+  await sleep(180);
+  const split = await evaluate(`(() => {
+    const tasks = [...document.querySelectorAll("#blocks .task-list .task-text")];
+    return tasks.map((task) => ({
+      html: task.innerHTML,
+      text: task.textContent ?? "",
+      linkCount: task.querySelectorAll("a.wikilink").length,
+      linkLabel: task.querySelector("a.wikilink")?.textContent ?? "",
+      linkTarget: task.querySelector("a.wikilink")?.dataset.link ?? "",
+    }));
+  })()`);
+  assert.equal(split.length, 4);
+  assert.equal(split[0].linkCount, 1);
+  assert.equal(split[0].linkLabel, "未命名笔记");
+  assert.equal(split[0].linkTarget, "id:01MB161NNTAT6X5NQHW8S7CXP9");
+  assert.ok(split[0].text.includes("未命名笔记"));
+  assert.equal(split[1].html, "<br>");
+  assert.equal(split[1].text, "");
+  assert.equal(split[1].linkCount, 0);
+  assert.ok(split[2].text.includes("未完成的待办项"));
+  assert.ok(split[3].text.includes("第三条待办"));
+  assert.equal(split.some((task) => task.text.includes("id:01MB161NNTAT6X5NQHW8S7CXP9")), false);
+  assert.equal(split[1].html.includes("wikilink"), false);
+  await assertNoRuntimeErrors();
+});
+
 test("note-info selects portal to body, right-align the check, and settings match the design", async () => {
   const DESIGN_HINT = "四项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选「加密」后，AI 才能使用加密内容。";
   await gotoFresh();

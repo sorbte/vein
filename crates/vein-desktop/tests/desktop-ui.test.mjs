@@ -4052,6 +4052,429 @@ test("wikilinks and inline encryption use the token colors, no underline, and ta
   await assertNoRuntimeErrors();
 });
 
+test("Chinese IME composition at wikilink and encrypted field tails stays outside the labels", async () => {
+  await gotoFresh();
+  await enterEdit();
+  const payload = Buffer.from(
+    '{"v":1,"id":"sec_ime_tail_ui","alg":"chacha20-poly1305","nonce":"bm9uY2U","ciphertext":"Y2lwaGVy"}',
+  ).toString("base64url");
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .doc-lede");
+    const field = document.createElement("span");
+    field.className = "vein-secret-field";
+    field.dataset.secret = ${JSON.stringify(payload)};
+    const mark = document.createElement("span");
+    mark.className = "vein-secret-mark";
+    mark.setAttribute("aria-hidden", "true");
+    mark.setAttribute("contenteditable", "false");
+    const label = document.createElement("span");
+    label.className = "vein-secret-label";
+    label.textContent = "敏感字段";
+    field.append(mark, label);
+    editor.textContent = "前文 ";
+    editor.append(field, document.createTextNode(" 后文"));
+    editor.focus();
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await waitFor(`Boolean(document.querySelector("#blocks .vein-secret-field .vein-secret-label"))`, {
+    label: "IME tail test secret field",
+  });
+
+  const ime = async (text) => {
+    await send("Input.imeSetComposition", {
+      text,
+      selectionStart: text.length,
+      selectionEnd: text.length,
+    });
+    await sleep(110);
+  };
+  const commit = async (text) => {
+    await send("Input.insertText", { text });
+    await sleep(150);
+  };
+  const readLink = () =>
+    evaluate(`(() => {
+      const link = document.querySelector("#blocks a.wikilink");
+      const selection = window.getSelection();
+      return {
+        label: link?.textContent,
+        target: link?.dataset.link,
+        next: link?.nextSibling?.nodeType === Node.TEXT_NODE ? link.nextSibling.nodeValue : null,
+        parent: link?.closest('[contenteditable="true"]')?.textContent,
+        selectionInLink: Boolean(selection?.anchorNode?.parentElement?.closest?.("a.wikilink")),
+      };
+    })()`);
+  const readField = () =>
+    evaluate(`(() => {
+      const field = document.querySelector("#blocks .vein-secret-field");
+      const selection = window.getSelection();
+      return {
+        label: field?.querySelector(".vein-secret-label")?.textContent,
+        secret: field?.dataset.secret,
+        next: field?.nextSibling?.nodeType === Node.TEXT_NODE ? field.nextSibling.nodeValue : null,
+        parent: field?.parentElement?.textContent,
+        selectionInField: Boolean(selection?.anchorNode?.parentElement?.closest?.(".vein-secret-field")),
+      };
+    })()`);
+
+  // Link label tail: preedit, committed Chinese, and a full-width comma must all
+  // stay after the anchor, not enlarge the link text.
+  await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    const editor = link.closest('[contenteditable="true"]');
+    const text = link.firstChild;
+    const range = document.createRange();
+    range.setStart(text, text.nodeValue.length);
+    range.collapse(true);
+    editor.focus();
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await ime("zhong");
+  const linkComposing = await readLink();
+  assert.equal(linkComposing.label, LINK_TEXT, "link text must not absorb IME preedit");
+  assert.equal(linkComposing.next?.replaceAll("\u200b", ""), "zhong");
+  assert.equal(linkComposing.selectionInLink, false, "preedit caret must sit outside the link");
+  await commit("中");
+  await ime("wen");
+  await commit("文");
+  await ime("，");
+  await commit("，");
+  const linkAfterTail = await readLink();
+  assert.equal(linkAfterTail.label, LINK_TEXT);
+  assert.equal(linkAfterTail.target, LINK_TEXT);
+  assert.equal(linkAfterTail.next, "中文，");
+  assert.ok(linkAfterTail.parent?.includes(`${LINK_TEXT}中文， 与普通文本。`), linkAfterTail.parent);
+  assert.equal(linkAfterTail.parent?.includes("\u200b"), false, "zero-width caret anchor must not persist");
+
+  // The parent boundary immediately after the link has the same Chromium
+  // boundary fallback and must escape too.
+  await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    const parent = link.parentNode;
+    const range = document.createRange();
+    range.setStart(parent, Array.prototype.indexOf.call(parent.childNodes, link) + 1);
+    range.collapse(true);
+    link.closest('[contenteditable="true"]').focus();
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await ime("hao");
+  await commit("好");
+  const linkAfterBoundary = await readLink();
+  assert.equal(linkAfterBoundary.label, LINK_TEXT);
+  assert.ok(linkAfterBoundary.parent?.includes(`${LINK_TEXT}好中文， 与普通文本。`), linkAfterBoundary.parent);
+
+  // A caret at offset 0 of the following text node is the same Chromium
+  // boundary and must escape instead of composing inside the link.
+  await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    const next = link.nextSibling;
+    if (!next || next.nodeType !== Node.TEXT_NODE) throw new Error("missing text node after link");
+    const range = document.createRange();
+    range.setStart(next, 0);
+    range.collapse(true);
+    link.closest('[contenteditable="true"]').focus();
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await ime("qian");
+  const linkComposingAtNextText = await readLink();
+  assert.equal(linkComposingAtNextText.label, LINK_TEXT, "text-node boundary must not absorb preedit");
+  assert.equal(linkComposingAtNextText.next?.replaceAll("\u200b", ""), "qian");
+  assert.equal(linkComposingAtNextText.selectionInLink, false);
+  await commit("前");
+  const linkAfterNextText = await readLink();
+  assert.equal(linkAfterNextText.label, LINK_TEXT);
+  assert.ok(linkAfterNextText.parent?.includes(`${LINK_TEXT}前好中文， 与普通文本。`), linkAfterNextText.parent);
+
+  // Encrypted field label tail: the same Chinese IME sequence must land after
+  // the field, leaving its display label and payload intact.
+  await evaluate(`(() => {
+    const field = document.querySelector("#blocks .vein-secret-field");
+    const label = field.querySelector(".vein-secret-label");
+    const text = label.firstChild;
+    const range = document.createRange();
+    range.setStart(text, text.nodeValue.length);
+    range.collapse(true);
+    document.querySelector("#blocks .doc-lede").focus();
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await ime("ni");
+  const fieldComposing = await readField();
+  assert.equal(fieldComposing.label, "敏感字段", "encrypted label must not absorb IME preedit");
+  assert.equal(fieldComposing.secret, payload, "encrypted payload must stay attached to the field");
+  assert.equal(fieldComposing.next?.replaceAll("\u200b", ""), "ni");
+  assert.equal(fieldComposing.selectionInField, false, "preedit caret must sit outside the field");
+  await commit("你");
+  await ime("hao");
+  await commit("好");
+  await ime("，");
+  await commit("，");
+  await ime("shi");
+  await commit("世");
+  await ime("jie");
+  await commit("界");
+  const fieldAfterTail = await readField();
+  assert.equal(fieldAfterTail.label, "敏感字段");
+  assert.equal(fieldAfterTail.secret, payload);
+  assert.equal(fieldAfterTail.next, "你好，世界");
+  assert.ok(fieldAfterTail.parent?.includes("前文 敏感字段你好，世界 后文"), fieldAfterTail.parent);
+  assert.equal(fieldAfterTail.parent?.includes("\u200b"), false, "zero-width caret anchor must not persist");
+
+  // Parent boundary immediately after the field.
+  await evaluate(`(() => {
+    const field = document.querySelector("#blocks .vein-secret-field");
+    const parent = field.parentNode;
+    const range = document.createRange();
+    range.setStart(parent, Array.prototype.indexOf.call(parent.childNodes, field) + 1);
+    range.collapse(true);
+    document.querySelector("#blocks .doc-lede").focus();
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await ime("xia");
+  await commit("下");
+  const fieldAfterBoundary = await readField();
+  assert.equal(fieldAfterBoundary.label, "敏感字段");
+  assert.equal(fieldAfterBoundary.secret, payload);
+  assert.ok(fieldAfterBoundary.parent?.includes("敏感字段下你好，世界 后文"), fieldAfterBoundary.parent);
+
+  // Text-node offset 0 immediately after the encrypted field.
+  await evaluate(`(() => {
+    const field = document.querySelector("#blocks .vein-secret-field");
+    const next = field.nextSibling;
+    if (!next || next.nodeType !== Node.TEXT_NODE) throw new Error("missing text node after field");
+    const range = document.createRange();
+    range.setStart(next, 0);
+    range.collapse(true);
+    document.querySelector("#blocks .doc-lede").focus();
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await ime("qian");
+  const fieldComposingAtNextText = await readField();
+  assert.equal(fieldComposingAtNextText.label, "敏感字段", "field text-node boundary must not absorb preedit");
+  assert.equal(fieldComposingAtNextText.secret, payload);
+  assert.equal(fieldComposingAtNextText.next?.replaceAll("\u200b", ""), "qian");
+  assert.equal(fieldComposingAtNextText.selectionInField, false);
+  await commit("前");
+  const fieldAfterNextText = await readField();
+  assert.equal(fieldAfterNextText.label, "敏感字段");
+  assert.equal(fieldAfterNextText.secret, payload);
+  assert.ok(fieldAfterNextText.parent?.includes("敏感字段前下你好，世界 后文"), fieldAfterNextText.parent);
+
+  // Mid-label composition still edits the label inline for both element types.
+  await evaluate(`(() => {
+    const field = document.querySelector("#blocks .vein-secret-field");
+    const label = field.querySelector(".vein-secret-label");
+    const text = label.firstChild;
+    const range = document.createRange();
+    range.setStart(text, 2);
+    range.collapse(true);
+    document.querySelector("#blocks .doc-lede").focus();
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await ime("hao");
+  await commit("好");
+  assert.equal((await readField()).label, "敏感好字段");
+
+  // Task and list items share the same trailing-inline composition path; their
+  // input handlers must not strip the temporary anchor or record preedit history.
+  await evaluate(`(() => {
+    const task = document.querySelector("#blocks .task-list .task-text");
+    if (!task) throw new Error("missing task fixture");
+    task.innerHTML = '待办尾部 <a class="wikilink" data-link="id:01MB161NNTAT6X5NQHW8S7CXP9">任务链接</a> 后文';
+    task.focus();
+    task.dispatchEvent(new Event("input", { bubbles: true }));
+    const link = task.querySelector("a.wikilink");
+    const text = link.firstChild;
+    const range = document.createRange();
+    range.setStart(text, text.nodeValue.length);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await ime("zhong");
+  const taskComposing = await evaluate(`(() => {
+    const task = document.querySelector("#blocks .task-list .task-text");
+    const link = task?.querySelector("a.wikilink");
+    const selection = window.getSelection();
+    return {
+      label: link?.textContent,
+      next: link?.nextSibling?.nodeType === Node.TEXT_NODE ? link.nextSibling.nodeValue : null,
+      selectionInLink: Boolean(selection?.anchorNode?.parentElement?.closest?.("a.wikilink")),
+    };
+  })()`);
+  assert.equal(taskComposing.label, "任务链接");
+  assert.equal(taskComposing.next?.replaceAll("\u200b", ""), "zhong");
+  assert.equal(taskComposing.selectionInLink, false);
+  await commit("中");
+  const taskAfter = await evaluate(`(() => {
+    const task = document.querySelector("#blocks .task-list .task-text");
+    const link = task?.querySelector("a.wikilink");
+    return link?.textContent === "任务链接" && link.nextSibling?.nodeValue === "中";
+  })()`);
+  assert.equal(taskAfter, true, "task link tail composition must stay outside the link");
+
+  await evaluate(`(() => {
+    const item = document.querySelector("#blocks .block-list-item");
+    if (!item) throw new Error("missing list fixture");
+    item.innerHTML = '列表尾部 <a class="wikilink" data-link="id:01MB161NNTAT6X5NQHW8S7CXP9">列表链接</a> 后文';
+    item.focus();
+    item.dispatchEvent(new Event("input", { bubbles: true }));
+    const link = item.querySelector("a.wikilink");
+    const text = link.firstChild;
+    const range = document.createRange();
+    range.setStart(text, text.nodeValue.length);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await ime("wen");
+  const listComposing = await evaluate(`(() => {
+    const item = document.querySelector("#blocks .block-list-item");
+    const link = item?.querySelector("a.wikilink");
+    const selection = window.getSelection();
+    return {
+      label: link?.textContent,
+      next: link?.nextSibling?.nodeType === Node.TEXT_NODE ? link.nextSibling.nodeValue : null,
+      selectionInLink: Boolean(selection?.anchorNode?.parentElement?.closest?.("a.wikilink")),
+    };
+  })()`);
+  assert.equal(listComposing.label, "列表链接");
+  assert.equal(listComposing.next?.replaceAll("\u200b", ""), "wen");
+  assert.equal(listComposing.selectionInLink, false);
+  await commit("文");
+  const listAfter = await evaluate(`(() => {
+    const item = document.querySelector("#blocks .block-list-item");
+    const link = item?.querySelector("a.wikilink");
+    return link?.textContent === "列表链接" && link.nextSibling?.nodeValue === "文";
+  })()`);
+  assert.equal(listAfter, true, "list link tail composition must stay outside the link");
+
+  await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    const text = link.firstChild;
+    const range = document.createRange();
+    range.setStart(text, 2);
+    range.collapse(true);
+    link.closest('[contenteditable="true"]').focus();
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await ime("hao");
+  await commit("好");
+  const linkMiddle = await readLink();
+  assert.equal(linkMiddle.label, "可信好，才值得被检索");
+  assert.equal(linkMiddle.target, LINK_TEXT);
+
+  // A wrapped inline label followed by text at offset 0 must still resolve the
+  // real trailing link inside the wrapper.
+  await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    const parent = link.parentNode;
+    const strong = document.createElement("strong");
+    parent.insertBefore(strong, link);
+    strong.appendChild(link);
+    link.closest('[contenteditable="true"]').dispatchEvent(new Event("input", { bubbles: true }));
+    const next = strong.nextSibling;
+    if (!next || next.nodeType !== Node.TEXT_NODE) throw new Error("missing text node after wrapped link");
+    const range = document.createRange();
+    range.setStart(next, 0);
+    range.collapse(true);
+    link.closest('[contenteditable="true"]').focus();
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await ime("wai");
+  const wrappedComposing = await readLink();
+  assert.equal(wrappedComposing.label, "可信好，才值得被检索");
+  await commit("外");
+  const wrappedAfter = await readLink();
+  assert.equal(wrappedAfter.label, "可信好，才值得被检索");
+  assert.ok(wrappedAfter.parent?.includes("可信好，才值得被检索外前好中文，"), wrappedAfter.parent);
+  await assertNoRuntimeErrors();
+});
+
+test("delayed Chinese IME composition records one edit and undo keeps the direct input before it", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    const text = link.firstChild;
+    const range = document.createRange();
+    range.setStart(text, text.nodeValue.length);
+    range.collapse(true);
+    link.closest('[contenteditable="true"]').focus();
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  // Direct input is still inside its 750 ms history grouping window when the
+  // Chinese composition begins. Pausing over the group timer must not promote
+  // the pinyin preedit into an undo snapshot.
+  await send("Input.insertText", { text: "X" });
+  await sleep(80);
+  await send("Input.imeSetComposition", {
+    text: "zhong",
+    selectionStart: 5,
+    selectionEnd: 5,
+  });
+  await sleep(950);
+  const composing = await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    return {
+      label: link?.textContent,
+      parent: link?.closest('[contenteditable="true"]')?.textContent,
+    };
+  })()`);
+  assert.equal(composing.label, LINK_TEXT);
+  assert.ok(composing.parent?.includes(`${LINK_TEXT}Xzhong 与普通文本。`), composing.parent);
+  await send("Input.insertText", { text: "中" });
+  await sleep(160);
+  const committed = await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    return {
+      label: link?.textContent,
+      parent: link?.closest('[contenteditable="true"]')?.textContent,
+    };
+  })()`);
+  assert.equal(committed.label, LINK_TEXT);
+  assert.ok(committed.parent?.includes(`${LINK_TEXT}X中 与普通文本。`), committed.parent);
+
+  await keydown(null, "z", { code: "KeyZ", ctrlKey: true });
+  await waitFor(
+    `document.querySelector("#blocks a.wikilink")?.closest('[contenteditable="true"]')?.textContent?.includes(${JSON.stringify(`${LINK_TEXT}X 与普通文本。`)})`,
+    { label: "undo removes only the Chinese composition" },
+  );
+  const undone = await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    return {
+      label: link?.textContent,
+      parent: link?.closest('[contenteditable="true"]')?.textContent,
+    };
+  })()`);
+  assert.equal(undone.label, LINK_TEXT);
+  assert.ok(undone.parent?.includes(`${LINK_TEXT}X 与普通文本。`), undone.parent);
+  assert.equal(undone.parent?.includes("zhong"), false, "undo must not reveal the pinyin preedit");
+  assert.equal(undone.parent?.includes(`${LINK_TEXT}X中`), false);
+  await assertNoRuntimeErrors();
+});
+
 test("Enter inside a task wikilink keeps the link in the original item and leaves the next item empty", async () => {
   await gotoFresh();
   await enterEdit();

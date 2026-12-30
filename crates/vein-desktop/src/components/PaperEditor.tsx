@@ -865,6 +865,63 @@ function canonicalizeInlineEditingDom(editor: HTMLElement): void {
   }
 }
 
+/**
+ * Remove the temporary zero-width caret anchor used to start an IME composition
+ * after a trailing inline element. Keep the visible caret on the committed text
+ * (or at the former anchor position when the composition was cancelled).
+ */
+function cleanupCompositionCaretAnchor(anchor: Text): void {
+  if (!anchor.isConnected) return;
+  const value = anchor.data;
+  if (!value.includes(ZERO_WIDTH)) return;
+  const selection = window.getSelection();
+  const saved = selection && selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : null;
+  const startWasAnchor = Boolean(saved && saved.startContainer === anchor);
+  const endWasAnchor = Boolean(saved && saved.endContainer === anchor);
+  const removedBefore = (offset: number) => value.slice(0, offset).split(ZERO_WIDTH).length - 1;
+  const startOffset = saved
+    ? Math.max(0, saved.startOffset - (startWasAnchor ? removedBefore(saved.startOffset) : 0))
+    : 0;
+  const endOffset = saved
+    ? Math.max(0, saved.endOffset - (endWasAnchor ? removedBefore(saved.endOffset) : 0))
+    : 0;
+  const clamp = (node: Node, offset: number) =>
+    Math.min(offset, node.nodeType === Node.TEXT_NODE ? (node as Text).data.length : node.childNodes.length);
+  const cleaned = value.replaceAll(ZERO_WIDTH, "");
+  if (cleaned.length > 0) {
+    anchor.data = cleaned;
+    if (selection && saved && (startWasAnchor || endWasAnchor)) {
+      const next = document.createRange();
+      const startNode = startWasAnchor ? anchor : saved.startContainer;
+      const endNode = endWasAnchor ? anchor : saved.endContainer;
+      try {
+        next.setStart(startNode, clamp(startNode, startOffset));
+        next.setEnd(endNode, clamp(endNode, endOffset));
+        selectRange(next);
+      } catch {
+        // Detached or non-editable selection: leave the cleaned text untouched.
+      }
+    }
+    return;
+  }
+  const parent = anchor.parentNode;
+  if (!parent) return;
+  const index = Array.prototype.indexOf.call(parent.childNodes, anchor);
+  anchor.remove();
+  if (selection && saved && (startWasAnchor || endWasAnchor)) {
+    const next = document.createRange();
+    const startNode = startWasAnchor ? parent : saved.startContainer;
+    const endNode = endWasAnchor ? parent : saved.endContainer;
+    try {
+      next.setStart(startNode, startWasAnchor ? index : clamp(startNode, startOffset));
+      next.setEnd(endNode, endWasAnchor ? index : clamp(endNode, endOffset));
+      selectRange(next);
+    } catch {
+      // The anchor was cancelled before commit; don't invent a selection.
+    }
+  }
+}
+
 /** Clipboard text for a range crossing editable hosts (kept Markdown-friendly). */
 function rangeClipboardText(root: HTMLElement, range: Range): string {
   const lines: string[] = [];
@@ -1311,6 +1368,11 @@ export function PaperEditor({
   // second consecutive Enter can split in the middle of a paragraph, not only
   // at its trailing empty line. Any typing, caret move or other key clears it.
   const softEnterChainRef = useRef<SoftEnterChain | null>(null);
+  // IME preedit needs a temporary zero-width caret anchor after a trailing
+  // inline element. Leave it untouched until compositionend so Chromium can
+  // replace the preedit normally.
+  const compositionActiveRef = useRef(false);
+  const compositionCaretAnchorRef = useRef<Text | null>(null);
   const historyRef = useRef<HistoryState>({
     past: [],
     future: [],
@@ -2265,6 +2327,39 @@ export function PaperEditor({
     );
   }
 
+  /**
+   * Detect a link/secret field that ends exactly at a collapsed caret boundary
+   * even when the selection sits at offset 0 of the following text node, or
+   * inside an inline wrapper after the field. Chromium resolves those positions
+   * back to the preceding inline element for IME composition.
+   */
+  function precedingInlineAtBoundary(
+    container: Node,
+    offset: number,
+    editable: HTMLElement,
+    selector: string,
+  ): HTMLElement | null {
+    const lastInlineIn = (node: Node | null): HTMLElement | null => {
+      if (!node || node.nodeType !== Node.ELEMENT_NODE) return null;
+      const element = node as Element;
+      if (element.matches(selector) && editable.contains(element)) return element as HTMLElement;
+      if (!INLINE_BOUNDARY_TAGS.has(element.tagName)) return null;
+      return lastInlineIn(element.lastChild);
+    };
+    if (container.nodeType === Node.ELEMENT_NODE && offset > 0) {
+      return lastInlineIn(container.childNodes[offset - 1] ?? null);
+    }
+    if (offset > 0) return null;
+    let current: Node | null = container;
+    while (current && current !== editable) {
+      const previous = current.previousSibling;
+      if (previous) return lastInlineIn(previous);
+      if (current.parentNode === editable) break;
+      current = current.parentNode;
+    }
+    return null;
+  }
+
   function trailingInlineElementAtCaret(): HTMLElement | null {
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) return null;
@@ -2273,24 +2368,22 @@ export function PaperEditor({
     const node = range.startContainer;
     const editable = closestEditable(node);
     if (!editable || !editable.closest("#blocks") || !editable.isContentEditable) return null;
-    if (node.nodeType === Node.ELEMENT_NODE) {
-      const previous = node.childNodes[range.startOffset - 1];
-      if (
-        previous instanceof Element &&
-        (previous.matches("a.wikilink") || previous.matches(`.${SECRET_FIELD_CLASS}`)) &&
-        editable.contains(previous)
-      ) {
-        return previous as HTMLElement;
-      }
-    }
+    const boundaryInline = precedingInlineAtBoundary(
+      node,
+      range.startOffset,
+      editable,
+      `a.wikilink, .${SECRET_FIELD_CLASS}`,
+    );
+    if (boundaryInline) return boundaryInline;
     const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
     const inline = element?.closest<HTMLElement>(`a.wikilink, .${SECRET_FIELD_CLASS}`) ?? null;
     if (!inline || !editable.contains(inline)) return null;
     if (inline.matches(`.${SECRET_FIELD_CLASS}`)) {
       const label = inline.querySelector<HTMLElement>(`.${SECRET_LABEL_CLASS}`);
       // An empty encrypted label has no tail to escape: clicking its visible
-      // placeholder is the documented way to type a new outer label.
-      if (label && secretLabelElementText(label) === "") return null;
+      // placeholder is the documented way to type a new outer label. A caret
+      // after the field itself was already handled as a boundary above.
+      if (label && secretLabelElementText(label) === "" && inline.contains(node)) return null;
     }
     const tail = document.createRange();
     try {
@@ -2303,7 +2396,7 @@ export function PaperEditor({
   }
 
   function handleTrailingInlineBeforeInput(event: InputEvent): void {
-    if (event.defaultPrevented || event.isComposing) return;
+    if (event.defaultPrevented) return;
     if (event.inputType !== "insertText" && event.inputType !== "insertReplacementText") return;
     if (typeof event.data !== "string" || !event.data) return;
     const inline = trailingInlineElementAtCaret();
@@ -2330,6 +2423,50 @@ export function PaperEditor({
     );
   }
 
+  /**
+   * A caret at offset 0 of the text node right after a link/secret field is
+   * still treated as the inline tail by Chromium's IME. Move the composition
+   * target into a real text node beyond a disposable zero-width caret anchor
+   * before the IME starts, so preedit and committed text stay outside the tag.
+   */
+  function escapeTrailingInlineForComposition(): void {
+    const inline = trailingInlineElementAtCaret();
+    if (!inline || !inline.parentNode) return;
+    const editable = closestEditable(inline);
+    if (!editable || !editable.isContentEditable) return;
+    const range = currentRange();
+    if (!range || !range.collapsed || !editable.contains(range.commonAncestorContainer)) return;
+    const insideInline = inline === range.startContainer || inline.contains(range.startContainer);
+    editable.focus({ preventScroll: true });
+    selectRange(range);
+    const anchor = document.createTextNode(ZERO_WIDTH);
+    if (insideInline) {
+      inline.parentNode.insertBefore(anchor, inline.nextSibling);
+    } else if (range.startContainer.nodeType === Node.TEXT_NODE) {
+      const text = range.startContainer as Text;
+      const offset = Math.max(0, Math.min(range.startOffset, text.data.length));
+      if (offset >= text.data.length) {
+        text.parentNode?.insertBefore(anchor, text.nextSibling);
+      } else if (offset === 0) {
+        text.parentNode?.insertBefore(anchor, text);
+      } else {
+        const rest = text.splitText(offset);
+        rest.parentNode?.insertBefore(anchor, rest);
+      }
+    } else if (range.startContainer.nodeType === Node.ELEMENT_NODE) {
+      const container = range.startContainer as Element;
+      container.insertBefore(anchor, container.childNodes[range.startOffset] ?? null);
+    }
+    if (!anchor.isConnected) {
+      inline.parentNode.insertBefore(anchor, inline.nextSibling);
+    }
+    const caret = document.createRange();
+    caret.setStart(anchor, 1);
+    caret.collapse(true);
+    selectRange(caret);
+    compositionCaretAnchorRef.current = anchor;
+  }
+
   function handleInlineInput(blockId: string, raw: string): void {
     softEnterChainRef.current = null;
     const block = noteRef.current.blocks.find((entry) => entry.id === blockId);
@@ -2343,13 +2480,18 @@ export function PaperEditor({
       const editor = editorForBlockId(blockId);
       if (editor) {
         enforceSecretLabelLimits(editor);
-        canonicalizeInlineEditingDom(editor);
+        // Rewriting the live DOM while an IME is composing (especially removing
+        // its zero-width anchor) makes Chromium lose the preedit range and insert
+        // the commit at the wrong offset. Defer that cleanup to compositionend.
+        if (!compositionActiveRef.current) canonicalizeInlineEditingDom(editor);
       }
       const html = cleanInlineHtml(editor?.innerHTML ?? raw);
       onUpdateInlineHtml(blockId, html);
       syncInlineCompletionMenus(editor, blockId);
     }
-    recordEdit();
+    // An IME composition is one edit: record it at compositionend instead of
+    // persisting preedit updates as separate undo snapshots.
+    if (!compositionActiveRef.current) recordEdit();
   }
 
   /**
@@ -2390,13 +2532,13 @@ export function PaperEditor({
     const editor = editorForBlockId(blockId, itemId);
     if (editor) {
       enforceSecretLabelLimits(editor);
-      canonicalizeInlineEditingDom(editor);
+      if (!compositionActiveRef.current) canonicalizeInlineEditingDom(editor);
     }
     const html = cleanInlineHtml(editor?.innerHTML ?? raw);
     setActiveBlockId(blockId);
     updateListItemHtml(blockId, itemId, html);
     syncInlineCompletionMenus(editor, blockId, itemId);
-    recordEdit();
+    if (!compositionActiveRef.current) recordEdit();
   }
 
   function handleTaskInput(blockId: string, itemId: string, raw: string): void {
@@ -2404,18 +2546,18 @@ export function PaperEditor({
     const editor = editorForBlockId(blockId, itemId);
     if (editor) {
       enforceSecretLabelLimits(editor);
-      canonicalizeInlineEditingDom(editor);
+      if (!compositionActiveRef.current) canonicalizeInlineEditingDom(editor);
     }
     const html = cleanInlineHtml(editor?.innerHTML ?? raw);
     onUpdateTaskHtml(blockId, itemId, html);
     setActiveBlockId(blockId);
     syncInlineCompletionMenus(editor, blockId, itemId);
-    recordEdit();
+    if (!compositionActiveRef.current) recordEdit();
   }
 
   function handleTableCellInput(blockId: string, row: number, col: number, text: string): void {
     onUpdateTableCell(blockId, row, col, text.replace(/\r?\n/g, " ").replace(/\u00a0/g, " "));
-    recordEdit();
+    if (!compositionActiveRef.current) recordEdit();
     setActiveBlockId(blockId);
   }
 
@@ -2423,7 +2565,7 @@ export function PaperEditor({
     const text = stripZeroWidth(raw);
     onUpdateCode(blockId, { text });
     setActiveBlockId(blockId);
-    recordEdit();
+    if (!compositionActiveRef.current) recordEdit();
   }
 
   function handleCodeTitleInput(blockId: string, title: string): void {
@@ -5754,8 +5896,35 @@ export function PaperEditor({
       handleTrailingInlineBeforeInput(inputEvent);
       handleSecretLabelBeforeInput(inputEvent);
     };
+    const onCompositionStart = (event: CompositionEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target || !target.closest('[contenteditable="true"]')) return;
+      // Flush earlier typing before the composition baseline, so the history
+      // timer cannot commit a pinyin preedit snapshot while composition runs.
+      flushPendingGroup();
+      compositionActiveRef.current = true;
+      escapeTrailingInlineForComposition();
+    };
+    const onCompositionEnd = (event: CompositionEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const wasComposing = compositionActiveRef.current;
+      compositionActiveRef.current = false;
+      const anchor = compositionCaretAnchorRef.current;
+      compositionCaretAnchorRef.current = null;
+      if (!target || !root.contains(target)) return;
+      if (anchor) cleanupCompositionCaretAnchor(anchor);
+      const editable = target.closest<HTMLElement>('[contenteditable="true"]');
+      if (editable && root.contains(editable)) canonicalizeInlineEditingDom(editable);
+      if (wasComposing && !sameSnapshot(historyRef.current.settled, collectSnapshot())) recordEdit();
+    };
     root.addEventListener("beforeinput", onBeforeInput, true);
-    return () => root.removeEventListener("beforeinput", onBeforeInput, true);
+    root.addEventListener("compositionstart", onCompositionStart, true);
+    root.addEventListener("compositionend", onCompositionEnd, true);
+    return () => {
+      root.removeEventListener("beforeinput", onBeforeInput, true);
+      root.removeEventListener("compositionstart", onCompositionStart, true);
+      root.removeEventListener("compositionend", onCompositionEnd, true);
+    };
     // DOM listener only uses refs/stable helpers; the handler closes over refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

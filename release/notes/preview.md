@@ -1,28 +1,26 @@
-# Vein `0.2.0-preview.2` · Preview
+# Vein `0.2.0-preview.3` · Preview
 
 This is a **preview build** for development and evaluation. Vein currently publishes preview builds only; there is no production or stable release. The project is still under active development, so features, data formats, interfaces and performance may change. Actual publication status, files and checksums are listed on [GitHub Releases](https://github.com/sorbte/vein/releases); repository version bumps and local builds do not by themselves publish a release.
 
-## What changed since `0.2.0-preview.1`
+## What changed since `0.2.0-preview.2`
 
-This is a UI alignment pass against the current design prototype. The installed desktop application was updated locally; the public release channel remains `0.1.0-preview.12`.
+This is a focused bug-fix build for the toolbar Insert-link search selection. The wider UI alignment delivered in `0.2.0-preview.2` remains unchanged. The installed desktop application was updated locally; the public release channel remains `0.1.0-preview.12`.
 
-- **Insert-link now uses the shared remote-search component.** The toolbar link popover and the existing hover-pencil link editor share one trigger and result-listbox implementation. The insert-link search field uses `.remote-search` with the placeholder `搜索笔记标题或标签…`; its results are a `.remote-search-menu` portaled to `body` about 6px under the trigger instead of the old embedded `.editor-link-suggestions` list. Options are a single line with the file icon, title, right-side tag/update metadata and selected check. Input now goes through a 180ms debounce with a visible “正在搜索笔记…” spinner, stale-response protection, and loading / results / no-match states. The list overlays the lower part of the dialog rather than stretching it; keyboard selection, Enter behaviour, clearing, Escape and click selection still work. The empty-query state no longer renders a list.
-- **Note-info selects match the shared select baseline.** The type, status and superseded-note listboxes in 笔记信息 now portal to `body`, use the shared right-aligned selected check and option text column, and open 6px under the trigger. Keyboard focus starts on the selected option; arrow keys, Home/End, Enter/Space and Escape are handled inside the listbox, and scrolling the form closes it.
-- **MCP client configuration and permission copy.** The stdio client configuration JSON keeps `args` on one compact line and the modal returns to the design height (about 600×351); the stdio “复制” button is a primary action like the HTTP/HTTPS buttons. The three write-permission descriptions (stdio, HTTP, HTTPS) now use the design wording and no longer add the extra sentence or fourth line.
-- **Archive grouping, order and delete confirmation.** Archiving records the source folder label. Archive management groups by that label (with tag / explicit-folder / note-tag fallbacks), orders groups like the library folder tree, and keeps the initial archived “每周回顾” under “记录”. The demo and native delete confirmations now use the design copy: single “删除这篇归档笔记？” / “将永久删除，无法恢复。” / “直接删除”, and plural “删除这 N 篇归档笔记？” / “删除 N 篇”.
-- **Launch, onboarding and notification copy.** If native backend loading continues for more than four seconds, the launch screen switches to the design's slow-start message (`知识库有点大，正在整理本地索引与连接…`); completion, failure and retry reset the timer. The extra rule above the onboarding footer is removed. The first inspection notification action now reads “查看评审笔记” (it still opens the patrol detail).
-- **Tests.** `tests/desktop-ui.test.mjs` now has 29 headless-Chrome regressions (up from 23): shared insert-link portal/loading/debounce/keyboard behaviour, note-info portal and check alignment, stdio config and permission hints, archive grouping and delete copy, notification copy, onboarding footer rule and the slow-launch state. The existing encrypted-field test's Tauri mock also received the minimal window metadata/event bridge so a transient shell-aware render no longer logs a `currentWindow` error.
+- **Insert-link results no longer start with the first candidate selected.** After typing a query, the result list loads with no row highlighted and no selected check. `aria-activedescendant` is unset and the status row stays hidden until the user makes a choice. This now matches the annotated design prototype.
+- **Keyboard selection still works as expected.** Starting from no selection, the first ArrowDown selects the first result and the first ArrowUp selects the last; subsequent arrow presses cycle through the list. Enter inserts the highlighted candidate, or the raw input when nothing is selected. Loading, the 180ms debounce, stale-result protection, no-match copy, Escape, the clear button and pointer selection are unchanged.
+- **Scope.** Only the toolbar Insert-link search was changed. The existing hover-pencil Edit-link form, its candidate default/selection behaviour, other selects/dialogs and all unmarked areas were left untouched.
+- **Coverage.** The existing Insert-link UI regression now first asserts zero selected rows, zero checks, no `aria-activedescendant` and a hidden status row after the results load. It then exercises ArrowDown selection, pointer selection, multi-result ArrowUp/ArrowDown navigation from no selection, and the stale-query state. Design and built frontend were also checked directly at 1440×900 with the query `c`: both showed 0 selected / 0 checks initially and exactly 1 selected / 1 check after ArrowDown.
 
 ## Compatibility and known limits
 
-- This preview is UI-only: it changes no backend metadata schema and no vault format. The archive source-folder label is a UI-side value; within a session archive/unarchive maintain it, while after a native restart archive grouping falls back to the first tag or explicit folder metadata when available.
-- The extra show/hide passphrase buttons in the key export/import dialogs are a software usability enhancement that the current design does not show. They were intentionally **kept** in this preview rather than removed; aligning that last point needs a product/design decision.
-- The design prototype's application-menu/about version placeholders still show an older version than the software. That is a design-side cleanup, not a software defect; the software reports its actual build version.
-- Existing keystores, encrypted inline fields and legacy `vein-secret` fenced blocks are unchanged. Recovery backups and encrypted-field behaviour are the same as `0.2.0-preview.1`.
+- This preview is UI-only and adds no backend metadata schema or vault-format change. The archive source-folder label remains a UI-side value with existing fallback limits after a native restart; see the `0.2.0-preview.2` release notes below in the changelog.
+- The show/hide passphrase buttons in key export/import remain a software usability enhancement that the current design does not show. They were intentionally kept; this fix does not change them.
+- Existing keystores, encrypted inline fields and legacy `vein-secret` fenced blocks are unchanged from `0.2.0-preview.1`/`.2`.
+- The design prototype's application-menu/about version placeholders still show an older version than the software; that design-side cleanup is not part of this build.
 
 ## Important preview limitations
 
-- **Preview only.** This is a local build; production/stable releases are disabled during development. This `0.2.0-preview.2` build was prepared for local installation and is not published to GitHub Releases.
+- **Preview only.** This is a local build; production/stable releases are disabled during development. This `0.2.0-preview.3` build was prepared for local installation and is not published to GitHub Releases.
 - **Not signed or notarized.** Windows SmartScreen or macOS Gatekeeper may block the first launch. On macOS you can allow the app under “System Settings → Privacy & Security”, or open it from Finder; prompts vary by OS version. In-app updates use official GitHub Releases and verify `SHA256SUMS.txt` after download, but that is not code signing, notarization or a signed update manifest. Installation and restart always require confirmation.
 - **Back up first.** Back up your vault (Markdown files, attachments and `.vein/config.toml`) and your local desktop configuration before installing or upgrading. Preview data formats and interfaces may change; do not use a preview as your only copy. Export an `.veinkey` recovery backup from 设置 → 加密密钥 if you rely on encrypted contents.
 - **No bundled CLI.** The desktop installer does not include the separate `vein` CLI. Build it from source when you need the CLI or stdio MCP; the desktop app can host its own local HTTP/HTTPS MCP endpoints, disabled by default.
@@ -32,8 +30,8 @@ This is a UI alignment pass against the current design prototype. The installed 
 
 - Frontend `pnpm typecheck` and `pnpm build` pass.
 - Desktop UI regressions: `pnpm test:ui` — 29 passed, 0 failed.
-- Actual screenshots of the built frontend were checked against the design prototype for the insert-link states, note-info select geometry, stdio configuration modal, archive grouping and delete confirmation.
-- No Rust source changed for this UI pass; the Rust workspace suite was last run on `0.2.0-preview.1`. Native file-picker, DPAPI and real-vault write operations were not manually re-tested here.
+- Direct 1440×900 checks of both the design prototype and the built frontend confirmed the annotated state: before any user selection, 0 rows selected, 0 checks, no `aria-activedescendant`, status hidden; after ArrowDown, exactly 1 row highlighted and checked.
+- No Rust source changed for this fix; the Rust workspace suite was last run on `0.2.0-preview.1`. Native file-picker, DPAPI and real-vault write operations were not manually re-tested here.
 
 ## Downloads
 
@@ -41,9 +39,9 @@ Use assets from the official GitHub Release page and verify them against `SHA256
 
 | Platform | Expected asset | Notes |
 |---|---|---|
-| Windows x64 | `vein-0.2.0-preview.2-windows-x64-setup.exe` | NSIS installer; requires the Microsoft Edge WebView2 Runtime (usually present on Windows 11) |
-| Linux x64 | `vein-0.2.0-preview.2-linux-x64.deb` | Debian/Ubuntu package built on Ubuntu 22.04; requires the system WebKitGTK runtime and matching desktop dependencies |
-| macOS (Intel and Apple Silicon) | `vein-0.2.0-preview.2-macos-universal.dmg` | Universal app image; unsigned and not notarized |
+| Windows x64 | `vein-0.2.0-preview.3-windows-x64-setup.exe` | NSIS installer; requires the Microsoft Edge WebView2 Runtime (usually present on Windows 11) |
+| Linux x64 | `vein-0.2.0-preview.3-linux-x64.deb` | Debian/Ubuntu package built on Ubuntu 22.04; requires the system WebKitGTK runtime and matching desktop dependencies |
+| macOS (Intel and Apple Silicon) | `vein-0.2.0-preview.3-macos-universal.dmg` | Universal app image; unsigned and not notarized |
 
 ## Documentation
 

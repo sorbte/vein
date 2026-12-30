@@ -2,9 +2,23 @@
 
 本文件记录面向用户公开发布的版本和本地体验预览构建，并在顶部单列尚未公开发布的版本。项目仍在开发调试阶段，**只发布 preview 预览版，不发布生产版或任何正式版本**；Release 标题与资产命名使用英文。此前未公开发布的内部迭代与内部会话记录不再逐条列出，也不随公开仓库发布。实际发布日期、下载文件与校验值以 [GitHub Releases](https://github.com/sorbte/vein/releases) 为准。
 
+## 0.2.0-preview.3 — Preview（本地体验构建，2026-12-30；尚未公开发布）
+
+> 当前唯一版本源 `release/preview.json` 已升为 `0.2.0-preview.3`；该版本用于本地体验安装，但尚未打 tag、推送到 GitHub Release 或公开发布。最新公开发布仍是 `0.1.0-preview.12`，其产物不包含以下改动。
+
+### 修复
+
+- **插入链接搜索结果默认不预选候选项**：按设计标注，工具栏「插入链接」在输入查询并加载候选后不再默认高亮第一项。此时所有候选的 `aria-selected` 为 `false`，没有 `is-selected` 类、没有选中勾、输入框没有 `aria-activedescendant`，状态行保持隐藏；只有用户按 ↑/↓ 或直接点击候选项后才出现选中态。首次按 ↓ 选中第一项、首次按 ↑ 选中末项，之后按原逻辑循环；Enter 仍按当前高亮候选插入，未选中时使用原始输入。加载态、180ms 防抖、过期响应保护、无结果文案、清空、Esc、点击选择及弹窗位置/样式均未改。
+- **修改范围**：仅改工具栏「插入链接」；悬停铅笔打开的编辑已有链接表单及其候选选择行为、其他弹层/下拉、未标区域均未改。设计原型 `design/vein-editor/editor.js` 同步修改默认 `selected` 与方向键首次逻辑，设计 README 补充“初始不预选候选项”的说明。
+
+### 测试与文档
+
+- **UI 回归**：`tests/desktop-ui.test.mjs` 的 insert-link 用例先断言结果加载后 0 选中、0 勾、无 `aria-activedescendant`、状态行隐藏；再验证 ArrowDown 选中、指针点击、多个结果时首次 ↑ 选中末项 / 后续 ↓ 回到首项，以及失效查询不预选。`pnpm test:ui` 当前 29/29 通过；`pnpm typecheck`、`pnpm build` 通过；设计和构建后的软件均以 1440×900 实拍确认初始无选中、ArrowDown 后恰好 1 行选中/1 勾。
+- **文档同步**：`docs/ARCHITECTURE.md` 与 `docs/USER_GUIDE.md` 更新插入链接“结果加载后不预选、方向键首次行为、Enter 语义”；版本源、README（中/英）、SECURITY、RELEASE、ARCHITECTURE、USER_GUIDE 的本地构建版本号同步到 `0.2.0-preview.3`，发布说明与浏览器演示更新器更新到 `.3` / 下一演示版本 `.4`。`0.2.0-preview.2` 的设计对齐项与保留边界保持不变。
+
 ## 0.2.0-preview.2 — Preview（本地体验构建，2026-12-30；尚未公开发布）
 
-> 当前唯一版本源 `release/preview.json` 已升为 `0.2.0-preview.2`；该版本用于本地体验安装，但尚未打 tag、推送到 GitHub Release 或公开发布。最新公开发布仍是 `0.1.0-preview.12`，其产物不包含以下改动。
+> 交付 `0.2.0-preview.2` 时唯一版本源 `release/preview.json` 为 `0.2.0-preview.2`；该版本曾用于本地体验安装，但尚未打 tag、推送到 GitHub Release 或公开发布。最新公开发布仍是 `0.1.0-preview.12`，其产物不包含以下改动。
 
 ### 改进与修复
 

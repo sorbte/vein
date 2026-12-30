@@ -2,9 +2,30 @@
 
 本文件记录面向用户公开发布的版本和本地体验预览构建，并在顶部单列尚未公开发布的版本。项目仍在开发调试阶段，**只发布 preview 预览版，不发布生产版或任何正式版本**；Release 标题与资产命名使用英文。此前未公开发布的内部迭代与内部会话记录不再逐条列出，也不随公开仓库发布。实际发布日期、下载文件与校验值以 [GitHub Releases](https://github.com/sorbte/vein/releases) 为准。
 
+## 0.2.0-preview.5 — Preview（本地体验构建，2026-12-30；尚未公开发布）
+
+> 当前唯一版本源 `release/preview.json` 已升为 `0.2.0-preview.5`；该版本用于本地体验安装，但尚未打 tag、推送到 GitHub Release 或公开发布。最新公开发布仍是 `0.1.0-preview.12`，其产物不包含以下改动。
+
+### 改进
+
+- **视觉、品牌与启动同步**：设置弹窗及设置内二级弹窗统一为四边 24px、间隙 16px、头部 32px，导航与面板标题共用 40px 行高，标题、标签、卡片与底栏对齐；编辑器纸面统一上下 16px、左右 32px，顶栏与底栏采用成对对称内距，标题下距 16px、空态 16px 32px，并移除底部额外的滚动与纸面留白。设计采用的新彩色主标志与白底圆角应用图标同步到桌面端的 `public/brand`、Tauri PNG/ICO/ICNS 应用图标与 favicon；旧墨黑、纸白、旧彩色与母版文件移除，界面品牌位在浅/深色下统一使用新彩色主标志。启动页改为内联新主标志，加入呼吸、沿轮廓扫光与蓝紫光晕，保留三句 loading 文案、慢启动提示与进度条，`prefers-reduced-motion` 时停止动画。关于弹窗去掉 logo 与应用图标，只保留「关于」、知脉 Vein、简介「本地优先的 Markdown 个人知识库」、实际版本号与 GitHub 仓库链接。
+- **编辑器操作栏不再被截断**：原实现的工具栏溢出估算把每个图标按钮按 28px 计算，而实际 medium 图标按钮宽 32px，累计误差使「更多编辑操作」按钮伸到编辑/阅读切换条下方。现在 `PaperEditor.tsx` 从工具栏真实 computed style 读取 `--control-height`、组间隙、分隔符宽、左右内距、溢出按钮宽度与 margin，块类型/标题选择器继续用 DOM 实测宽度；溢出菜单、键盘焦点、嵌套表格选择器与 ResizeObserver 保持不变。
+- **书库窄栏不再裁切图标**：书库最窄 180px，而栏目名、四枚 32px 工具按钮、间距与内距共需约 193px。书库头部改为宽度容器：实际宽度不足时隐藏低信息密度的「笔记库」标题，让搜索、归档、筛选、新建文件夹四枚工具贴右显示；180px 下四枚图标完整可点，220px 起恢复标题，按钮、图标尺寸与点击区不变。
+- **主题切换立即生效**：移除设计原型与桌面端 `SettingsModal` 中人为的 440ms（减少动效 100ms）延迟、定时器和旋转环；点击跟随系统、暗色或亮色后立即应用主题、提交选中态与 `aria-checked`。主题持久化、失败回滚、系统主题监听与本地存储保护保持原行为；编辑/阅读、通知筛选等本地分段也不再展示伪加载。
+- **控件内 loading 只跟随真实异步**：设置中持久化开关（stdio、HTTP、HTTPS、后台定时巡检、通知、通知包含标题、通知暂停、托盘驻留、开机自启，以及真实 Promise 的自动更新）在写入在途时将目标态滑块显示内嵌旋转环、`aria-busy` 并禁用重复点击，每个控件按自己的请求结算与失败恢复。MCP 写权限复选列表在提交某项时仅该选项行尾显示旋转环并锁定该项，其他权限仍可操作。密钥读取 `.key-status.is-loading`、加密内容阅读与编辑的「正在解密…」状态补上一致的小旋转环；`prefers-reduced-motion` 下停动画但保留状态文字、环与无障碍属性。新增 `interaction-states.css` 统一这些状态，未给本地即时控件增加固定延时。
+- **写权限下拉的长度与省略**：stdio / HTTP / HTTPS 写权限的触发框统一为常规 200px，不再因子项带说明而撑到 240px；摘要过长时单行以省略号收尾，`title` 保留完整摘要，箭头不被挤出。展开列表在选项带右侧 hint 时使用独立最小宽度 240px（受视口限制），确保「创建 / 修改 / 删除 / 加密」及释义完整可读；无 hint 的设置列表仍为 200px。
+- **正式设计稿同步**：设计目录新增书库窄栏容器规则、主题即时切换、开关目标态内嵌转圈、复选列表项行尾转圈、密钥读取与加密字段解密 loading，以及写权限触发框 200px / 展开列表 240px 规则；`components-feedback.html` 的 `#switch-loading` 改为真实开关提交示例并新增 `#choice-loading`，`components-dialogs.html#settings-keys` 与 `components-editor.html#encrypted-field` 补入读取/解密帧，`components-controls.html#select-multi` 补入 200/240 宽度示例。组件清单更新为 6 张组件页共 **95 个顶层示例**（编号 00–94 连续；B 组 18→19）、78 个图标仍单独计数，62 条注解与设计 README 同步。设计目录继续被 Git 忽略，本轮临时审核稿已在核对后清理。
+
+### 测试与文档
+
+- **UI 回归**：`tests/desktop-ui.test.mjs` 由 33 项增至 **39 项**，全部通过。新增关于弹窗无 logo/仅事实与 GitHub 链接、编辑器操作栏在 1440/1280/1200/1101 且附加功能栏打开时无重叠、书库 180px 标题隐藏且四枚工具完整、外观主题点击即生效且全程无 pending/busy、系统通知持久化开关在途 spinner、以及原生 mock 下自动更新开关保持 pending 到真实 Promise 结算的回归；更新写权限下拉为触发框 200px / 带 hint 列表 240px 与完整标签释义断言，权限逐项切换的旧用例会等待在途锁解除，并补充权限选项 pending、密钥读取与解密 loading 断言。
+- **纯逻辑与构建**：全部 15 个前端 `.test.ts` 文件在 Node 24 下 **110/110** 通过（其中 `src/lib` 12 个文件 69/69）；`editorLayout.test.ts` 更新为真实 32px 按钮、2px 组间隙、8px 分隔符、4px 总内距、32px 溢出按钮与 2px margin 的新基线，并保留旧 28px 估算会低估所需宽度的回归断言。`pnpm typecheck` 与 `pnpm build` 通过。
+- **实测范围**：以构建后的桌面前端在 1440×900、1280×800 及更窄的 1340/1200/1101/1100 视口核对工具栏不与编辑/阅读切换条重叠；亮/暗主题检查设置弹窗四边 24px、编辑器纸面 16/32 与底栏对称、180/220px 书库标题与四枚工具、`创建、修改` 与四权限全选时的 200px 触发器及 240px 提示列表、开关与权限选项旋转环。启动页动画、选中态 reduced-motion 与关于弹窗在临时验证入口核对。本轮未在真实原生 WebView/DPAPI 环境手工点击验证密钥读取与加密文件选择；更新后的 Tauri 图标已生成 PNG/ICO/ICNS 并检查，但未在真实任务栏/系统托盘刷新后目视核对。
+- **文档与版本**：`release/preview.json`、`README.md`、`README.zh.md`、`SECURITY.md`、`CHANGELOG.md`、`docs/ARCHITECTURE.md`、`docs/DEVELOPMENT.md`、`docs/RELEASE.md`、`docs/USER_GUIDE.md`、`release/notes/preview.md` 与浏览器演示更新器同步到 `0.2.0-preview.5`（演示下一版本 `0.2.0-preview.6`）；中文 README 的标识图片改用新彩色主标志。`scripts/package-desktop.mjs` 的便携包品牌清单与说明同步为新两份资产。此次只改桌面前端样式/组件/图标资源、设计原型与文档/版本，不改 Rust 后端、密钥库格式、Markdown 数据格式或 MCP 权限；`0.2.0-preview.5` 尚未发布到 GitHub Releases。
+
 ## 0.2.0-preview.4 — Preview（本地体验构建，2026-12-30；尚未公开发布）
 
-> 当前唯一版本源 `release/preview.json` 已升为 `0.2.0-preview.4`；该版本用于本地体验安装，但尚未打 tag、推送到 GitHub Release 或公开发布。最新公开发布仍是 `0.1.0-preview.12`，其产物不包含以下改动。
+> 交付 `0.2.0-preview.4` 时唯一版本源为 `release/preview.json` 的 `0.2.0-preview.4`；该版本用于本地体验安装，但尚未打 tag、推送到 GitHub Release 或公开发布。最新公开发布仍是 `0.1.0-preview.12`，其产物不包含以下改动。
 
 ### 改进
 

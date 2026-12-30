@@ -29,13 +29,13 @@ export const nativeUpdaterApi: UpdaterApi = {
 /* Browser-only preview backend. The packaged desktop app always uses the
    native Rust updater above; this keeps the static frontend demo interactive
    without ever contacting the network or touching files. */
-const DEMO_VERSION = "0.2.0-preview.4";
-const DEMO_NEXT_VERSION = "0.2.0-preview.5";
+const DEMO_VERSION = "0.2.0-preview.5";
+const DEMO_NEXT_VERSION = "0.2.0-preview.6";
 const DEMO_TOTAL_BYTES = 60_817_408;
 const DEMO_RELEASE_NOTES = [
-  "链接插入与编辑改用紧凑双字段表单，支持光标处「链接」占位、实时同步与取消恢复，并修复链接尾部输入被并入链接的问题。",
-  "加密字段改为红色、无锁标记、无下划线，并支持光标处「加密文本」占位；链接和加密字段的尾部输入都不再并入字段。",
-  "阅读模式悬停加密字段显示可复制的明文卡片；笔记链接改为蓝色无下划线。",
+  "设置弹窗与编辑器间距、新品牌标识、启动页加载动画与精简的「关于知脉」已同步到桌面端。",
+  "修复编辑器操作栏重叠与窄书库图标裁切；主题切换立即生效，不再出现人为延迟的 loading。",
+  "为真实异步的开关、写权限复选项、密钥读取与加密内容解密补全控件内 loading；写权限下拉触发框统一为 200px，超出内容以省略号收尾。",
 ];
 
 function demoInitialState(): UpdateStateDto {
@@ -88,7 +88,7 @@ const demoUpdaterApi: UpdaterApi = {
       tag: `v${DEMO_NEXT_VERSION}`,
       publishedAt: "2026-12-30",
       notes: [...DEMO_RELEASE_NOTES],
-      assetName: "vein-0.2.0-preview.5-windows-x64-setup.exe",
+      assetName: "vein-0.2.0-preview.6-windows-x64-setup.exe",
       assetSize: DEMO_TOTAL_BYTES,
     };
     return demoSnapshot();

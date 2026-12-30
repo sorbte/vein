@@ -30,15 +30,13 @@ interface RemoteSearchTriggerProps
   value: string;
   placeholder: string;
   onValueChange: (event: ChangeEvent<HTMLInputElement>) => void;
-  onClear: () => void;
-  clearId?: string;
   open?: boolean;
   invalid?: boolean;
 }
 
 /**
- * Remote-search combobox trigger: search icon, live query input and clear
- * button. The owning consumer supplies the query, keyboard handling and ARIA
+ * Remote-search combobox trigger: search icon and live query input. The owning
+ * consumer supplies the query, keyboard handling and ARIA
  * relationships; the listbox lives in RemoteSearchMenu below.
  */
 export function RemoteSearchTrigger({
@@ -49,8 +47,6 @@ export function RemoteSearchTrigger({
   value,
   placeholder,
   onValueChange,
-  onClear,
-  clearId,
   open = false,
   invalid = false,
   ...inputProps
@@ -77,18 +73,6 @@ export function RemoteSearchTrigger({
           value={value}
           onChange={onValueChange}
         />
-        <button
-          className="remote-search-clear"
-          id={clearId}
-          type="button"
-          aria-label="清空搜索"
-          title="清空搜索"
-          hidden={!value}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={onClear}
-        >
-          <Icon name="ic-tabler-x-outline" />
-        </button>
       </div>
     </div>
   );

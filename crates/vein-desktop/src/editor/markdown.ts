@@ -855,7 +855,7 @@ export function buildExportHtml(title: string, blocks: Block[]): string {
     "h2{font:650 17px/1.5 'Noto Serif SC','Songti SC',serif;color:#FEFFFF;margin:20px 0 6px;letter-spacing:.01em}",
     "h3,h4{font-family:'Noto Serif SC','Songti SC',serif;color:#FEFFFF;letter-spacing:.01em}h3{font-size:15px;line-height:1.55;margin:18px 0 6px}h4{font-size:14px;line-height:1.6;margin:16px 0 5px}",
     "p{margin:0 0 8px;white-space:pre-wrap}.lead{font-weight:400}",
-    "strong{color:#FEFFFF}a,.wikilink{color:#FEFFFF;text-decoration:underline;text-underline-offset:3px}",
+    "strong{color:#FEFFFF}a{color:#FEFFFF;text-decoration:underline;text-underline-offset:3px}.wikilink{color:#7aaaff;text-decoration:none;border-radius:3px}.wikilink:hover{color:#a9c9ff;background:rgba(122,170,255,.16)}",
     ".inline-code{font-family:Consolas,monospace;font-size:13px;padding:1px 5px;border-radius:4px;background:#2A2B2F;color:#FEFFFF}",
     "pre{margin:14px 0 16px;padding:12px 14px;overflow:auto;border:1px solid #3F4248;border-radius:8px;background:#222327;color:#FEFFFF;font:13px/1.65 Consolas,ui-monospace,monospace}pre code{padding:0;background:none;color:inherit;font-size:inherit}",
     "ul,ol{margin:4px 0 12px;padding-left:24px}ul li,ol li{padding:2px 0}",

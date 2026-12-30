@@ -414,6 +414,14 @@ test("link form ignores Enter while loading, commits the highlighted candidate o
   assert.equal(await evaluate(`document.getElementById("editLinkTargetInput")?.value`), "项目");
   await waitFor(`document.querySelectorAll("#editLinkSuggestions .remote-search-option").length === 2`, { label: "link search results" });
   assert.equal(await evaluate(`document.getElementById("editLinkSave").disabled`), false);
+  assert.equal(
+    await evaluate(`document.querySelectorAll('#editLinkSuggestions .remote-search-option[aria-selected="true"]').length`),
+    0,
+    "edit-link results are not preselected either",
+  );
+  assert.equal(await evaluate(`document.getElementById("editLinkTargetInput")?.getAttribute("aria-activedescendant")`), null);
+  await keydown("#editLinkTargetInput", "ArrowDown");
+  await waitFor(`document.getElementById("editLinkTargetInput")?.getAttribute("aria-activedescendant") === "editLinkOption-0"`, { label: "first highlighted candidate" });
   await keydown("#editLinkTargetInput", "ArrowDown");
   await waitFor(`document.getElementById("editLinkTargetInput")?.getAttribute("aria-activedescendant") === "editLinkOption-1"`, { label: "second highlighted candidate" });
   await evaluate(`document.getElementById("editLinkSave").click()`);
@@ -491,6 +499,114 @@ test("dismissing a no-match list exposes and saves a manual legacy target, while
   await evaluate(`document.querySelector(".doc-title").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerId: 1 }))`);
   await waitFor(`!document.getElementById("editLinkPopover")`, { label: "outside click closes form" });
   assert.equal(await evaluate(`document.querySelector("#blocks a.wikilink")?.textContent`), LINK_TEXT);
+  await assertNoRuntimeErrors();
+});
+
+test("insert-link rejects a selection inside an existing link without nesting or rewriting it", async () => {
+  await gotoFresh();
+  await enterEdit();
+  const original = await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    const editor = link?.closest("[contenteditable='true']");
+    const text = link?.firstChild;
+    if (!link || !editor || !text) throw new Error("missing existing link fixture");
+    editor.focus();
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 2);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return {
+      selected: range.toString(),
+      linkCount: document.querySelectorAll("#blocks a.wikilink").length,
+      linkText: link.textContent,
+      linkTarget: link.dataset.link ?? "",
+      ledeText: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+    };
+  })()`);
+  assert.equal(original.selected, "可信");
+  assert.ok(original.linkTarget, "existing link fixture has a stored target");
+  await waitFor(`document.getElementById("insertLinkBtn")?.disabled === false`, { label: "insert-link enabled for a selection inside a link" });
+  const insertButton = await rect("#insertLinkBtn");
+  await movePointer(insertButton.cx, insertButton.cy, 2);
+  await clickPoint(insertButton.cx, insertButton.cy);
+  await waitFor(`Boolean(document.getElementById("insertLinkPopover")) && !document.getElementById("insertLinkPopover").hidden`, {
+    label: "insert-link form for a selection inside a link",
+  });
+  await sleep(100);
+  assert.equal(await evaluate(`document.getElementById("insertLinkLabelInput")?.value`), "可信");
+  assert.equal(await evaluate(`document.getElementById("insertLinkInput")?.value`), "");
+
+  // Change both fields, choose a real note target, then confirm. The selection
+  // is still inside the existing link, so the note must remain untouched and
+  // the form must show the rejection instead of silently flattening nested A.
+  await setInput("#insertLinkLabelInput", "新标签");
+  await setInput("#insertLinkInput", "可信");
+  await waitFor(
+    `document.querySelectorAll("#insertLinkSuggestions .remote-search-option").length > 0 && document.getElementById("insertLinkConfirm")?.disabled === false`,
+    { label: "insert-link results for existing-link rejection" },
+  );
+  await keydown("#insertLinkInput", "ArrowDown");
+  await keydown("#insertLinkInput", "Enter");
+  await waitFor(`!document.getElementById("insertLinkSuggestions")`, { label: "chosen target closed insert suggestions" });
+  const confirm = await rect("#insertLinkConfirm");
+  await movePointer(confirm.cx, confirm.cy, 2);
+  await clickPoint(confirm.cx, confirm.cy);
+  await waitFor(
+    `document.getElementById("insertLinkError")?.hidden === false && document.getElementById("insertLinkError")?.textContent?.includes("选区已经在链接内")`,
+    { label: "inline rejection for selection inside a link" },
+  );
+  const rejected = await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    const error = document.getElementById("insertLinkError");
+    const popover = document.getElementById("insertLinkPopover");
+    return {
+      error: error?.textContent?.trim() ?? "",
+      errorHidden: error?.hidden,
+      popoverOpen: Boolean(popover) && !popover.hidden,
+      targetInvalid: document.getElementById("insertLinkInput")?.getAttribute("aria-invalid"),
+      focused: document.activeElement?.id,
+      linkCount: document.querySelectorAll("#blocks a.wikilink").length,
+      nestedCount: document.querySelectorAll("#blocks a.wikilink a.wikilink").length,
+      draftCount: document.querySelectorAll("#blocks a.wikilink[data-insert-link-draft]").length,
+      linkText: link?.textContent ?? "",
+      linkTarget: link?.dataset.link ?? "",
+      ledeText: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+    };
+  })()`);
+  assert.equal(rejected.error, "选区已经在链接内；请把光标移到链接外再插入。");
+  assert.equal(rejected.errorHidden, false);
+  assert.equal(rejected.popoverOpen, true);
+  assert.equal(rejected.targetInvalid, "true");
+  assert.equal(rejected.focused, "insertLinkInput");
+  assert.equal(rejected.linkCount, original.linkCount);
+  assert.equal(rejected.nestedCount, 0);
+  assert.equal(rejected.draftCount, 0);
+  assert.equal(rejected.linkText, original.linkText);
+  assert.equal(rejected.linkTarget, original.linkTarget);
+  assert.equal(rejected.ledeText, original.ledeText);
+
+  // Cancelling the rejected form restores the original range and keeps the
+  // pre-existing link and its target intact.
+  await keydown("#insertLinkInput", "Escape");
+  await waitFor(`!document.getElementById("insertLinkPopover")`, { label: "rejected insert-link form cancelled" });
+  await sleep(100);
+  const cancelled = await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    return {
+      selected: window.getSelection()?.toString() ?? "",
+      activeEditable: Boolean(document.activeElement?.closest?.("#blocks [contenteditable='true']")),
+      linkCount: document.querySelectorAll("#blocks a.wikilink").length,
+      linkText: link?.textContent ?? "",
+      linkTarget: link?.dataset.link ?? "",
+    };
+  })()`);
+  assert.equal(cancelled.selected, original.selected);
+  assert.equal(cancelled.activeEditable, true);
+  assert.equal(cancelled.linkCount, original.linkCount);
+  assert.equal(cancelled.linkText, original.linkText);
+  assert.equal(cancelled.linkTarget, original.linkTarget);
   await assertNoRuntimeErrors();
 });
 
@@ -806,6 +922,10 @@ test("insert secret popup prefills the selection, restores it on Esc and reports
   await enterEdit();
   const selected = await selectLeadPrefix(4);
   assert.equal(selected.length, 4);
+  const selectedBox = await evaluate(`(() => {
+    const box = window.getSelection().getRangeAt(0).getBoundingClientRect();
+    return { left: box.left, bottom: box.bottom };
+  })()`);
 
   let lock = await rect("#insertSecretBtn");
   await movePointer(lock.cx, lock.cy, 2);
@@ -836,6 +956,13 @@ test("insert secret popup prefills the selection, restores it on Esc and reports
     hasTypeOrPolicy: false,
     backdrops: 0,
   });
+  await sleep(240);
+  const insertAnchor = await evaluate(`(() => {
+    const box = document.getElementById("secretInsertPopover")?.getBoundingClientRect();
+    return box ? { left: box.left, top: box.top } : null;
+  })()`);
+  assert.ok(Math.abs(insertAnchor.top - selectedBox.bottom - 10) <= 1.5, "secret insert popup should sit 10px below the selection");
+  assert.ok(Math.abs(insertAnchor.left - selectedBox.left) <= 1.5, "secret insert popup should align with the selection");
 
   // Esc closes the popup and restores the editor selection it captured.
   await keydown(null, "Escape");
@@ -878,14 +1005,14 @@ test("insert secret popup prefills the selection, restores it on Esc and reports
   await waitFor(`!document.getElementById("secretInsertPopover")`, { label: "insert popup cancelled" });
   assert.equal(await evaluate(`window.getSelection()?.toString() ?? ""`), selected);
 
-  // With a collapsed caret (no selection) the same popup leaves display text
-  // empty so the user can enter a custom label.
+  // With a collapsed caret (no selection) clicking the lock first creates a
+  // real red inline placeholder with the default text 加密文本 at the caret.
   await evaluate(`(() => {
     const editor = document.querySelector("#blocks .doc-lede");
     editor.focus();
     const range = document.createRange();
     range.selectNodeContents(editor);
-    range.collapse(true);
+    range.collapse(false);
     const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
@@ -894,10 +1021,78 @@ test("insert secret popup prefills the selection, restores it on Esc and reports
   await movePointer(lock.cx, lock.cy, 2);
   await clickPoint(lock.cx, lock.cy);
   await waitFor(`Boolean(document.getElementById("secretInsertPopover"))`, { label: "insert popup without a selection" });
-  assert.equal(await evaluate(`document.getElementById("secretInsertDisplay")?.value`), "");
+  assert.equal(await evaluate(`document.getElementById("secretInsertDisplay")?.value`), "加密文本");
   assert.equal(await evaluate(`document.getElementById("secretInsertDisplay")?.placeholder`), "输入自定义显示文本…");
+  const caretDraft = await evaluate(`(() => {
+    const field = document.querySelector("#blocks .doc-lede .vein-secret-field");
+    const label = field?.querySelector(".vein-secret-label");
+    return {
+      exists: Boolean(field),
+      draft: field?.getAttribute("data-secret-draft"),
+      payload: field?.getAttribute("data-secret"),
+      label: label?.textContent,
+      fieldCount: document.querySelectorAll("#blocks .vein-secret-field").length,
+      displayFocused: document.activeElement?.id === "secretInsertDisplay",
+      displaySelected: document.activeElement?.selectionStart === 0 && document.activeElement?.selectionEnd === 4,
+      ledeText: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+    };
+  })()`);
+  assert.equal(caretDraft.exists, true);
+  assert.equal(caretDraft.draft, "true");
+  assert.equal(caretDraft.payload, null);
+  assert.equal(caretDraft.label, "加密文本");
+  assert.equal(caretDraft.fieldCount, 1);
+  assert.equal(caretDraft.displayFocused, true);
+  assert.equal(caretDraft.displaySelected, true);
+  assert.ok(caretDraft.ledeText.endsWith("加密文本"), caretDraft.ledeText);
+  await setInput("#secretInsertDisplay", "自定义密文");
+  await waitFor(`document.querySelector("#blocks .doc-lede .vein-secret-label")?.textContent === "自定义密文"`, {
+    label: "placeholder label follows display input",
+  });
+  assert.equal(await evaluate(`document.querySelector("#blocks .doc-lede")?.textContent ?? ""`), `${caretDraft.ledeText.slice(0, -4)}自定义密文`);
+  await setInput("#secretInsertDisplay", "加密文本");
   await keydown(null, "Escape");
   await waitFor(`!document.getElementById("secretInsertPopover")`, { label: "custom-display popup closes" });
+  const caretDraftCancelled = await evaluate(`(() => ({
+    fieldCount: document.querySelectorAll("#blocks .doc-lede .vein-secret-field").length,
+    draftCount: document.querySelectorAll("#blocks .doc-lede .vein-secret-field[data-secret-draft]").length,
+    activeEditable: Boolean(document.activeElement?.closest?.("#blocks [contenteditable='true']")),
+    collapsed: Boolean(window.getSelection()?.isCollapsed),
+    textRestored: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+  }))()`);
+  assert.equal(caretDraftCancelled.fieldCount, 0);
+  assert.equal(caretDraftCancelled.draftCount, 0);
+  assert.equal(caretDraftCancelled.activeEditable, true);
+  assert.equal(caretDraftCancelled.collapsed, true);
+  assert.equal(caretDraftCancelled.textRestored, caretDraft.ledeText.slice(0, -4));
+
+  // Clicking the same toolbar lock again is another cancel path: it removes
+  // the placeholder and uniquely returns keyboard focus/caret to the editor.
+  lock = await rect("#insertSecretBtn");
+  await movePointer(lock.cx, lock.cy, 2);
+  await clickPoint(lock.cx, lock.cy);
+  await waitFor(`Boolean(document.getElementById("secretInsertPopover"))`, { label: "caret secret insert popup reopened for toolbar toggle" });
+  await sleep(100);
+  assert.equal(await evaluate(`document.querySelectorAll("#blocks .doc-lede .vein-secret-field[data-secret-draft]").length`), 1);
+  lock = await rect("#insertSecretBtn");
+  await movePointer(lock.cx, lock.cy, 2);
+  await clickPoint(lock.cx, lock.cy);
+  await waitFor(`!document.getElementById("secretInsertPopover")`, { label: "second toolbar lock click removed the secret form" });
+  await sleep(120);
+  const secretToggled = await evaluate(`(() => ({
+    fieldCount: document.querySelectorAll("#blocks .doc-lede .vein-secret-field").length,
+    draftCount: document.querySelectorAll("#blocks .doc-lede .vein-secret-field[data-secret-draft]").length,
+    activeEditable: Boolean(document.activeElement?.closest?.("#blocks [contenteditable='true']")),
+    collapsed: Boolean(window.getSelection()?.isCollapsed),
+    textRestored: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+    expanded: document.getElementById("insertSecretBtn")?.getAttribute("aria-expanded"),
+  }))()`);
+  assert.equal(secretToggled.fieldCount, 0);
+  assert.equal(secretToggled.draftCount, 0);
+  assert.equal(secretToggled.activeEditable, true);
+  assert.equal(secretToggled.collapsed, true);
+  assert.equal(secretToggled.textRestored, caretDraft.ledeText.slice(0, -4));
+  assert.equal(secretToggled.expanded, "false");
   await assertNoRuntimeErrors();
 });
 
@@ -915,6 +1110,7 @@ test("inline encrypted fields insert, edit/copy, update Markdown, edit outer tex
       configurable: true,
       get: () => Boolean(window.__allowTauri),
     });
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
     let seq = 0;
     let callbackId = 0;
     const b64url = (text) => btoa(text).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
@@ -1112,6 +1308,14 @@ test("inline encrypted fields insert, edit/copy, update Markdown, edit outer tex
     }
   };
   await openEditFromHover();
+  await sleep(240);
+  const editGap = await evaluate(`(() => {
+    const pop = document.getElementById("secretEditPopover")?.getBoundingClientRect();
+    const field = document.querySelector("#blocks .vein-secret-field")?.getBoundingClientRect();
+    return pop && field ? { gap: pop.top - field.bottom, leftDelta: pop.left - field.left } : null;
+  })()`);
+  assert.ok(editGap && Math.abs(editGap.gap - 10) <= 1.5, `secret edit popup should sit 10px below the field, got ${editGap?.gap}`);
+  assert.ok(Math.abs(editGap.leftDelta) <= 1.5, `secret edit popup should align with the field, got ${editGap.leftDelta}`);
   assert.equal(await evaluate(`document.getElementById("secretEditPlaintext").value`), "s3cr3t!");
   assert.equal(await evaluate(`document.getElementById("secretEditTitle")?.textContent?.trim()`), "编辑加密内容");
   assert.equal(await evaluate(`Boolean(document.getElementById("secretHoverBar"))`), false, "hover bar hides while editing");
@@ -1172,18 +1376,91 @@ test("inline encrypted fields insert, edit/copy, update Markdown, edit outer tex
   assert.equal(markdownAfterUpdate.includes("new-pass-2"), false);
   assert.equal(markdownAfterUpdate.includes("s3cr3t!"), false);
 
-  // Read mode supports the same hover toolbar and edit popup.
+  // Read mode shows a read-only plaintext preview instead of the edit toolbar.
+  // Decryption stays local to the preview, the copy icon copies that plaintext,
+  // and moving onto the card keeps it open while leaving dismisses it.
   await evaluate(`document.querySelector('.mode-btn[data-mode="read"]').click()`);
   await waitFor(`document.querySelector(".paper")?.getAttribute("data-mode") === "read"`, { label: "read mode" });
   await sleep(320);
   await movePointer(40, 700, 3);
   fieldRect = await rect("#blocks .vein-secret-field");
+  await evaluate(`window.__allowTauri = true; window.__uiCopied = undefined;`);
   await movePointer(fieldRect.cx, fieldRect.cy, 3);
-  await waitFor(`Boolean(document.getElementById("secretHoverBar"))`, { label: "read-mode secret hover toolbar" });
-  await openEditFromHover();
-  assert.equal(await evaluate(`document.getElementById("secretEditPlaintext").value`), "new-pass-2");
-  await evaluate(`document.getElementById("secretEditCancel").click()`);
-  await waitFor(`!document.getElementById("secretEditPopover")`, { label: "read-mode edit popup closes" });
+  await waitFor(`Boolean(document.getElementById("secretReadPopover"))`, { label: "read-mode secret plaintext preview" });
+  await waitFor(`document.getElementById("secretReadText")?.textContent === "new-pass-2"`, { label: "preview decrypted plaintext" });
+  await sleep(240);
+  const readPreview = await evaluate(`(() => {
+    const pop = document.getElementById("secretReadPopover");
+    const field = document.querySelector("#blocks .vein-secret-field");
+    const text = document.getElementById("secretReadText");
+    const p = pop.getBoundingClientRect();
+    const f = field.getBoundingClientRect();
+    const ts = getComputedStyle(text);
+    return {
+      mode: document.querySelector(".paper")?.getAttribute("data-mode"),
+      title: document.getElementById("secretReadTitle")?.textContent?.trim(),
+      role: pop.getAttribute("role"),
+      text: text.textContent,
+      width: Math.round(p.width),
+      gap: Math.round((p.top - f.bottom) * 100) / 100,
+      leftDelta: Math.round((p.left - f.left) * 100) / 100,
+      textBackground: ts.backgroundColor,
+      textRadius: ts.borderRadius,
+      textOverflowY: ts.overflowY,
+      copyDisabled: document.getElementById("secretReadCopy")?.disabled,
+      copyLabelHidden: document.getElementById("secretReadCopyLabel")?.hidden,
+      editPopup: Boolean(document.getElementById("secretEditPopover")),
+      hoverBar: Boolean(document.getElementById("secretHoverBar")),
+    };
+  })()`);
+  assert.equal(readPreview.mode, "read");
+  assert.equal(readPreview.title, "加密内容");
+  assert.equal(readPreview.role, "dialog");
+  assert.equal(readPreview.text, "new-pass-2");
+  assert.equal(readPreview.width, 260);
+  assert.ok(Math.abs(readPreview.gap - 10) <= 1.5, `read preview gap was ${readPreview.gap}`);
+  assert.ok(Math.abs(readPreview.leftDelta) <= 1.5, `read preview left delta was ${readPreview.leftDelta}`);
+  assert.equal(readPreview.textBackground, "rgba(23, 24, 26, 0.07)");
+  assert.equal(readPreview.textRadius, "8px");
+  assert.equal(readPreview.textOverflowY, "auto");
+  assert.equal(readPreview.copyDisabled, false);
+  assert.equal(readPreview.copyLabelHidden, true);
+  assert.equal(readPreview.editPopup, false);
+  assert.equal(readPreview.hoverBar, false, "read mode never exposes the edit/remove toolbar");
+
+  // A non-bubbling scroll from inside the blocks subtree closes the preview;
+  // with the pointer still resting on the field, a small move reopens it via
+  // pointermove even though no new pointerover event fires.
+  await evaluate(`document.querySelector("#blocks .doc-lede")?.dispatchEvent(new Event("scroll"))`);
+  await waitFor(`!document.getElementById("secretReadPopover")`, { label: "nested block scroll closes read preview" });
+  await movePointer(fieldRect.cx + 2, fieldRect.cy + 1, 2);
+  await waitFor(`Boolean(document.getElementById("secretReadPopover"))`, { label: "pointermove reopens read preview while over field" });
+  await waitFor(`document.getElementById("secretReadText")?.textContent === "new-pass-2"`, { label: "reopened read preview plaintext" });
+
+  const readPreviewRect = await rect("#secretReadPopover");
+  await movePointer(readPreviewRect.cx, readPreviewRect.cy, 3);
+  await sleep(300);
+  assert.equal(await evaluate(`Boolean(document.getElementById("secretReadPopover"))`), true, "preview stays while pointer is on the card");
+  const readCopyButton = await rect("#secretReadCopy");
+  await movePointer(readCopyButton.cx, readCopyButton.cy, 2);
+  await clickPoint(readCopyButton.cx, readCopyButton.cy);
+  await waitFor(`window.__uiCopied === "new-pass-2"`, { label: "read preview copied decrypted plaintext" });
+  await waitFor(`document.getElementById("secretReadCopyLabel")?.textContent === "已复制"`, { label: "read preview copied label" });
+  const copiedPreview = await evaluate(`(() => ({
+    aria: document.getElementById("secretReadCopy")?.getAttribute("aria-label"),
+    title: document.getElementById("secretReadCopy")?.getAttribute("title"),
+    labelHidden: document.getElementById("secretReadCopyLabel")?.hidden,
+    stillOpen: Boolean(document.getElementById("secretReadPopover")),
+  }))()`);
+  assert.equal(copiedPreview.aria, "已复制加密明文");
+  assert.equal(copiedPreview.title, "已复制");
+  assert.equal(copiedPreview.labelHidden, false);
+  assert.equal(copiedPreview.stillOpen, true);
+  await movePointer(40, 700, 3);
+  await sleep(320);
+  assert.equal(await evaluate(`Boolean(document.getElementById("secretReadPopover"))`), false, "leaving the card dismisses it");
+  assert.equal(await evaluate(`Boolean(document.getElementById("secretHoverBar"))`), false);
+  await evaluate(`window.__allowTauri = false;`);
   await evaluate(`document.querySelector('.mode-btn[data-mode="edit"]').click()`);
   await waitFor(`document.querySelector(".paper")?.getAttribute("data-mode") === "edit"`, { label: "edit mode restored" });
   await sleep(320);
@@ -1297,6 +1574,86 @@ test("inline encrypted fields insert, edit/copy, update Markdown, edit outer tex
   assert.equal(afterUndo.fieldCount, 0, "undo must not restore a removed field");
   assert.equal(afterUndo.html.includes("data-secret"), false);
   assert.equal(afterUndo.calls, removed.calls, "undo must not call the secret backend");
+
+  // Caret insertion uses the same DOM-only 加密文本 draft, mirrors the display
+  // input into it, and replaces it with the real encrypted field on success.
+  await movePointer(40, 700, 3);
+  await sleep(200);
+  const caretTextBefore = await evaluate(`document.querySelector("#blocks .doc-lede")?.textContent ?? ""`);
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .doc-lede");
+    editor.focus();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await waitFor(`document.getElementById("insertSecretBtn")?.disabled === false`, { label: "secret insert enabled by caret" });
+  await evaluate(`document.getElementById("insertSecretBtn").click()`);
+  await waitFor(`Boolean(document.getElementById("secretInsertPopover"))`, { label: "caret secret insert popup" });
+  await waitFor(`document.activeElement?.id === "secretInsertDisplay"`, { label: "caret secret display focus" });
+  const caretDraftBefore = await evaluate(`(() => {
+    const draft = document.querySelector("#blocks .doc-lede .vein-secret-field[data-secret-draft='true']");
+    return {
+      exists: Boolean(draft),
+      label: draft?.querySelector(".vein-secret-label")?.textContent,
+      payload: draft?.getAttribute("data-secret"),
+      display: document.getElementById("secretInsertDisplay")?.value,
+      displaySelected: document.activeElement?.selectionStart === 0 && document.activeElement?.selectionEnd === 4,
+      text: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+      fieldCount: document.querySelectorAll("#blocks .doc-lede .vein-secret-field").length,
+      editToolbar: Boolean(document.getElementById("secretHoverBar")),
+    };
+  })()`);
+  assert.equal(caretDraftBefore.exists, true);
+  assert.equal(caretDraftBefore.label, "加密文本");
+  assert.equal(caretDraftBefore.payload, null);
+  assert.equal(caretDraftBefore.display, "加密文本");
+  assert.equal(caretDraftBefore.displaySelected, true);
+  assert.equal(caretDraftBefore.text, `${caretTextBefore}加密文本`);
+  assert.equal(caretDraftBefore.fieldCount, 1);
+  assert.equal(caretDraftBefore.editToolbar, false);
+  await setInput("#secretInsertDisplay", "占位确认");
+  await waitFor(`document.querySelector("#blocks .doc-lede .vein-secret-label")?.textContent === "占位确认"`, {
+    label: "caret draft label live sync",
+  });
+  assert.equal(await evaluate(`document.querySelector("#blocks .doc-lede")?.textContent ?? ""`), `${caretTextBefore}占位确认`);
+  await setTextarea("#secretInsertPlaintext", "caret-secret");
+  await evaluate(`(() => {
+    window.__allowTauri = true;
+    try { document.getElementById("secretInsertConfirm").click(); } finally { window.__allowTauri = false; }
+  })()`);
+  await waitFor(`!document.getElementById("secretInsertPopover") && document.querySelectorAll("#blocks .doc-lede .vein-secret-field").length === 1 && !document.querySelector("#blocks .doc-lede .vein-secret-field[data-secret-draft]")`, {
+    label: "caret draft replaced by real encrypted field",
+  });
+  const caretConfirmed = await evaluate(`(() => {
+    const field = document.querySelector("#blocks .doc-lede .vein-secret-field");
+    const createCall = window.__secretCalls.filter((entry) => entry.cmd === "secret_create").pop();
+    return {
+      label: field?.querySelector(".vein-secret-label")?.textContent,
+      payload: field?.dataset.secret ?? "",
+      draftMarker: field?.hasAttribute("data-secret-draft"),
+      fieldCount: document.querySelectorAll("#blocks .doc-lede .vein-secret-field").length,
+      markCount: field?.querySelectorAll(".vein-secret-mark").length,
+      text: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+      displayInput: Boolean(document.getElementById("secretInsertDisplay")),
+      createCall,
+      allCreateDisplays: window.__secretCalls.filter((entry) => entry.cmd === "secret_create").map((entry) => entry.args.display),
+      toast: document.getElementById("toast")?.textContent?.trim() ?? "",
+    };
+  })()`);
+  assert.equal(caretConfirmed.label, "占位确认");
+  assert.ok(caretConfirmed.payload.length > 20, "the draft is replaced by a real ciphertext reference");
+  assert.equal(caretConfirmed.draftMarker, false);
+  assert.equal(caretConfirmed.fieldCount, 1);
+  assert.equal(caretConfirmed.markCount, 1);
+  assert.equal(caretConfirmed.text, `${caretTextBefore}占位确认`);
+  assert.equal(caretConfirmed.displayInput, false);
+  assert.deepEqual(caretConfirmed.createCall, { cmd: "secret_create", args: { display: "占位确认", plaintext: "caret-secret" } });
+  assert.deepEqual(caretConfirmed.allCreateDisplays, ["登录口令", "占位确认"]);
+  assert.equal(await evaluate(`window.__secretStore.get("sec_test_3")`), "caret-secret");
   await evaluate(`delete globalThis.isTauri; delete window.__TAURI_INTERNALS__; delete window.__allowTauri;`);
   await assertNoRuntimeErrors();
 });
@@ -1365,8 +1722,8 @@ test("secret field sanitising strips injected markup, protects cross-field selec
   const sanitizedAgain = await readSanitized();
   assert.equal(sanitizedAgain.outerHTML, sanitized.outerHTML, "sanitising/remounting must be idempotent");
 
-  // Visual styling comes from secrets.css: lock mark via mask, underlined text
-  // and no card background on the field.
+  // Visual styling comes from secrets.css: red outer text, no visible lock
+  // mark, no underline and no card background on the field itself.
   const visual = await evaluate(`(() => {
     const field = document.querySelector("#blocks .vein-secret-field");
     const markStyle = getComputedStyle(field.querySelector(".vein-secret-mark"));
@@ -1376,18 +1733,19 @@ test("secret field sanitising strips injected markup, protects cross-field selec
     return {
       display: fieldStyle.display,
       background: fieldStyle.backgroundColor,
-      markMask: markStyle.maskImage || markStyle.webkitMaskImage || "",
+      color: fieldStyle.color,
+      markDisplay: markStyle.display,
       markWidth: Math.round(mark.width),
       labelUnderline: labelStyle.textDecorationLine,
       labelCursor: labelStyle.cursor,
     };
   })()`);
-  assert.equal(visual.display, "inline-flex");
+  assert.equal(visual.display, "inline");
   assert.equal(visual.background, "rgba(0, 0, 0, 0)");
-  assert.notEqual(visual.markMask, "none");
-  assert.ok(visual.markMask.includes("data:image/svg+xml"), visual.markMask);
-  assert.equal(visual.markWidth, 13);
-  assert.match(visual.labelUnderline, /underline/);
+  assert.equal(visual.color, "rgb(220, 38, 38)");
+  assert.equal(visual.markDisplay, "none");
+  assert.equal(visual.markWidth, 0);
+  assert.equal(visual.labelUnderline, "none");
   assert.equal(visual.labelCursor, "text");
 
   // Edit in demo mode: decryptSecret rejects and the failure stays inline.
@@ -1474,7 +1832,7 @@ test("secret field sanitising strips injected markup, protects cross-field selec
   await waitFor(`/无法插入链接/.test(document.getElementById("toast")?.textContent ?? "")`, {
     label: "cross-field link rejection",
   });
-  assert.equal(await evaluate(`document.getElementById("insertLinkPopover")?.hidden`), true);
+  assert.equal(await evaluate(`Boolean(document.getElementById("insertLinkPopover"))`), false);
   await assertFieldIntact("inserting a link must reject a range that crosses the field");
 
   assert.equal(await selectAcrossField(), initialLeadText);
@@ -1735,10 +2093,10 @@ test("empty display labels load, survive sanitising/remount and stay empty Markd
   assert.equal(empty.label, "");
   assert.equal(empty.payload, payload);
   assert.equal(empty.labelChildren, 0);
-  assert.ok(empty.labelDisplay !== "inline", "the empty label must not collapse as an inline box");
+  assert.equal(empty.labelDisplay, "inline-block", "the empty label keeps a hit-testable placeholder box");
   assert.ok(empty.labelWidth > 0, "empty label keeps a clickable placeholder area");
   assert.ok(empty.placeholder.includes("加密内容"), empty.placeholder);
-  assert.ok(empty.fieldWidth > 0, "empty-label field keeps a clickable lock/label area");
+  assert.ok(empty.fieldWidth > 0, "empty-label field keeps a clickable placeholder area");
   assert.equal(empty.html.includes("data-secret"), true);
   let markdown = await copyMarkdown();
   assert.ok(markdown.includes(`[](vein-secret:${payload})`), markdown);
@@ -1937,6 +2295,14 @@ test("desktop HTML export masks ciphertext in headings, table cells, inline code
   assert.equal(exported.includes("vein-secret:"), false);
   assert.equal(exported.includes(payload), false, "the inline token payload must never be exported");
   assert.equal(exported.includes("LEAKME-legacy"), false, "the legacy fence body must never be exported");
+  assert.ok(
+    exported.includes(".wikilink{color:#7aaaff;text-decoration:none;border-radius:3px}"),
+    "standalone HTML keeps note links blue without underline",
+  );
+  assert.ok(
+    exported.includes(".wikilink:hover{color:#a9c9ff;background:rgba(122,170,255,.16)}"),
+    "standalone HTML keeps the blue link hover feedback",
+  );
   await evaluate(`(() => {
     URL.createObjectURL = window.__originalCreateObjectURL;
     URL.revokeObjectURL = window.__originalRevokeObjectURL;
@@ -2659,9 +3025,14 @@ test("a successful prune retires still-referenced ids from the pending queue wit
 test("insert-link uses the shared remote-search portal, loading state and keyboard selection", async () => {
   await gotoFresh();
   await enterEdit();
-  await selectLeadPrefix(4);
+  const selectedPrefix = await selectLeadPrefix(4);
+  const firstSelectionRect = await evaluate(`(() => {
+    const box = window.getSelection().getRangeAt(0).getBoundingClientRect();
+    return { left: box.left, bottom: box.bottom };
+  })()`);
   const openInsertLink = async () => {
-    await evaluate(`document.querySelector('.editor-insert-group button[aria-label="插入链接"]').click()`);
+    await waitFor(`document.getElementById("insertLinkBtn")?.disabled === false`, { label: "insert-link button enabled by the editor caret" });
+    await evaluate(`document.getElementById("insertLinkBtn").click()`);
     await waitFor(
       `Boolean(document.getElementById("insertLinkPopover")) && !document.getElementById("insertLinkPopover").hidden`,
       { label: "insert-link popover" },
@@ -2674,33 +3045,67 @@ test("insert-link uses the shared remote-search portal, loading state and keyboa
     const popover = document.getElementById("insertLinkPopover");
     const trigger = document.getElementById("insertLinkTrigger");
     const input = document.getElementById("insertLinkInput");
-    const clear = document.getElementById("insertLinkClear");
+    const label = document.getElementById("insertLinkLabelInput");
+    const confirm = document.getElementById("insertLinkConfirm");
     return {
+      className: popover?.className,
+      parentIsBody: popover?.parentElement === document.body,
+      insideToolbar: Boolean(popover?.closest(".editor-toolbar")),
+      dialogLabel: popover?.getAttribute("aria-label"),
       triggerClass: trigger?.className,
       inputClass: input?.className,
-      clearClass: clear?.className,
+      labelClass: label?.className,
       rootId: trigger?.closest(".remote-search")?.id,
       placeholder: input?.getAttribute("placeholder"),
-      clearHidden: clear?.hidden,
-      oldField: Boolean(popover.querySelector(".editor-link-field")),
+      clearCount: document.querySelectorAll(".remote-search-clear").length,
+      labelValue: label?.value,
+      labelFocused: document.activeElement === label,
+      labelSelected: label?.selectionStart === 0 && label?.selectionEnd === label?.value?.length,
+      targetValue: input?.value,
+      targetFocused: document.activeElement === input,
+      actions: [...popover.querySelectorAll(".link-edit-actions button")].map((button) => button.textContent?.trim()),
+      confirmClass: confirm?.className,
+      primaryBackground: confirm ? getComputedStyle(confirm).backgroundColor : "",
+      oldHead: Boolean(popover.querySelector(".editor-link-head")),
+      oldHint: Boolean(popover.querySelector(".editor-link-hint")),
+      oldStatus: Boolean(popover.querySelector(".editor-link-status")),
+      oldCancel: Boolean(document.getElementById("insertLinkCancel")),
       oldSuggestions: Boolean(document.querySelector(".editor-link-suggestions")),
       menuNow: Boolean(document.getElementById("insertLinkSuggestions")),
       ariaControls: input?.getAttribute("aria-controls"),
-      controlId: popover.getAttribute("aria-controls"),
       expanded: input?.getAttribute("aria-expanded"),
+      popupBox: (() => { const r = popover.getBoundingClientRect(); return { left: r.left, top: r.top }; })(),
     };
   })()`);
+  assert.equal(initial.className, "popover link-edit-form");
+  assert.equal(initial.parentIsBody, true);
+  assert.equal(initial.insideToolbar, false);
+  assert.equal(initial.dialogLabel, "插入链接");
   assert.equal(initial.triggerClass, "remote-search-trigger");
   assert.equal(initial.inputClass, "remote-search-input");
-  assert.equal(initial.clearClass, "remote-search-clear");
+  assert.equal(initial.labelClass, "link-edit-input");
   assert.equal(initial.rootId, "insertLinkSearch");
   assert.equal(initial.placeholder, "搜索笔记标题或标签…");
-  assert.equal(initial.clearHidden, true);
-  assert.equal(initial.oldField, false);
+  assert.equal(initial.clearCount, 0);
+  assert.equal(initial.labelValue, selectedPrefix);
+  assert.equal(initial.labelFocused, true);
+  assert.equal(initial.labelSelected, true);
+  assert.equal(initial.targetValue, "");
+  assert.equal(initial.targetFocused, false);
+  assert.deepEqual(initial.actions, ["确定"]);
+  assert.match(initial.confirmClass, /page-action/);
+  assert.match(initial.confirmClass, /is-primary/);
+  assert.notEqual(initial.primaryBackground, "rgba(0, 0, 0, 0)");
+  assert.equal(initial.oldHead, false);
+  assert.equal(initial.oldHint, false);
+  assert.equal(initial.oldStatus, false);
+  assert.equal(initial.oldCancel, false);
   assert.equal(initial.oldSuggestions, false);
   assert.equal(initial.menuNow, false);
   assert.equal(initial.ariaControls, "insertLinkSuggestions");
   assert.equal(initial.expanded, "false");
+  assert.ok(Math.abs(initial.popupBox.top - firstSelectionRect.bottom - 10) <= 1.5, "insert form should sit 10px below the selection");
+  assert.ok(Math.abs(initial.popupBox.left - firstSelectionRect.left) <= 1.5, "insert form should align with the selection");
 
   await setInput("#insertLinkInput", "可信");
   const loading = await evaluate(`(() => {
@@ -2718,7 +3123,6 @@ test("insert-link uses the shared remote-search portal, loading state and keyboa
       expanded: input?.getAttribute("aria-expanded"),
       activeDescendant: input?.getAttribute("aria-activedescendant"),
       options: menu?.querySelectorAll(".remote-search-option").length ?? 0,
-      statusHidden: document.getElementById("insertLinkStatus")?.hidden,
     };
   })()`);
   assert.equal(loading.parentIsBody, true);
@@ -2730,7 +3134,6 @@ test("insert-link uses the shared remote-search portal, loading state and keyboa
   assert.equal(loading.expanded, "true");
   assert.equal(loading.activeDescendant, null);
   assert.equal(loading.options, 0);
-  assert.equal(loading.statusHidden, true);
 
   await waitFor(`document.querySelectorAll("#insertLinkSuggestions .remote-search-option").length > 0`, {
     label: "insert-link remote results",
@@ -2761,7 +3164,6 @@ test("insert-link uses the shared remote-search portal, loading state and keyboa
       })),
       activeDescendant: input.getAttribute("aria-activedescendant"),
       display: document.getElementById("insertLinkTrigger")?.getAttribute("data-open"),
-      statusHidden: document.getElementById("insertLinkStatus")?.hidden,
       gap: Math.round((menuRect.top - triggerRect.bottom) * 100) / 100,
       widthDelta: Math.abs(menuRect.width - triggerRect.width),
       placeholder: input.getAttribute("placeholder"),
@@ -2783,7 +3185,6 @@ test("insert-link uses the shared remote-search portal, loading state and keyboa
   assert.equal(results.options[0].oldCopy, false);
   assert.equal(results.activeDescendant, null);
   assert.equal(results.display, "true");
-  assert.equal(results.statusHidden, true);
   assert.ok(results.gap >= 5 && results.gap <= 9, `remote-search menu gap was ${results.gap}px`);
   assert.ok(results.widthDelta <= 1, `remote-search menu width differed by ${results.widthDelta}px`);
 
@@ -2800,14 +3201,12 @@ test("insert-link uses the shared remote-search portal, loading state and keyboa
       className: option?.className,
       check: Boolean(option?.querySelector(".info-select-check")),
       activeDescendant: document.getElementById("insertLinkInput")?.getAttribute("aria-activedescendant"),
-      statusHidden: document.getElementById("insertLinkStatus")?.hidden,
     };
   })()`);
   assert.equal(keyboardSelected.selectedCount, 1);
   assert.match(keyboardSelected.className, /is-selected/);
   assert.equal(keyboardSelected.check, true);
   assert.equal(keyboardSelected.activeDescendant, "insertLinkOption-0");
-  assert.equal(keyboardSelected.statusHidden, false);
 
   // A real pointer click on the portaled option must not dismiss the parent
   // link popover through its global pointerdown handler.
@@ -2822,6 +3221,7 @@ test("insert-link uses the shared remote-search portal, loading state and keyboa
     return {
       open: Boolean(popover) && !popover.hidden,
       value: input.value,
+      label: document.getElementById("insertLinkLabelInput")?.value,
       focused: document.activeElement === input,
       caret: input.selectionStart,
       valueLength: input.value.length,
@@ -2829,16 +3229,24 @@ test("insert-link uses the shared remote-search portal, loading state and keyboa
   })()`);
   assert.equal(chosen.open, true, "the parent insert-link popover stays open after choosing a portaled option");
   assert.equal(chosen.value, "可信，才值得被检索");
+  assert.equal(chosen.label, selectedPrefix, "choosing a target must not rewrite the display text");
   assert.equal(chosen.focused, true);
   assert.equal(chosen.caret, chosen.valueLength);
   await evaluate(`document.getElementById("insertLinkConfirm").click()`);
-  await waitFor(`document.getElementById("insertLinkPopover")?.hidden === true`, { label: "insert link committed" });
+  await waitFor(`!document.getElementById("insertLinkPopover")`, { label: "insert link committed" });
   const inserted = await evaluate(`(() => ({
     count: document.querySelectorAll("#blocks a.wikilink").length,
-    targets: [...document.querySelectorAll("#blocks a.wikilink")].map((link) => link.textContent?.trim()),
+    added: (() => {
+      const link = [...document.querySelectorAll("#blocks a.wikilink")].find((entry) => entry.textContent?.trim() === ${JSON.stringify(selectedPrefix)});
+      return link ? {
+        text: link.textContent?.trim(),
+        target: link.dataset.link,
+        draft: link.hasAttribute("data-insert-link-draft"),
+      } : null;
+    })(),
   }))()`);
   assert.equal(inserted.count, beforeLinks + 1);
-  assert.ok(inserted.targets.includes("可信，才值得被检索"));
+  assert.deepEqual(inserted.added, { text: selectedPrefix, target: "可信，才值得被检索", draft: false });
 
   // With several matches nothing is preselected either. First ArrowUp selects
   // the last result; a following ArrowDown wraps to the first.
@@ -2855,13 +3263,11 @@ test("insert-link uses the shared remote-search portal, loading state and keyboa
     selectedCount: document.querySelectorAll('#insertLinkSuggestions .remote-search-option[aria-selected="true"]').length,
     checkCount: document.querySelectorAll("#insertLinkSuggestions .info-select-check").length,
     activeDescendant: document.getElementById("insertLinkInput")?.getAttribute("aria-activedescendant"),
-    statusHidden: document.getElementById("insertLinkStatus")?.hidden,
   }))()`);
   assert.ok(multipleInitial.count > 1);
   assert.equal(multipleInitial.selectedCount, 0);
   assert.equal(multipleInitial.checkCount, 0);
   assert.equal(multipleInitial.activeDescendant, null);
-  assert.equal(multipleInitial.statusHidden, true);
   const lastOptionId = `insertLinkOption-${multipleInitial.count - 1}`;
   await keydown("#insertLinkInput", "ArrowUp");
   await waitFor(`document.querySelector('#insertLinkSuggestions .remote-search-option[aria-selected="true"]')?.id === ${JSON.stringify(lastOptionId)}`, {
@@ -2884,7 +3290,10 @@ test("insert-link uses the shared remote-search portal, loading state and keyboa
     1,
   );
   await keydown("#insertLinkInput", "Escape");
-  await waitFor(`document.getElementById("insertLinkPopover")?.hidden === true`, { label: "Esc closes multi-result insert-link popover" });
+  await waitFor(`!document.getElementById("insertLinkSuggestions")`, { label: "first Esc closes the insert-link suggestion layer" });
+  assert.equal(await evaluate(`Boolean(document.getElementById("insertLinkPopover"))`), true, "the insert-link form stays open after its first Esc");
+  await keydown("#insertLinkInput", "Escape");
+  await waitFor(`!document.getElementById("insertLinkPopover")`, { label: "Esc closes multi-result insert-link popover" });
 
   // No-match state uses the shared empty-result row inside the body portal.
   await selectLeadPrefix(4);
@@ -2902,7 +3311,6 @@ test("insert-link uses the shared remote-search portal, loading state and keyboa
       copy: copy?.textContent?.replace(/\\s+/g, " ").trim() ?? "",
       spinner: Boolean(menu?.querySelector(".remote-search-spinner")),
       activeDescendant: document.getElementById("insertLinkInput")?.getAttribute("aria-activedescendant"),
-      statusHidden: document.getElementById("insertLinkStatus")?.hidden,
     };
   })()`);
   assert.equal(empty.parentIsBody, true);
@@ -2911,9 +3319,11 @@ test("insert-link uses the shared remote-search portal, loading state and keyboa
   assert.match(empty.copy, /仍可按当前文字插入链接/);
   assert.equal(empty.spinner, false);
   assert.equal(empty.activeDescendant, null);
-  assert.equal(empty.statusHidden, true);
   await keydown("#insertLinkInput", "Escape");
-  await waitFor(`document.getElementById("insertLinkPopover")?.hidden === true`, { label: "Esc closes insert-link popover" });
+  await waitFor(`!document.getElementById("insertLinkSuggestions")`, { label: "first Esc closes the no-match suggestion layer" });
+  assert.equal(await evaluate(`Boolean(document.getElementById("insertLinkPopover"))`), true, "the insert-link form stays open after closing the no-match list");
+  await keydown("#insertLinkInput", "Escape");
+  await waitFor(`!document.getElementById("insertLinkPopover")`, { label: "Esc closes insert-link popover" });
 
   // A stale debounce result from the previous query must not replace the
   // current query's results.
@@ -2931,6 +3341,470 @@ test("insert-link uses the shared remote-search portal, loading state and keyboa
   assert.deepEqual(stale, ["可信，才值得被检索"]);
   assert.equal(await evaluate(`document.getElementById("insertLinkInput")?.getAttribute("aria-activedescendant")`), null);
   assert.equal(await evaluate(`document.querySelectorAll('#insertLinkSuggestions .remote-search-option[aria-selected="true"]').length`), 0);
+  await assertNoRuntimeErrors();
+});
+
+test("insert-link caret draft stays live, cancels cleanly and confirms the selected target", async () => {
+  await gotoFresh();
+  await enterEdit();
+
+  // Both insert buttons are disabled until there is a real inline caret.
+  await waitFor(`Boolean(document.getElementById("insertLinkBtn")) && Boolean(document.getElementById("insertSecretBtn"))`, {
+    label: "insert toolbar buttons",
+  });
+  await sleep(120);
+  const noCaret = await evaluate(`(() => ({
+    linkDisabled: document.getElementById("insertLinkBtn")?.disabled,
+    secretDisabled: document.getElementById("insertSecretBtn")?.disabled,
+    popover: Boolean(document.getElementById("insertLinkPopover")),
+    draftCount: document.querySelectorAll("#blocks a.wikilink[data-insert-link-draft]").length,
+  }))()`);
+  assert.equal(noCaret.linkDisabled, true);
+  assert.equal(noCaret.secretDisabled, true);
+  const disabledLinkButton = await rect("#insertLinkBtn");
+  await movePointer(disabledLinkButton.cx, disabledLinkButton.cy, 2);
+  await clickPoint(disabledLinkButton.cx, disabledLinkButton.cy);
+  await sleep(120);
+  assert.equal(await evaluate(`Boolean(document.getElementById("insertLinkPopover"))`), false);
+  assert.equal(await evaluate(`document.querySelectorAll("#blocks a.wikilink[data-insert-link-draft]").length`), 0);
+
+  const originalText = await evaluate(`document.querySelector("#blocks .doc-lede")?.textContent ?? ""`);
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .doc-lede");
+    if (!editor) throw new Error("missing lead paragraph");
+    editor.focus();
+    const text = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT).nextNode();
+    if (!text) throw new Error("missing lead text");
+    const range = document.createRange();
+    range.setStart(text, 8);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await waitFor(`document.getElementById("insertLinkBtn")?.disabled === false`, { label: "insert-link enabled by caret" });
+  await sleep(100);
+  const linkButton = await rect("#insertLinkBtn");
+  await movePointer(linkButton.cx, linkButton.cy, 2);
+  await clickPoint(linkButton.cx, linkButton.cy);
+  await waitFor(`Boolean(document.getElementById("insertLinkPopover")) && !document.getElementById("insertLinkPopover").hidden`, {
+    label: "caret insert-link form",
+  });
+  await sleep(160);
+
+  const caretOpen = await evaluate(`(() => {
+    const popover = document.getElementById("insertLinkPopover");
+    const draft = document.querySelector("#blocks a.wikilink[data-insert-link-draft]");
+    const label = document.getElementById("insertLinkLabelInput");
+    const target = document.getElementById("insertLinkInput");
+    if (!popover || !draft) return null;
+    const pr = popover.getBoundingClientRect();
+    const dr = draft.getBoundingClientRect();
+    return {
+      className: popover.className,
+      label: label?.value,
+      target: target?.value,
+      focused: document.activeElement?.id,
+      draftCount: document.querySelectorAll("#blocks a.wikilink[data-insert-link-draft]").length,
+      draftText: draft.textContent,
+      draftTarget: draft.dataset.link,
+      draftMarker: draft.getAttribute("data-insert-link-draft"),
+      draftHref: draft.getAttribute("href"),
+      draftEditable: draft.getAttribute("contenteditable"),
+      ledeText: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+      gap: Math.round((pr.top - dr.bottom) * 100) / 100,
+      leftDelta: Math.round((pr.left - dr.left) * 100) / 100,
+      expanded: document.getElementById("insertLinkBtn")?.getAttribute("aria-expanded"),
+    };
+  })()`);
+  assert.ok(caretOpen, "caret should create a real draft link");
+  assert.equal(caretOpen.className, "popover link-edit-form");
+  assert.equal(caretOpen.label, "链接");
+  assert.equal(caretOpen.target, "");
+  assert.equal(caretOpen.focused, "insertLinkInput");
+  assert.equal(caretOpen.draftCount, 1);
+  assert.equal(caretOpen.draftText, "链接");
+  assert.equal(caretOpen.draftTarget, "");
+  assert.equal(caretOpen.draftMarker, "true");
+  assert.equal(caretOpen.draftHref, null);
+  assert.equal(caretOpen.draftEditable, null);
+  assert.equal(caretOpen.ledeText, `${originalText.slice(0, 8)}链接${originalText.slice(8)}`);
+  assert.ok(Math.abs(caretOpen.gap - 10) <= 1.5, `caret draft form gap was ${caretOpen.gap}`);
+  assert.ok(Math.abs(caretOpen.leftDelta) <= 1.5, `caret draft form left delta was ${caretOpen.leftDelta}`);
+  assert.equal(caretOpen.expanded, "true");
+
+  // Both fields mirror into the placeholder live while the form is composing.
+  await setInput("#insertLinkLabelInput", "我的链接");
+  await waitFor(`document.querySelector("#blocks a.wikilink[data-insert-link-draft]")?.textContent === "我的链接"`, {
+    label: "draft label follows 文本 input",
+  });
+  assert.equal(
+    await evaluate(`document.querySelector("#blocks .doc-lede")?.textContent ?? ""`),
+    `${originalText.slice(0, 8)}我的链接${originalText.slice(8)}`,
+  );
+  await setInput("#insertLinkInput", "可信，才值得被检索");
+  await waitFor(`document.querySelector("#blocks a.wikilink[data-insert-link-draft]")?.dataset.link === "可信，才值得被检索"`, {
+    label: "draft target follows 链接 input",
+  });
+  assert.equal(await evaluate(`Boolean(document.getElementById("insertLinkSuggestions"))`), true, "search popup opens for the typed target");
+
+  // The first Esc only closes the suggestion layer; the second removes the
+  // draft and restores both the original body text and the editor caret.
+  await keydown("#insertLinkInput", "Escape");
+  await waitFor(`!document.getElementById("insertLinkSuggestions")`, { label: "caret form first Esc" });
+  assert.equal(await evaluate(`Boolean(document.getElementById("insertLinkPopover"))`), true);
+  assert.equal(await evaluate(`document.querySelectorAll("#blocks a.wikilink[data-insert-link-draft]").length`), 1);
+  await keydown("#insertLinkInput", "Escape");
+  await waitFor(`!document.getElementById("insertLinkPopover")`, { label: "caret form closed on second Esc" });
+  const afterCancel = await evaluate(`(() => {
+    const selection = window.getSelection();
+    return {
+      draftCount: document.querySelectorAll("#blocks a.wikilink[data-insert-link-draft]").length,
+      linkCount: document.querySelectorAll("#blocks a.wikilink").length,
+      text: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+      activeEditable: Boolean(document.activeElement?.closest?.("#blocks [contenteditable='true']")),
+      collapsed: Boolean(selection?.isCollapsed),
+      expanded: document.getElementById("insertLinkBtn")?.getAttribute("aria-expanded"),
+    };
+  })()`);
+  assert.equal(afterCancel.draftCount, 0);
+  assert.equal(afterCancel.linkCount, 1);
+  assert.equal(afterCancel.text, originalText);
+  assert.equal(afterCancel.activeEditable, true);
+  assert.equal(afterCancel.collapsed, true);
+  assert.equal(afterCancel.expanded, "false");
+
+  // Clicking the toolbar insert button again is also a cancel path: it closes
+  // the form, removes the draft and restores editor focus/caret.
+  await waitFor(`document.getElementById("insertLinkBtn")?.disabled === false`, { label: "insert-link enabled after cancel" });
+  await evaluate(`document.getElementById("insertLinkBtn").click()`);
+  await waitFor(`Boolean(document.getElementById("insertLinkPopover")) && !document.getElementById("insertLinkPopover").hidden`, {
+    label: "caret link reopened for toolbar toggle",
+  });
+  await sleep(80);
+  assert.equal(await evaluate(`document.querySelectorAll("#blocks a.wikilink[data-insert-link-draft]").length`), 1);
+  const toggleLinkButton = await rect("#insertLinkBtn");
+  await movePointer(toggleLinkButton.cx, toggleLinkButton.cy, 2);
+  await clickPoint(toggleLinkButton.cx, toggleLinkButton.cy);
+  await waitFor(`!document.getElementById("insertLinkPopover")`, { label: "second toolbar click removed the link form" });
+  await sleep(120);
+  const afterLinkToggle = await evaluate(`(() => {
+    const selection = window.getSelection();
+    return {
+      draftCount: document.querySelectorAll("#blocks a.wikilink[data-insert-link-draft]").length,
+      text: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+      activeEditable: Boolean(document.activeElement?.closest?.("#blocks [contenteditable='true']")),
+      collapsed: Boolean(selection?.isCollapsed),
+      expanded: document.getElementById("insertLinkBtn")?.getAttribute("aria-expanded"),
+    };
+  })()`);
+  assert.equal(afterLinkToggle.draftCount, 0);
+  assert.equal(afterLinkToggle.text, originalText);
+  assert.equal(afterLinkToggle.activeEditable, true);
+  assert.equal(afterLinkToggle.collapsed, true);
+  assert.equal(afterLinkToggle.expanded, "false");
+
+  // Reopen at the same caret: an empty target is rejected, then a target
+  // confirms the draft in place and leaves the display text independent.
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .doc-lede");
+    editor.focus();
+    const text = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT).nextNode();
+    const range = document.createRange();
+    range.setStart(text, 8);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await waitFor(`document.getElementById("insertLinkBtn")?.disabled === false`, { label: "insert-link enabled again" });
+  await evaluate(`document.getElementById("insertLinkBtn").click()`);
+  await waitFor(`!document.getElementById("insertLinkPopover")?.hidden`, { label: "caret insert form reopened" });
+  await sleep(80);
+  await evaluate(`document.getElementById("insertLinkConfirm").click()`);
+  await waitFor(`!document.getElementById("insertLinkError")?.hidden`, { label: "empty insert target error" });
+  assert.equal(await evaluate(`document.getElementById("insertLinkError")?.textContent?.trim()`), "请选择或输入要链接到的笔记");
+  assert.equal(await evaluate(`Boolean(document.getElementById("insertLinkPopover"))`), true);
+  assert.equal(await evaluate(`document.activeElement?.id`), "insertLinkInput");
+  await setInput("#insertLinkLabelInput", "我的链接");
+  await setInput("#insertLinkInput", "可信，才值得被检索");
+  await waitFor(`document.querySelector("#blocks a.wikilink[data-insert-link-draft]")?.textContent === "我的链接" && document.querySelector("#blocks a.wikilink[data-insert-link-draft]")?.dataset.link === "可信，才值得被检索"`, {
+    label: "draft live values before confirmation",
+  });
+  await waitFor(`document.getElementById("insertLinkConfirm")?.disabled === false`, { label: "insert target loading settled" });
+  await evaluate(`document.getElementById("insertLinkConfirm").click()`);
+  await waitFor(`!document.getElementById("insertLinkPopover")`, { label: "caret insert link confirmed" });
+  const confirmed = await evaluate(`(() => {
+    const draft = document.querySelector("#blocks a.wikilink[data-insert-link-draft]");
+    const link = [...document.querySelectorAll("#blocks a.wikilink")].find((entry) => entry.textContent?.trim() === "我的链接");
+    return {
+      draftCount: document.querySelectorAll("#blocks a.wikilink[data-insert-link-draft]").length,
+      linkCount: document.querySelectorAll("#blocks a.wikilink").length,
+      link: link ? { text: link.textContent?.trim(), target: link.dataset.link } : null,
+      text: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+      draftExists: Boolean(draft),
+    };
+  })()`);
+  assert.equal(confirmed.draftCount, 0);
+  assert.equal(confirmed.draftExists, false);
+  assert.equal(confirmed.linkCount, 2);
+  assert.deepEqual(confirmed.link, { text: "我的链接", target: "可信，才值得被检索" });
+  assert.equal(confirmed.text, `${originalText.slice(0, 8)}我的链接${originalText.slice(8)}`);
+  await assertNoRuntimeErrors();
+});
+
+test("edit-link form mirrors text and target live, cancels back, and has no clear or cancel controls", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await openFormFromHover();
+  const initial = await evaluate(`(() => ({
+    className: document.getElementById("editLinkPopover")?.className,
+    clearCount: document.querySelectorAll("#editLinkPopover .remote-search-clear").length + document.querySelectorAll(".remote-search-clear").length,
+    saveClass: document.getElementById("editLinkSave")?.className,
+    actions: [...document.querySelectorAll("#editLinkPopover .link-edit-actions button")].map((button) => button.textContent?.trim()),
+    savePrimary: getComputedStyle(document.getElementById("editLinkSave")).backgroundColor,
+    label: document.getElementById("editLinkLabelInput")?.value,
+    target: document.getElementById("editLinkTargetInput")?.value,
+  }))()`);
+  assert.equal(initial.className, "popover link-edit-form");
+  assert.equal(initial.clearCount, 0);
+  assert.match(initial.saveClass, /is-primary/);
+  assert.deepEqual(initial.actions, ["确定"]);
+  assert.notEqual(initial.savePrimary, "rgba(0, 0, 0, 0)");
+  assert.equal(initial.label, LINK_TEXT);
+  assert.equal(initial.target, LINK_TEXT);
+
+  await setInput("#editLinkLabelInput", "临时文案");
+  await waitFor(`document.querySelector("#blocks a.wikilink")?.textContent === "临时文案"`, { label: "edit form live label" });
+  await setInput("#editLinkTargetInput", "桌面端改版");
+  await waitFor(`document.querySelector("#blocks a.wikilink")?.dataset.link === "桌面端改版"`, { label: "edit form live target" });
+  assert.equal(await evaluate(`document.querySelector("#blocks a.wikilink")?.textContent`), "临时文案");
+
+  // Outside pointerdown cancels the live draft and restores both original fields.
+  await evaluate(`document.querySelector(".doc-title").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerId: 1 }))`);
+  await waitFor(`!document.getElementById("editLinkPopover")`, { label: "edit form cancelled" });
+  const restored = await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    return { text: link?.textContent, target: link?.dataset.link };
+  })()`);
+  assert.deepEqual(restored, { text: LINK_TEXT, target: LINK_TEXT });
+
+  // Confirming keeps the new live values and writes them into the note.
+  await openFormFromHover();
+  await setInput("#editLinkLabelInput", "确定文案");
+  await setInput("#editLinkTargetInput", "桌面端改版");
+  await waitFor(`document.querySelector("#blocks a.wikilink")?.dataset.link === "桌面端改版"`, { label: "second live target" });
+  await evaluate(`document.getElementById("editLinkLabelInput").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerId: 1 }))`);
+  await waitFor(`!document.getElementById("editLinkSuggestions")`, { label: "dismiss list before save" });
+  await evaluate(`document.getElementById("editLinkSave").click()`);
+  await waitFor(`!document.getElementById("editLinkPopover")`, { label: "edit form saved" });
+  const saved = await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    return { text: link?.textContent, target: link?.dataset.link };
+  })()`);
+  assert.deepEqual(saved, { text: "确定文案", target: "桌面端改版" });
+  await assertNoRuntimeErrors();
+});
+
+test("wikilinks and inline encryption use the token colors, no underline, and tail typing stays outside", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await evaluate(`document.documentElement.dataset.theme = "light"`);
+  await sleep(160);
+  const readStyle = () =>
+    evaluate(`(() => {
+      const link = document.querySelector("#blocks a.wikilink");
+      const ls = getComputedStyle(link);
+      const field = document.querySelector("#blocks .vein-secret-field");
+      const fs = field ? getComputedStyle(field) : null;
+      const mark = field?.querySelector(".vein-secret-mark");
+      return {
+        linkColor: ls.color,
+        linkDecoration: ls.textDecorationLine,
+        linkBackground: ls.backgroundColor,
+        fieldColor: fs?.color,
+        fieldDecoration: fs?.textDecorationLine,
+        fieldBackground: fs?.backgroundColor,
+        markDisplay: mark ? getComputedStyle(mark).display : null,
+        markWidth: mark ? Math.round(mark.getBoundingClientRect().width) : null,
+      };
+    })()`);
+  let style = await readStyle();
+  assert.equal(style.linkColor, "rgb(31, 111, 235)");
+  assert.equal(style.linkDecoration, "none");
+  assert.equal(style.linkBackground, "rgba(0, 0, 0, 0)");
+  const linkBox = await rect("#blocks a.wikilink");
+  await movePointer(linkBox.cx, linkBox.cy, 2);
+  await sleep(220);
+  style = await readStyle();
+  assert.equal(style.linkBackground, "rgba(31, 111, 235, 0.1)");
+  assert.equal(style.linkDecoration, "none");
+  await movePointer(40, 700, 3);
+  await sleep(220);
+
+  // Add a real encrypted field to the lead paragraph without needing the native backend.
+  const payload = Buffer.from(
+    '{"v":1,"id":"sec_tail_ui","alg":"chacha20-poly1305","nonce":"bm9uY2U","ciphertext":"Y2lwaGVy"}',
+  ).toString("base64url");
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .doc-lede");
+    const field = document.createElement("span");
+    field.className = "vein-secret-field";
+    field.dataset.secret = ${JSON.stringify(payload)};
+    const mark = document.createElement("span");
+    mark.className = "vein-secret-mark";
+    mark.setAttribute("aria-hidden", "true");
+    mark.setAttribute("contenteditable", "false");
+    const label = document.createElement("span");
+    label.className = "vein-secret-label";
+    label.textContent = "敏感字段";
+    field.append(mark, label);
+    editor.textContent = "前文 ";
+    editor.append(field, document.createTextNode(" 后文"));
+    editor.focus();
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await waitFor(`Boolean(document.querySelector("#blocks .vein-secret-field .vein-secret-label"))`, { label: "tail test secret field" });
+  style = await readStyle();
+  assert.equal(style.fieldColor, "rgb(220, 38, 38)");
+  assert.equal(style.fieldDecoration, "none");
+  assert.equal(style.fieldBackground, "rgba(0, 0, 0, 0)");
+  assert.equal(style.markDisplay, "none");
+  assert.equal(style.markWidth, 0);
+  const fieldBox = await rect("#blocks .vein-secret-field");
+  await movePointer(fieldBox.cx, fieldBox.cy, 2);
+  await sleep(220);
+  style = await readStyle();
+  assert.equal(style.fieldBackground, "rgba(220, 38, 38, 0.1)");
+  assert.equal(style.fieldDecoration, "none");
+  await movePointer(40, 700, 3);
+  await sleep(220);
+
+  // Link tail (inside the anchor's text) and parent boundary after it.
+  const linkTail = await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    const text = link.firstChild;
+    const range = document.createRange();
+    range.setStart(text, text.nodeValue.length);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    link.closest('[contenteditable="true"]').focus();
+    return { inside: Boolean(selection.anchorNode?.parentElement?.closest?.("a.wikilink")) };
+  })()`);
+  assert.equal(linkTail.inside, true);
+  await send("Input.insertText", { text: " 123 456" });
+  await sleep(160);
+  const afterLinkTail = await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    const next = link.nextSibling;
+    return {
+      text: link.textContent,
+      next: next?.nodeType === Node.TEXT_NODE ? next.nodeValue : null,
+      parent: link.parentElement?.textContent,
+    };
+  })()`);
+  assert.equal(afterLinkTail.text, LINK_TEXT);
+  assert.ok(afterLinkTail.next?.startsWith(" 123 456"), afterLinkTail.next);
+  await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    const parent = link.parentNode;
+    const range = document.createRange();
+    range.setStart(parent, Array.prototype.indexOf.call(parent.childNodes, link) + 1);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    link.closest('[contenteditable="true"]').focus();
+  })()`);
+  await send("Input.insertText", { text: " 789" });
+  await sleep(160);
+  const afterLinkBoundary = await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    return { text: link.textContent, parent: link.parentElement?.textContent };
+  })()`);
+  assert.equal(afterLinkBoundary.text, LINK_TEXT);
+  assert.ok(afterLinkBoundary.parent?.includes(`${LINK_TEXT} 789 123 456`), afterLinkBoundary.parent);
+
+  // Typing in the middle of the link label still edits that label inline.
+  await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    const text = link.firstChild;
+    const range = document.createRange();
+    range.setStart(text, 2);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    link.closest('[contenteditable="true"]').focus();
+  })()`);
+  await send("Input.insertText", { text: "X" });
+  await waitFor(`document.querySelector("#blocks a.wikilink")?.textContent.includes("X")`, { label: "link middle inline edit" });
+  assert.equal(await evaluate(`document.querySelector("#blocks a.wikilink")?.dataset.link`), LINK_TEXT);
+
+  // Encrypted label tail (inside the label) and parent boundary after the field.
+  await evaluate(`(() => {
+    const label = document.querySelector("#blocks .vein-secret-label");
+    const text = label.firstChild;
+    const range = document.createRange();
+    range.setStart(text, text.nodeValue.length);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.querySelector("#blocks .doc-lede").focus();
+  })()`);
+  await send("Input.insertText", { text: " 456" });
+  await sleep(160);
+  const afterSecretTail = await evaluate(`(() => {
+    const field = document.querySelector("#blocks .vein-secret-field");
+    const label = field?.querySelector(".vein-secret-label");
+    return { label: label?.textContent, parent: field?.parentElement?.textContent, next: field?.nextSibling?.nodeType === Node.TEXT_NODE ? field.nextSibling.nodeValue : null };
+  })()`);
+  assert.equal(afterSecretTail.label, "敏感字段");
+  assert.ok(afterSecretTail.parent?.includes("敏感字段 456 后文"), afterSecretTail.parent);
+  await evaluate(`(() => {
+    const field = document.querySelector("#blocks .vein-secret-field");
+    const parent = field.parentNode;
+    const range = document.createRange();
+    range.setStart(parent, Array.prototype.indexOf.call(parent.childNodes, field) + 1);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.querySelector("#blocks .doc-lede").focus();
+  })()`);
+  await send("Input.insertText", { text: " 789" });
+  await sleep(160);
+  const afterSecretBoundary = await evaluate(`(() => {
+    const field = document.querySelector("#blocks .vein-secret-field");
+    return { label: field?.querySelector(".vein-secret-label")?.textContent, parent: field?.parentElement?.textContent };
+  })()`);
+  assert.equal(afterSecretBoundary.label, "敏感字段");
+  assert.ok(afterSecretBoundary.parent?.includes("敏感字段 789 456 后文"), afterSecretBoundary.parent);
+  await evaluate(`(() => {
+    const label = document.querySelector("#blocks .vein-secret-label");
+    const text = label.firstChild;
+    const range = document.createRange();
+    range.setStart(text, 2);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.querySelector("#blocks .doc-lede").focus();
+  })()`);
+  await send("Input.insertText", { text: "X" });
+  await waitFor(`document.querySelector("#blocks .vein-secret-label")?.textContent.includes("X")`, { label: "secret label middle edit" });
+  assert.equal(await evaluate(`document.querySelector("#blocks .vein-secret-label")?.textContent`), "敏感X字段");
+
+  await evaluate(`document.documentElement.dataset.theme = "dark"`);
+  await sleep(160);
+  const darkStyle = await readStyle();
+  assert.equal(darkStyle.linkColor, "rgb(122, 170, 255)");
+  assert.equal(darkStyle.linkDecoration, "none");
+  assert.equal(darkStyle.fieldColor, "rgb(242, 90, 90)");
+  assert.equal(darkStyle.fieldDecoration, "none");
   await assertNoRuntimeErrors();
 });
 

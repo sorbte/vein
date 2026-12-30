@@ -55,15 +55,13 @@ import {
   type WikiLinkCandidate,
 } from "./editor/Menus";
 import { LinkEditForm, type LinkEditFormDraft } from "./editor/LinkEditForm";
-import { RemoteSearchMenu, RemoteSearchTrigger, SEARCH_DELAY_MS } from "./editor/RemoteSearch";
 import { SecretEditForm } from "./editor/SecretEditForm";
 import { SecretInsertForm } from "./editor/SecretInsertForm";
+import { SecretReadPreview } from "./editor/SecretReadPreview";
 import type { ConfirmRequest } from "./Dialogs";
 import {
   displayLinkTarget,
   resolveEditedLinkTarget,
-  searchLinkCandidates,
-  type LinkTargetCandidate,
 } from "../lib/linkEditing";
 import {
   countNoteCharacters,
@@ -297,6 +295,8 @@ interface SavedSecretInsertRange {
   editable: HTMLElement;
   blockId: string;
   itemId?: string;
+  /** DOM-only placeholder created for a bare caret; never written to the model. */
+  draftField?: HTMLSpanElement | null;
 }
 
 interface SecretInsertState {
@@ -314,6 +314,13 @@ interface ExistingSecretEditState {
   position: PopupPosition;
 }
 
+interface SecretReadPreviewState {
+  field: HTMLElement;
+  block: SecretBlockWire;
+  position: PopupPosition;
+  token: number;
+}
+
 interface ExistingLinkEditState {
   anchor: HTMLAnchorElement;
   editable: HTMLElement;
@@ -324,6 +331,17 @@ interface ExistingLinkEditState {
   initialTargetValue: string;
   initialTargetTitle: string;
   position: PopupPosition;
+}
+
+interface PendingLinkInsertState {
+  position: PopupPosition;
+  editable: HTMLElement;
+  blockId: string;
+  itemId?: string;
+  /** Original selection for the selection branch; null when a caret draft was inserted. */
+  range: Range | null;
+  selectedText: string;
+  draftLink: HTMLAnchorElement | null;
 }
 
 interface DragPointerState {
@@ -542,6 +560,20 @@ function inlineEditTargetForNode(node: Node | null): InlineEditTarget | null {
         ? editable.dataset.listId
         : undefined,
   };
+}
+
+/** Screen-space bounds for an inline selection/caret, unioning wrapped lines. */
+function inlineRangeAnchor(range: Range): PopupAnchor {
+  const rects = Array.from(range.getClientRects()).filter((rect) => rect.height > 0.5);
+  if (rects.length) {
+    return {
+      left: Math.min(...rects.map((rect) => rect.left)),
+      right: Math.max(...rects.map((rect) => rect.right)),
+      top: Math.min(...rects.map((rect) => rect.top)),
+      bottom: Math.max(...rects.map((rect) => rect.bottom)),
+    };
+  }
+  return rectAnchor(range.getBoundingClientRect());
 }
 
 function focusAfterEditorNode(node: Node | null, editable: HTMLElement | null): void {
@@ -1011,19 +1043,14 @@ export function PaperEditor({
   const [blockHeadingSubmenuOpen, setBlockHeadingSubmenuOpen] = useState(false);
   const [headingMenuOpen, setHeadingMenuOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [linkOpen, setLinkOpen] = useState(false);
-  const [linkValue, setLinkValue] = useState("");
-  const [linkError, setLinkError] = useState("");
-  const [linkSelected, setLinkSelected] = useState(-1);
-  const [linkSuggestionOpen, setLinkSuggestionOpen] = useState(false);
-  const [linkLoading, setLinkLoading] = useState(false);
-  const [linkMatches, setLinkMatches] = useState<LinkTargetCandidate[]>([]);
-  const [linkTargetId, setLinkTargetId] = useState<string | null>(null);
+  const [linkInsert, setLinkInsert] = useState<PendingLinkInsertState | null>(null);
+  const [inlineEditableActive, setInlineEditableActive] = useState(false);
   const [linkHover, setLinkHover] = useState<LinkHoverState | null>(null);
   const [editLink, setEditLink] = useState<ExistingLinkEditState | null>(null);
   const [secretInsert, setSecretInsert] = useState<SecretInsertState | null>(null);
   const [secretHover, setSecretHover] = useState<SecretHoverState | null>(null);
   const [editSecret, setEditSecret] = useState<ExistingSecretEditState | null>(null);
+  const [secretRead, setSecretRead] = useState<SecretReadPreviewState | null>(null);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [overflowPosition, setOverflowPosition] = useState({ left: 0, top: 0, maxHeight: 0 });
   const [overflowCount, setOverflowCount] = useState(0);
@@ -1049,11 +1076,7 @@ export function PaperEditor({
   const headingPickerRef = useRef<HTMLButtonElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const blocksRef = useRef<HTMLDivElement>(null);
-  const linkInputRef = useRef<HTMLInputElement>(null);
-  const linkTriggerRef = useRef<HTMLDivElement>(null);
-  const linkSearchTimerRef = useRef<number | null>(null);
-  const linkSearchTokenRef = useRef(0);
-  const linkRangeRef = useRef<{ range: Range; editable: HTMLElement; blockId: string; itemId?: string } | null>(null);
+  const linkInsertRef = useRef<PendingLinkInsertState | null>(null);
   const linkHoverRef = useRef<LinkHoverState | null>(null);
   const linkHoverBarRef = useRef<HTMLDivElement>(null);
   const linkHoverHideTimerRef = useRef<number | null>(null);
@@ -1069,6 +1092,11 @@ export function PaperEditor({
   const secretHoverOverBarRef = useRef(false);
   const editSecretRef = useRef<ExistingSecretEditState | null>(null);
   const secretEditBusyRef = useRef(false);
+  const secretReadRef = useRef<SecretReadPreviewState | null>(null);
+  const secretReadHideTimerRef = useRef<number | null>(null);
+  const secretReadOverFieldRef = useRef(false);
+  const secretReadOverPreviewRef = useRef(false);
+  const secretReadSeqRef = useRef(0);
   const headingMenuRef = useRef<HTMLDivElement>(null);
   const blockHeadingSubmenuRef = useRef<HTMLDivElement>(null);
   const blockHeadingParentRef = useRef<HTMLButtonElement>(null);
@@ -1079,14 +1107,6 @@ export function PaperEditor({
   const outlineListRef = useRef<HTMLElement>(null);
   const outlineMarqueeFramesRef = useRef(new Map<HTMLElement, number>());
   const outlineLabelTextRef = useRef(new Map<string, string>());
-
-  useEffect(() => () => {
-    if (linkSearchTimerRef.current !== null) {
-      window.clearTimeout(linkSearchTimerRef.current);
-      linkSearchTimerRef.current = null;
-    }
-    linkSearchTokenRef.current += 1;
-  }, []);
 
   // The outline stays single-line with an ellipsis at rest. Only a row that
   // hides more than 8px travels, at the library title's 30px/s, and only while
@@ -1831,10 +1851,7 @@ export function PaperEditor({
     setOverflowOpen(false);
     setTableSizePicker(null);
     setMoreOpen(false);
-    cancelInsertLinkSearch();
-    setLinkOpen(false);
-    setLinkError("");
-    linkRangeRef.current = null;
+    closeLinkPopover(false);
     closeSecretInsertPopover(false);
     closeEditSecretForm(false);
   }
@@ -2247,6 +2264,71 @@ export function PaperEditor({
     );
   }
 
+  function trailingInlineElementAtCaret(): HTMLElement | null {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return null;
+    const range = selection.getRangeAt(0);
+    if (!range.collapsed) return null;
+    const node = range.startContainer;
+    const editable = closestEditable(node);
+    if (!editable || !editable.closest("#blocks") || !editable.isContentEditable) return null;
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const previous = node.childNodes[range.startOffset - 1];
+      if (
+        previous instanceof Element &&
+        (previous.matches("a.wikilink") || previous.matches(`.${SECRET_FIELD_CLASS}`)) &&
+        editable.contains(previous)
+      ) {
+        return previous as HTMLElement;
+      }
+    }
+    const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+    const inline = element?.closest<HTMLElement>(`a.wikilink, .${SECRET_FIELD_CLASS}`) ?? null;
+    if (!inline || !editable.contains(inline)) return null;
+    if (inline.matches(`.${SECRET_FIELD_CLASS}`)) {
+      const label = inline.querySelector<HTMLElement>(`.${SECRET_LABEL_CLASS}`);
+      // An empty encrypted label has no tail to escape: clicking its visible
+      // placeholder is the documented way to type a new outer label.
+      if (label && secretLabelElementText(label) === "") return null;
+    }
+    const tail = document.createRange();
+    try {
+      tail.setStart(range.startContainer, range.startOffset);
+      tail.setEnd(inline, inline.childNodes.length);
+    } catch {
+      return null;
+    }
+    return tail.toString() === "" ? inline : null;
+  }
+
+  function handleTrailingInlineBeforeInput(event: InputEvent): void {
+    if (event.defaultPrevented || event.isComposing) return;
+    if (event.inputType !== "insertText" && event.inputType !== "insertReplacementText") return;
+    if (typeof event.data !== "string" || !event.data) return;
+    const inline = trailingInlineElementAtCaret();
+    if (!inline) return;
+    const parent = inline.parentNode;
+    const editable = closestEditable(inline);
+    if (!parent || !editable || !editable.isContentEditable) return;
+    event.preventDefault();
+    editable.focus({ preventScroll: true });
+    const next = inline.nextSibling;
+    let textNode = next && next.nodeType === Node.TEXT_NODE ? (next as Text) : null;
+    if (textNode) {
+      textNode.insertData(0, event.data);
+    } else {
+      textNode = document.createTextNode(event.data);
+      parent.insertBefore(textNode, next);
+    }
+    const caret = document.createRange();
+    caret.setStart(textNode, event.data.length);
+    caret.collapse(true);
+    selectRange(caret);
+    editable.dispatchEvent(
+      new InputEvent("input", { bubbles: true, inputType: event.inputType, data: event.data }),
+    );
+  }
+
   function handleInlineInput(blockId: string, raw: string): void {
     softEnterChainRef.current = null;
     const block = noteRef.current.blocks.find((entry) => entry.id === blockId);
@@ -2572,17 +2654,20 @@ export function PaperEditor({
 
   function updateInlineStateFromSelection(): void {
     if (mode !== "edit") {
+      setInlineEditableActive(false);
       setInlinePressed((previous) => (previous === NO_FORMAT ? previous : NO_FORMAT));
       setSelectionMenu((previous) => (previous ? null : previous));
       return;
     }
     if (document.querySelector(".app-modal-backdrop, .dialog-backdrop, .search-backdrop")) {
+      setInlineEditableActive(false);
       setSelectionMenu(null);
       return;
     }
     const selection = window.getSelection();
     const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
     if (!range) {
+      setInlineEditableActive(false);
       setSelectionMenu(null);
       return;
     }
@@ -2591,6 +2676,7 @@ export function PaperEditor({
     const editor =
       startEditor && startEditor === endEditor && startEditor.closest("#blocks") ? startEditor : null;
     const inlineEditor = editor && editor.matches(INLINE_EDITABLE_SELECTOR) ? editor : null;
+    setInlineEditableActive(Boolean(inlineEditor));
     const rangeStartElement =
       range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
     const rangeEndElement =
@@ -2756,210 +2842,216 @@ export function PaperEditor({
     window.setTimeout(updateInlineStateFromSelection, 0);
   }
 
-  function cancelInsertLinkSearch(): void {
-    if (linkSearchTimerRef.current !== null) {
-      window.clearTimeout(linkSearchTimerRef.current);
-      linkSearchTimerRef.current = null;
-    }
-    linkSearchTokenRef.current += 1;
-    setLinkLoading(false);
-    setLinkMatches([]);
-    setLinkSelected(-1);
-    setLinkSuggestionOpen(false);
+  function resolveInsertLinkTarget(rawTarget: string, chosenNoteId?: string | null): string {
+    const target = String(rawTarget || "").trim();
+    if (!target) return "";
+    const chosen = chosenNoteId && allNotesRef.current[chosenNoteId] ? chosenNoteId : null;
+    const resolved = chosen
+      ? { noteId: chosen, anchor: "" }
+      : resolveWikilinkTarget(Object.values(allNotesRef.current), target);
+    return resolved && isStableNoteId(resolved.noteId)
+      ? noteIdLinkTarget(resolved.noteId, resolved.anchor)
+      : target;
   }
 
-  function updateInsertLinkQuery(next: string): void {
-    setLinkValue(next);
-    setLinkTargetId(null);
-    setLinkError("");
-    if (linkSearchTimerRef.current !== null) {
-      window.clearTimeout(linkSearchTimerRef.current);
-      linkSearchTimerRef.current = null;
-    }
-    const query = next.trim();
-    const token = ++linkSearchTokenRef.current;
-    if (!query) {
-      setLinkSuggestionOpen(false);
-      setLinkLoading(false);
-      setLinkMatches([]);
-      setLinkSelected(-1);
-      return;
-    }
-    setLinkSuggestionOpen(true);
-    setLinkLoading(true);
-    setLinkMatches([]);
-    setLinkSelected(-1);
-    linkSearchTimerRef.current = window.setTimeout(() => {
-      linkSearchTimerRef.current = null;
-      if (token !== linkSearchTokenRef.current) return;
-      if (linkInputRef.current?.value.trim() !== query) return;
-      const results = searchLinkCandidates(Object.values(allNotesRef.current), noteRef.current.id, query);
-      setLinkMatches(results);
-      setLinkSelected(-1);
-      setLinkLoading(false);
-    }, SEARCH_DELAY_MS);
+  function syncInsertLinkDraft(draft: LinkEditFormDraft): void {
+    const current = linkInsertRef.current;
+    const draftLink = current?.draftLink;
+    if (!draftLink?.isConnected) return;
+    draftLink.textContent = draft.label;
+    const raw = draft.targetValue.trim();
+    draftLink.dataset.link = raw ? resolveInsertLinkTarget(raw, draft.chosenNoteId) : "";
   }
 
-  function chooseInsertLinkSuggestion(index: number): void {
-    const candidate = linkMatches[index];
-    if (!candidate) return;
-    cancelInsertLinkSearch();
-    setLinkValue(candidate.title);
-    setLinkTargetId(candidate.id);
-    setLinkError("");
-    window.setTimeout(() => {
-      const input = linkInputRef.current;
-      if (!input) return;
-      input.focus({ preventScroll: true });
-      input.setSelectionRange(candidate.title.length, candidate.title.length);
-    }, 0);
+  function rangeEndpointsInsideWikilink(range: Range): boolean {
+    return Boolean(
+      elementForNode(range.startContainer)?.closest("a.wikilink") ||
+        elementForNode(range.endContainer)?.closest("a.wikilink"),
+    );
   }
 
-  function clearInsertLinkSearch(): void {
-    cancelInsertLinkSearch();
-    setLinkValue("");
-    setLinkTargetId(null);
-    setLinkError("");
-    linkInputRef.current?.focus({ preventScroll: true });
+  function validateInsertLinkRange(): string | null {
+    const current = linkInsertRef.current;
+    if (!current?.range) return null;
+    return rangeEndpointsInsideWikilink(current.range)
+      ? "选区已经在链接内；请把光标移到链接外再插入。"
+      : null;
   }
 
   function openLinkPopover(): void {
     if (mode !== "edit") return;
-    closeSecretInsertPopover(false);
-    closeEditSecretForm(false);
-    hideSecretHoverBar();
     const selection = window.getSelection();
     const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+    if (!range) {
+      onToast("先把光标放进正文、引用、待办或列表的文字中");
+      return;
+    }
     if (rangeIntersectsSecretField(range)) {
       onToast("加密字段内仅支持纯文本，无法插入链接");
       return;
     }
-    if (range) {
-      const editor = closestEditable(range.commonAncestorContainer);
-      const unit = editor ? closestBlockUnit(editor) : null;
-      const startEditor = closestEditable(range.startContainer);
-      const endEditor = closestEditable(range.endContainer);
-      if (
-        editor &&
-        editor === startEditor &&
-        editor === endEditor &&
-        editor.matches(INLINE_EDITABLE_SELECTOR) &&
-        unit?.dataset.blockId
-      ) {
-        linkRangeRef.current = {
-          range: range.cloneRange(),
-          editable: editor,
-          blockId: unit.dataset.blockId,
-          itemId: editor.classList.contains("task-text")
-            ? editor.dataset.id
-            : editor.classList.contains("block-list-item")
-              ? editor.dataset.listId
-              : undefined,
-        };
-      }
-    }
-    if (!linkRangeRef.current) {
+    const editor = closestEditable(range.commonAncestorContainer);
+    const unit = editor ? closestBlockUnit(editor) : null;
+    const startEditor = closestEditable(range.startContainer);
+    const endEditor = closestEditable(range.endContainer);
+    if (
+      !editor ||
+      editor !== startEditor ||
+      editor !== endEditor ||
+      !editor.matches(INLINE_EDITABLE_SELECTOR) ||
+      !unit?.dataset.blockId
+    ) {
       onToast("先把光标放进正文、引用、待办或列表的文字中");
       return;
     }
-    cancelInsertLinkSearch();
-    setLinkOpen(true);
-    setLinkValue("");
-    setLinkError("");
-    setLinkTargetId(null);
-    setHeadingMenuOpen(false);
-    setBlockMenuOpen(false);
-    window.setTimeout(() => linkInputRef.current?.focus({ preventScroll: true }), 0);
+    const selectedText = range.collapsed ? "" : range.toString().replace(/\s+/g, " ").trim();
+    if (!selectedText) {
+      if (rangeEndpointsInsideWikilink(range)) {
+        onToast("选区已经在链接内；请把光标移到链接外再插入。");
+        return;
+      }
+    }
+    const blockId = unit.dataset.blockId;
+    const itemId = editor.classList.contains("task-text")
+      ? editor.dataset.id
+      : editor.classList.contains("block-list-item")
+        ? editor.dataset.listId
+        : undefined;
+    closeAllMenus();
+    let draftLink: HTMLAnchorElement | null = null;
+    let anchor: PopupAnchor;
+    if (selectedText) {
+      anchor = inlineRangeAnchor(range);
+    } else {
+      draftLink = document.createElement("a");
+      draftLink.className = "wikilink";
+      draftLink.dataset.link = "";
+      draftLink.dataset.insertLinkDraft = "true";
+      draftLink.textContent = "链接";
+      range.deleteContents();
+      range.insertNode(draftLink);
+      syncEditableEmptyState(editor);
+      anchor = rectAnchor(draftLink.getBoundingClientRect());
+    }
+    const position = placePopup(anchor, 340, 230, { gap: 10, align: "start" });
+    const next: PendingLinkInsertState = {
+      position,
+      editable: editor,
+      blockId,
+      itemId,
+      range: selectedText ? range.cloneRange() : null,
+      selectedText,
+      draftLink,
+    };
+    linkInsertRef.current = next;
+    setActiveBlockId(blockId);
+    setLinkInsert(next);
+    if (draftLink) {
+      // Keep the draft focused until the form moves focus into its first field.
+      const after = document.createRange();
+      after.setStartAfter(draftLink);
+      after.collapse(true);
+      selectRange(after);
+    }
   }
 
   function closeLinkPopover(restoreEditorFocus = false): void {
-    const saved = linkRangeRef.current;
-    cancelInsertLinkSearch();
-    setLinkOpen(false);
-    setLinkValue("");
-    setLinkError("");
-    setLinkTargetId(null);
-    linkRangeRef.current = null;
-    if (restoreEditorFocus && saved && saved.editable.isConnected) {
-      saved.editable.focus({ preventScroll: true });
-      try {
-        const restored = saved.range.cloneRange();
-        if (saved.editable.contains(restored.commonAncestorContainer)) selectRange(restored);
-        else placeCaret(saved.editable, "end");
-      } catch {
-        placeCaret(saved.editable, "end");
+    const current = linkInsertRef.current;
+    linkInsertRef.current = null;
+    setLinkInsert(null);
+    if (!current) return;
+    const draftLink = current.draftLink?.isConnected ? current.draftLink : null;
+    let draftCaret: { node: Node; offset: number } | null = null;
+    if (draftLink) {
+      const parent = draftLink.parentNode;
+      if (parent) {
+        draftCaret = {
+          node: parent,
+          offset: Array.prototype.indexOf.call(parent.childNodes, draftLink),
+        };
+        draftLink.remove();
       }
+      if (current.editable.isConnected) syncEditableEmptyState(current.editable);
+    }
+    if (!restoreEditorFocus || !current.editable.isConnected) return;
+    current.editable.focus({ preventScroll: true });
+    try {
+      if (draftCaret) {
+        const caret = document.createRange();
+        caret.setStart(draftCaret.node, Math.min(draftCaret.offset, draftCaret.node.childNodes.length));
+        caret.collapse(true);
+        selectRange(caret);
+      } else if (current.range && current.editable.contains(current.range.commonAncestorContainer)) {
+        selectRange(current.range.cloneRange());
+      } else {
+        placeCaret(current.editable, "end");
+      }
+    } catch {
+      placeCaret(current.editable, "end");
     }
   }
 
   function openLinkPopoverFromToolbar(): void {
-    if (linkOpen) {
-      closeLinkPopover(false);
+    if (linkInsertRef.current) {
+      closeLinkPopover(true);
       return;
     }
     openLinkPopover();
   }
 
-  function insertLink(overrideTarget?: string, targetNoteId?: string): void {
-    const target = (overrideTarget ?? linkValue).trim();
-    if (!target) {
-      setLinkError("请输入要链接到的笔记标题");
-      linkInputRef.current?.focus();
+  function saveInsertLink(draft: LinkEditFormDraft): void {
+    const current = linkInsertRef.current;
+    if (!current) return;
+    const label = draft.label.trim();
+    const target = draft.targetValue.trim();
+    if (!label || !target) return;
+    if (!current.editable.isConnected) {
+      closeLinkPopover(false);
+      onToast("链接所在内容已变化，请重新插入");
       return;
     }
-    const saved = linkRangeRef.current;
-    if (!saved || !saved.editable.isConnected) {
-      setLinkError("请先把光标放进正文、引用、待办或列表的文字中");
+    if (!current.draftLink && current.range && rangeEndpointsInsideWikilink(current.range)) {
+      onToast("选区已经在链接内；请把光标移到链接外再插入。");
       return;
     }
-    let range: Range;
-    try {
-      range = saved.range.cloneRange();
-    } catch {
-      setLinkError("原选区已失效，请重新选中文字后再试");
+    const linkTarget = resolveInsertLinkTarget(target, draft.chosenNoteId);
+    if (current.draftLink) {
+      const draftLink = current.draftLink;
+      if (!draftLink.isConnected) {
+        closeLinkPopover(false);
+        onToast("链接占位内容已变化，请重新插入");
+        return;
+      }
+      draftLink.className = "wikilink";
+      draftLink.textContent = label;
+      draftLink.dataset.link = linkTarget;
+      delete draftLink.dataset.insertLinkDraft;
+      current.draftLink = null;
+      const targetNode = inlineEditTargetForNode(draftLink);
+      current.editable.focus({ preventScroll: true });
+      focusAfterEditorNode(draftLink, current.editable);
+      commitEditedInlineTarget(targetNode ?? { editable: current.editable, blockId: current.blockId, itemId: current.itemId });
+      closeLinkPopover(false);
+      updateInlineStateFromSelection();
       return;
     }
-    if (!saved.editable.contains(range.commonAncestorContainer)) {
-      setLinkError("原选区已失效，请重新选中文字后再试");
+    if (!current.range || !current.editable.contains(current.range.commonAncestorContainer)) {
+      closeLinkPopover(false);
+      onToast("原选区已失效，请重新选中文字后再试");
       return;
     }
-    const selectedText = range.collapsed ? target : range.toString().trim() || target;
-    const chosenNoteId =
-      targetNoteId && allNotesRef.current[targetNoteId] ? targetNoteId : null;
-    const resolved = chosenNoteId
-      ? { noteId: chosenNoteId, anchor: "" }
-      : resolveWikilinkTarget(Object.values(allNotesRef.current), target);
-    const linkTarget =
-      resolved && isStableNoteId(resolved.noteId)
-        ? noteIdLinkTarget(resolved.noteId, resolved.anchor)
-        : target;
-    const anchorHtml = `<a class="wikilink" href="#" contenteditable="false" data-link="${escapeHtml(linkTarget)}">${escapeHtml(selectedText)}</a>`;
+    const range = current.range.cloneRange();
+    const anchor = document.createElement("a");
+    anchor.className = "wikilink";
+    anchor.dataset.link = linkTarget;
+    anchor.textContent = label;
     range.deleteContents();
-    const template = document.createElement("template");
-    template.innerHTML = anchorHtml;
-    const fragment = template.content;
-    const last = fragment.lastChild;
-    range.insertNode(fragment);
-    const after = document.createRange();
-    if (last) after.setStartAfter(last);
-    else after.setStart(range.startContainer, range.startOffset);
-    after.collapse(true);
-    saved.editable.focus({ preventScroll: true });
-    selectRange(after);
-    syncEditableEmptyState(saved.editable);
-    const html = cleanInlineHtml(saved.editable.innerHTML);
-    if (saved.itemId) {
-      if (saved.editable.classList.contains("block-list-item")) updateListItemHtml(saved.blockId, saved.itemId, html);
-      else onUpdateTaskHtml(saved.blockId, saved.itemId, html);
-    } else onUpdateInlineHtml(saved.blockId, html);
-    setActiveBlockId(saved.blockId);
-    recordEdit();
-    cancelInsertLinkSearch();
-    setLinkOpen(false);
-    setLinkValue("");
-    setLinkError("");
-    setLinkTargetId(null);
-    linkRangeRef.current = null;
+    range.insertNode(anchor);
+    current.editable.focus({ preventScroll: true });
+    focusAfterEditorNode(anchor, current.editable);
+    syncEditableEmptyState(current.editable);
+    commitEditedInlineTarget({ editable: current.editable, blockId: current.blockId, itemId: current.itemId });
+    closeLinkPopover(false);
     updateInlineStateFromSelection();
   }
 
@@ -3053,9 +3145,23 @@ export function PaperEditor({
     const current = editLinkRef.current;
     editLinkRef.current = null;
     setEditLink(null);
+    if (current?.anchor.isConnected) {
+      current.anchor.textContent = current.initialLabel;
+      current.anchor.dataset.link = current.initialTargetRaw;
+    }
     if (restoreFocus && current?.anchor.isConnected && current.editable.isConnected) {
       focusAfterEditorNode(current.anchor, current.editable);
     }
+  }
+
+  function syncEditLinkDraft(draft: LinkEditFormDraft): void {
+    const current = editLinkRef.current;
+    const anchor = current?.anchor;
+    if (!current || !anchor?.isConnected) return;
+    anchor.textContent = draft.label;
+    anchor.dataset.link = draft.targetDirty
+      ? resolveEditedLinkTarget(Object.values(allNotesRef.current), current.initialTargetRaw, draft)
+      : current.initialTargetRaw;
   }
 
   function commitEditedInlineTarget(target: InlineEditTarget): void {
@@ -3093,13 +3199,17 @@ export function PaperEditor({
       chosenNoteId: draft.chosenNoteId,
     });
     if (draft.targetDirty && !linkTarget) return;
-    const currentLabel = (anchor.textContent ?? "").trim();
-    const currentTarget = (anchor.dataset.link || anchor.textContent || "").trim();
-    if (label === currentLabel && linkTarget === currentTarget) {
+    if (label === current.initialLabel.trim() && linkTarget === initialTargetRaw) {
+      anchor.textContent = current.initialLabel;
+      anchor.dataset.link = initialTargetRaw;
       closeEditLinkForm(false);
       focusAfterEditorNode(anchor, editable);
       return;
     }
+    // The form edits the live DOM while composing. Once confirmed, the saved
+    // state becomes the new cancel baseline before the popup closes.
+    current.initialLabel = label;
+    current.initialTargetRaw = linkTarget;
     anchor.className = "wikilink";
     anchor.textContent = label;
     anchor.dataset.link = linkTarget;
@@ -3151,10 +3261,15 @@ export function PaperEditor({
     const related = event.relatedTarget instanceof Node ? event.relatedTarget : null;
     const field = target?.closest<HTMLElement>(`.${SECRET_FIELD_CLASS}`) ?? null;
     if (field && blocksRef.current?.contains(field)) {
-      // Hover actions work in both edit and read mode; wikilink actions below
-      // remain edit-only so read mode never shows two toolbars.
-      if (editSecretRef.current || editLinkRef.current || secretInsertRangeRef.current) return;
       if (related && field.contains(related)) return;
+      if (mode === "read") {
+        showSecretReadPreview(field);
+        return;
+      }
+      if (mode !== "edit") return;
+      // The edit/remove toolbar is edit-only; read mode reveals the plaintext
+      // preview instead, so the two overlay families never compete.
+      if (editSecretRef.current || editLinkRef.current || secretInsertRangeRef.current) return;
       secretHoverOverFieldRef.current = true;
       showSecretHoverBar(field);
       return;
@@ -3172,9 +3287,16 @@ export function PaperEditor({
     const related = event.relatedTarget instanceof Node ? event.relatedTarget : null;
     const field = target?.closest<HTMLElement>(`.${SECRET_FIELD_CLASS}`) ?? null;
     if (field) {
+      if (related && field.contains(related)) return;
+      if (mode === "read") {
+        const activeRead = secretReadRef.current;
+        if (!activeRead || activeRead.field !== field) return;
+        secretReadOverFieldRef.current = false;
+        scheduleSecretReadHide();
+        return;
+      }
       const active = secretHoverRef.current;
       if (!active || active.anchor !== field) return;
-      if (related && field.contains(related)) return;
       secretHoverOverFieldRef.current = false;
       if (related && secretHoverBarRef.current?.contains(related)) return;
       scheduleSecretHoverHide();
@@ -3189,6 +3311,20 @@ export function PaperEditor({
     linkHoverOverLinkRef.current = false;
     if (related && linkHoverBarRef.current?.contains(related)) return;
     scheduleLinkHoverHide();
+  }
+
+  function handleBlocksPointerMove(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (mode !== "read" && mode !== "edit") return;
+    const target = event.target instanceof Element ? event.target : null;
+    const field = target?.closest<HTMLElement>(`.${SECRET_FIELD_CLASS}`) ?? null;
+    if (!field || !blocksRef.current?.contains(field)) return;
+    if (mode === "read") {
+      showSecretReadPreview(field);
+      return;
+    }
+    // Moving within a field after an overlay was dismissed (for example by a
+    // click outside or an inner scroller) reopens the edit/remove bar.
+    showSecretHoverBar(field);
   }
 
   function handleLinkHoverBarEnter(): void {
@@ -3245,7 +3381,15 @@ export function PaperEditor({
   }
 
   function showSecretHoverBar(anchor: HTMLElement): void {
-    if (!anchor.isConnected || editSecretRef.current || editLinkRef.current || secretInsertRangeRef.current) return;
+    if (
+      mode !== "edit" ||
+      !anchor.isConnected ||
+      editSecretRef.current ||
+      editLinkRef.current ||
+      secretInsertRangeRef.current
+    ) {
+      return;
+    }
     clearSecretHoverTimer();
     hideLinkHoverBar();
     const position = placeSecretHoverBar(anchor);
@@ -3277,6 +3421,64 @@ export function PaperEditor({
     scheduleSecretHoverHide();
   }
 
+  function clearSecretReadHideTimer(): void {
+    if (secretReadHideTimerRef.current === null) return;
+    window.clearTimeout(secretReadHideTimerRef.current);
+    secretReadHideTimerRef.current = null;
+  }
+
+  function hideSecretReadPreview(): void {
+    clearSecretReadHideTimer();
+    secretReadOverFieldRef.current = false;
+    secretReadOverPreviewRef.current = false;
+    if (secretReadRef.current) {
+      secretReadRef.current = null;
+      setSecretRead(null);
+    }
+  }
+
+  function scheduleSecretReadHide(): void {
+    clearSecretReadHideTimer();
+    secretReadHideTimerRef.current = window.setTimeout(() => {
+      secretReadHideTimerRef.current = null;
+      if (secretReadOverFieldRef.current || secretReadOverPreviewRef.current) return;
+      hideSecretReadPreview();
+    }, 160);
+  }
+
+  function showSecretReadPreview(field: HTMLElement): void {
+    if (mode !== "read" || !field.isConnected) return;
+    const block = decodeSecretPayload(field.dataset.secret ?? "");
+    if (!block) {
+      hideSecretReadPreview();
+      return;
+    }
+    clearSecretReadHideTimer();
+    secretReadOverFieldRef.current = true;
+    const position = placePopup(rectAnchor(field.getBoundingClientRect()), 260, 90, {
+      gap: 10,
+      align: "start",
+    });
+    const current = secretReadRef.current;
+    if (current?.field === field) {
+      if (position.left !== current.position.left || position.top !== current.position.top) {
+        const next = { ...current, position };
+        secretReadRef.current = next;
+        setSecretRead(next);
+      }
+      return;
+    }
+    secretReadSeqRef.current += 1;
+    const next: SecretReadPreviewState = {
+      field,
+      block,
+      position,
+      token: secretReadSeqRef.current,
+    };
+    secretReadRef.current = next;
+    setSecretRead(next);
+  }
+
   function createSecretFieldElement(label: string, payload: string): HTMLSpanElement {
     const field = document.createElement("span");
     field.className = SECRET_FIELD_CLASS;
@@ -3292,9 +3494,28 @@ export function PaperEditor({
     return field;
   }
 
+  /** Transient caret placeholder; deliberately has no ciphertext payload yet. */
+  function createSecretDraftElement(label: string): HTMLSpanElement {
+    const field = document.createElement("span");
+    field.className = SECRET_FIELD_CLASS;
+    field.dataset.secretDraft = "true";
+    const text = document.createElement("span");
+    text.className = SECRET_LABEL_CLASS;
+    text.textContent = label;
+    field.append(text);
+    return field;
+  }
+
+  function syncSecretInsertDraftLabel(display: string): void {
+    const draft = secretInsertRangeRef.current?.draftField;
+    if (!draft?.isConnected) return;
+    const label = draft.querySelector<HTMLElement>(`.${SECRET_LABEL_CLASS}`);
+    if (label) label.textContent = display;
+  }
+
   function toggleSecretInsertPopover(trigger: HTMLElement): void {
     if (secretInsertRangeRef.current) {
-      if (!secretInsertBusyRef.current) closeSecretInsertPopover(false);
+      if (!secretInsertBusyRef.current) closeSecretInsertPopover(true);
       return;
     }
     if (mode !== "edit") return;
@@ -3322,27 +3543,52 @@ export function PaperEditor({
       onToast("先把光标放进正文、引用、待办或列表的文字中");
       return;
     }
+    const blockId = unit.dataset.blockId;
+    const itemId = editor.classList.contains("task-text")
+      ? editor.dataset.id
+      : editor.classList.contains("block-list-item")
+        ? editor.dataset.listId
+        : undefined;
+    const selectedLabel = range.collapsed ? "" : normalizeSecretLabelText(range.toString()).trim();
     const saved: SavedSecretInsertRange = {
       range: range.cloneRange(),
       editable: editor,
-      blockId: unit.dataset.blockId,
-      itemId: editor.classList.contains("task-text")
-        ? editor.dataset.id
-        : editor.classList.contains("block-list-item")
-          ? editor.dataset.listId
-          : undefined,
+      blockId,
+      itemId,
     };
-    const initialDisplay = range.collapsed
-      ? ""
-      : normalizeSecretLabelText(range.toString()).trim();
-    const position = placePopup(rectAnchor(trigger.getBoundingClientRect()), 340, 330, {
-      gap: 6,
-      align: "start",
-    });
     closeAllMenus();
+    let draftField: HTMLSpanElement | null = null;
+    let anchor: PopupAnchor;
+    let initialDisplay: string;
+    if (selectedLabel) {
+      initialDisplay = selectedLabel;
+      anchor = inlineRangeAnchor(range);
+    } else {
+      // Like the link insertion flow, a bare caret receives a real inline
+      // placeholder at once. It stays DOM-only (no ciphertext payload and not
+      // written to the model) until encryption succeeds.
+      initialDisplay = "加密文本";
+      draftField = createSecretDraftElement(initialDisplay);
+      const draftRange = range.cloneRange();
+      draftRange.deleteContents();
+      draftRange.insertNode(draftField);
+      saved.draftField = draftField;
+      syncEditableEmptyState(editor);
+      const after = document.createRange();
+      after.setStartAfter(draftField);
+      after.collapse(true);
+      editor.focus({ preventScroll: true });
+      selectRange(after);
+      anchor = rectAnchor(draftField.getBoundingClientRect());
+    }
+    const position = placePopup(anchor, 340, 330, { gap: 10, align: "start" });
     secretInsertRangeRef.current = saved;
     secretInsertBusyRef.current = false;
+    setActiveBlockId(blockId);
     setSecretInsert({ position, initialDisplay });
+    // The trigger argument is kept for the toolbar's overflow-group callers;
+    // placement is now deliberately anchored to the caret/selection instead.
+    void trigger;
   }
 
   function closeSecretInsertPopover(restoreEditorFocus = false): void {
@@ -3350,12 +3596,33 @@ export function PaperEditor({
     secretInsertRangeRef.current = null;
     secretInsertBusyRef.current = false;
     setSecretInsert(null);
-    if (!restoreEditorFocus || !saved || !saved.editable.isConnected) return;
+    if (!saved) return;
+    const draft = saved.draftField?.isConnected ? saved.draftField : null;
+    let draftCaret: { node: Node; offset: number } | null = null;
+    if (draft) {
+      const parent = draft.parentNode;
+      if (parent) {
+        draftCaret = {
+          node: parent,
+          offset: Array.prototype.indexOf.call(parent.childNodes, draft),
+        };
+        draft.remove();
+      }
+      if (saved.editable.isConnected) syncEditableEmptyState(saved.editable);
+    }
+    if (!restoreEditorFocus || !saved.editable.isConnected) return;
     saved.editable.focus({ preventScroll: true });
     try {
-      const restored = saved.range.cloneRange();
-      if (saved.editable.contains(restored.commonAncestorContainer)) selectRange(restored);
-      else placeCaret(saved.editable, "end");
+      if (draftCaret) {
+        const caret = document.createRange();
+        caret.setStart(draftCaret.node, Math.min(draftCaret.offset, draftCaret.node.childNodes.length));
+        caret.collapse(true);
+        selectRange(caret);
+      } else {
+        const restored = saved.range.cloneRange();
+        if (saved.editable.contains(restored.commonAncestorContainer)) selectRange(restored);
+        else placeCaret(saved.editable, "end");
+      }
     } catch {
       placeCaret(saved.editable, "end");
     }
@@ -3366,50 +3633,59 @@ export function PaperEditor({
     if (!saved || !saved.editable.isConnected) {
       throw new Error("原选区已失效，请重新选中文字后再试");
     }
-    let range: Range;
-    try {
-      range = saved.range.cloneRange();
-    } catch {
-      throw new Error("原选区已失效，请重新选中文字后再试");
-    }
-    if (!saved.editable.contains(range.commonAncestorContainer)) {
-      throw new Error("原选区已失效，请重新选中文字后再试");
+    const draftField = saved.draftField?.isConnected ? saved.draftField : null;
+    let range: Range | null = null;
+    if (!draftField) {
+      try {
+        range = saved.range.cloneRange();
+      } catch {
+        throw new Error("原选区已失效，请重新选中文字后再试");
+      }
+      if (!saved.editable.contains(range.commonAncestorContainer)) {
+        throw new Error("原选区已失效，请重新选中文字后再试");
+      }
     }
     const cleanedDisplay = cleanSecretLabelText(display);
     if (Array.from(cleanedDisplay).length > SECRET_LABEL_MAX_CHARS) {
       throw new Error(`显示文本最多 ${SECRET_LABEL_MAX_CHARS} 个字符`);
     }
     const label = cleanedDisplay.trim();
-    // createSecret only resolves inside the desktop app; in demo mode it
-    // rejects and the form turns that into an inline error. Empty display
-    // text is a valid encrypted field: the lock mark and payload still exist.
+    // Empty labels remain valid encrypted fields; only a missing ciphertext
+    // payload is an error. Browser demo mode rejects createSecret and the form
+    // shows that error while leaving any placeholder/cancel path intact.
     const block = await createSecret(label, secret);
     const payload = secretPayloadFromBlock(block);
     if (!payload) throw new Error("加密服务返回了无效的密文引用");
-    if (!saved.editable.isConnected || !saved.editable.contains(range.commonAncestorContainer)) {
+    if (secretInsertRangeRef.current !== saved || !saved.editable.isConnected) {
+      throw new Error("插入窗口已关闭，请重新选择位置后再试");
+    }
+    if (draftField) {
+      if (!draftField.isConnected) {
+        throw new Error("加密占位内容已变化，请重新插入");
+      }
+      const field = createSecretFieldElement(label, payload);
+      draftField.replaceWith(field);
+      saved.draftField = null;
+      saved.editable.focus({ preventScroll: true });
+      focusAfterEditorNode(field, saved.editable);
+      syncEditableEmptyState(saved.editable);
+      commitEditedInlineTarget({ editable: saved.editable, blockId: saved.blockId, itemId: saved.itemId });
+      secretInsertRangeRef.current = null;
+      secretInsertBusyRef.current = false;
+      setSecretInsert(null);
+      updateInlineStateFromSelection();
+      return;
+    }
+    if (!range || !saved.editable.contains(range.commonAncestorContainer)) {
       throw new Error("原选区已失效，请重新选中文字后再试");
     }
     const field = createSecretFieldElement(label, payload);
     range.deleteContents();
     range.insertNode(field);
-    const after = document.createRange();
-    after.setStartAfter(field);
-    after.collapse(true);
     saved.editable.focus({ preventScroll: true });
-    selectRange(after);
+    focusAfterEditorNode(field, saved.editable);
     syncEditableEmptyState(saved.editable);
-    const html = cleanInlineHtml(saved.editable.innerHTML);
-    if (saved.itemId) {
-      if (saved.editable.classList.contains("block-list-item")) {
-        updateListItemHtml(saved.blockId, saved.itemId, html);
-      } else {
-        onUpdateTaskHtml(saved.blockId, saved.itemId, html);
-      }
-    } else {
-      onUpdateInlineHtml(saved.blockId, html);
-    }
-    setActiveBlockId(saved.blockId);
-    recordEdit();
+    commitEditedInlineTarget({ editable: saved.editable, blockId: saved.blockId, itemId: saved.itemId });
     secretInsertRangeRef.current = null;
     secretInsertBusyRef.current = false;
     setSecretInsert(null);
@@ -3430,7 +3706,7 @@ export function PaperEditor({
       return;
     }
     const position = placePopup(rectAnchor(field.getBoundingClientRect()), 330, 280, {
-      gap: 8,
+      gap: 10,
       align: "start",
     });
     closeAllMenus();
@@ -5368,8 +5644,8 @@ export function PaperEditor({
         closeEditLinkForm(true);
         return;
       }
-      if 	(selectionMenu) setSelectionMenu(null);
-      if (linkOpen) closeLinkPopover(false);
+      if (selectionMenu) setSelectionMenu(null);
+      if (linkInsertRef.current) closeLinkPopover(false);
       if (codeOptions) {
         const trigger = codeOptions.trigger;
         setCodeOptions(null);
@@ -5415,9 +5691,9 @@ export function PaperEditor({
       if (moreOpen && !target.closest("#moreBtn") && !target.closest("#moreMenu")) setMoreOpen(false);
       if (editLinkRef.current && !target.closest("[data-link-edit-scope]")) closeEditLinkForm(false);
       if (
-        linkOpen &&
-        !target.closest(".editor-link-anchor") &&
-        !target.closest("#insertLinkSuggestions")
+        linkInsertRef.current &&
+        !target.closest("[data-link-edit-scope]") &&
+        !target.closest("[data-link-insert-trigger]")
       ) {
         closeLinkPopover(false);
       }
@@ -5435,6 +5711,13 @@ export function PaperEditor({
         !target.closest("[data-secret-edit-scope]")
       ) {
         closeEditSecretForm(false);
+      }
+      if (
+        secretReadRef.current &&
+        !target.closest("#secretReadPopover") &&
+        !target.closest(`.${SECRET_FIELD_CLASS}`)
+      ) {
+        hideSecretReadPreview();
       }
       if (
         codeOptions &&
@@ -5465,7 +5748,11 @@ export function PaperEditor({
   useEffect(() => {
     const root = blocksRef.current;
     if (!root) return;
-    const onBeforeInput = (event: Event) => handleSecretLabelBeforeInput(event as InputEvent);
+    const onBeforeInput = (event: Event) => {
+      const inputEvent = event as InputEvent;
+      handleTrailingInlineBeforeInput(inputEvent);
+      handleSecretLabelBeforeInput(inputEvent);
+    };
     root.addEventListener("beforeinput", onBeforeInput, true);
     return () => root.removeEventListener("beforeinput", onBeforeInput, true);
     // DOM listener only uses refs/stable helpers; the handler closes over refs.
@@ -5615,29 +5902,41 @@ export function PaperEditor({
     const hideForScroll = () => {
       setSelectionMenu(null);
       setTableSizePicker(null);
+      closeLinkPopover(false);
       closeEditLinkForm(false);
       hideLinkHoverBar();
       closeSecretInsertPopover(false);
       closeEditSecretForm(false);
       hideSecretHoverBar();
+      hideSecretReadPreview();
     };
     const scroller = scrollerRef.current;
-    scroller?.addEventListener("scroll", hideForScroll, { passive: true });
+    // Capture scrolling inside blocks as well as the editor scroller itself:
+    // scroll events do not bubble from nested table/code scrollers. Portaled
+    // popovers and their own scroll areas live outside the scroller subtree.
+    const handleScroll = (event: Event) => {
+      const target = event.target;
+      if (!scroller || !(target instanceof Node) || !scroller.contains(target)) return;
+      hideForScroll();
+    };
+    if (scroller) document.addEventListener("scroll", handleScroll, { capture: true, passive: true });
     const onResize = () => {
       setSelectionMenu(null);
       setContext(null);
       setCodeOptions(null);
       setTableSizePicker(null);
       setOverflowOpen(false);
+      closeLinkPopover(false);
       closeEditLinkForm(false);
       hideLinkHoverBar();
       closeSecretInsertPopover(false);
       closeEditSecretForm(false);
       hideSecretHoverBar();
+      hideSecretReadPreview();
     };
     window.addEventListener("resize", onResize);
     return () => {
-      scroller?.removeEventListener("scroll", hideForScroll);
+      if (scroller) document.removeEventListener("scroll", handleScroll, { capture: true });
       window.removeEventListener("resize", onResize);
     };
   }, []);
@@ -5663,9 +5962,11 @@ export function PaperEditor({
   }, [mode, epoch, activeBlockId]);
 
   useEffect(() => {
+    closeLinkPopover(false);
     closeSecretInsertPopover(false);
     closeEditSecretForm(false);
     hideSecretHoverBar();
+    hideSecretReadPreview();
     if (mode === "edit") return;
     closeEditLinkForm(false);
     hideLinkHoverBar();
@@ -5707,7 +6008,7 @@ export function PaperEditor({
     }
   });
 
-  // Secret field overlays work in both edit and read mode. Keep their bars
+  // Keep the edit/remove bar, edit popup and read-only plaintext preview
   // anchored while typing wraps the line, and drop overlays whose DOM node
   // was remounted by an external change.
   useLayoutEffect(() => {
@@ -5729,7 +6030,7 @@ export function PaperEditor({
       closeEditSecretForm(false);
     } else if (current) {
       const position = placePopup(rectAnchor(current.field.getBoundingClientRect()), 330, 280, {
-        gap: 8,
+        gap: 10,
         align: "start",
       });
       if (position.left !== current.position.left || position.top !== current.position.top) {
@@ -5738,7 +6039,26 @@ export function PaperEditor({
         setEditSecret(next);
       }
     }
-    if (secretInsertRangeRef.current && !secretInsertRangeRef.current.editable.isConnected) {
+    const readPreview = secretReadRef.current;
+    if (readPreview && (mode !== "read" || !readPreview.field.isConnected)) {
+      hideSecretReadPreview();
+    } else if (readPreview) {
+      const position = placePopup(rectAnchor(readPreview.field.getBoundingClientRect()), 260, 90, {
+        gap: 10,
+        align: "start",
+      });
+      if (position.left !== readPreview.position.left || position.top !== readPreview.position.top) {
+        const next = { ...readPreview, position };
+        secretReadRef.current = next;
+        setSecretRead(next);
+      }
+    }
+    if (
+      secretInsertRangeRef.current &&
+      (!secretInsertRangeRef.current.editable.isConnected ||
+        (secretInsertRangeRef.current.draftField &&
+          !secretInsertRangeRef.current.draftField.isConnected))
+    ) {
       closeSecretInsertPopover(false);
     }
   });
@@ -5754,6 +6074,10 @@ export function PaperEditor({
       window.clearTimeout(secretHoverHideTimerRef.current);
       secretHoverHideTimerRef.current = null;
     }
+    if (secretReadHideTimerRef.current !== null) {
+      window.clearTimeout(secretReadHideTimerRef.current);
+      secretReadHideTimerRef.current = null;
+    }
   }, []);
 
   /* ───────────────────────── Derived menu data + render ───────────────────────── */
@@ -5768,11 +6092,6 @@ export function PaperEditor({
     : null;
   const codeOptionsBlock = codeOptions && codeOptions.kind !== "table" && optionsBlock?.type === "code" ? optionsBlock : null;
   const tableOptionsBlock = codeOptions?.kind === "table" && optionsBlock?.type === "table" ? optionsBlock : null;
-  const linkMenuOpen = linkOpen && linkSuggestionOpen && Boolean(linkValue.trim());
-  const linkSelectedSafe =
-    linkMenuOpen && !linkLoading && linkMatches.length && linkSelected >= 0
-      ? Math.min(linkSelected, linkMatches.length - 1)
-      : -1;
   const orderedListStarts = listDisplayStarts(note.blocks);
 
   const blockHandlers: BlockHandlers = {
@@ -5818,8 +6137,6 @@ export function PaperEditor({
   } as CSSProperties;
   const headingSubmenuOpen = blockHeadingSubmenuOpen;
   const pressedForToolbar: InlineFormatState = inlinePressed;
-  const linkInputId = "insertLinkInput";
-
   function handleInlinePaste(event: ReactClipboardEvent<HTMLElement>, blockId: string, itemId?: string): void {
     const editable = event.currentTarget;
     const block = noteRef.current.blocks.find((entry) => entry.id === blockId);
@@ -6105,11 +6422,12 @@ export function PaperEditor({
         id={inOverflow ? "insertSecretOverflowBtn" : "insertSecretBtn"}
         type="button"
         aria-label="插入加密内容"
-        title={inOverflow ? undefined : "插入加密内容"}
-        aria-haspopup="dialog"
-        aria-expanded={Boolean(secretInsert)}
-        aria-controls={secretInsert ? "secretInsertPopover" : undefined}
-        onMouseDown={(event) => event.preventDefault()}
+          title={inOverflow ? undefined : "插入加密内容"}
+          aria-haspopup="dialog"
+          aria-expanded={Boolean(secretInsert)}
+          aria-controls={secretInsert ? "secretInsertPopover" : undefined}
+          disabled={!inlineEditableActive && !secretInsert}
+          onMouseDown={(event) => event.preventDefault()}
         onClick={(event) => toggleSecretInsertPopover(event.currentTarget)}
       >
         <Icon name="ic-tabler-lock-outline" />
@@ -6455,117 +6773,22 @@ export function PaperEditor({
             <span className="editor-tool-sep" aria-hidden="true" />
             <div className="editor-tool-group editor-insert-group editor-link-anchor" role="group" aria-label="插入">
               <button
+                id="insertLinkBtn"
+                data-link-insert-trigger="true"
                 className="editor-tool-button editor-icon-button"
                 type="button"
                 aria-label="插入链接"
                 aria-haspopup="dialog"
-                aria-expanded={linkOpen}
+                aria-expanded={Boolean(linkInsert)}
                 aria-controls="insertLinkPopover"
                 title="插入指向其他笔记的链接"
+                disabled={!inlineEditableActive && !linkInsert}
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={openLinkPopoverFromToolbar}
               >
                 <Icon name="ic-tabler-link-plus-outline" />
               </button>
               {renderInsertMovableButtons(false)}
-              <div
-                className="popover editor-link-popover"
-                id="insertLinkPopover"
-                role="dialog"
-                aria-labelledby="insertLinkTitle"
-                hidden={!linkOpen}
-              >
-                <div className="editor-link-head">
-                  <strong className="editor-link-title" id="insertLinkTitle">链接到笔记</strong>
-                  <p className="editor-link-hint" id="insertLinkHint">搜索标题或标签；选中文字会成为显示文字。</p>
-                </div>
-                <RemoteSearchTrigger
-                  rootId="insertLinkSearch"
-                  triggerId="insertLinkTrigger"
-                  triggerRef={linkTriggerRef}
-                  inputRef={linkInputRef}
-                  id={linkInputId}
-                  aria-controls="insertLinkSuggestions"
-                  aria-activedescendant={
-                    linkMenuOpen && linkSelectedSafe >= 0
-                      ? `insertLinkOption-${linkSelectedSafe}`
-                      : undefined
-                  }
-                  aria-describedby="insertLinkHint insertLinkError"
-                  placeholder="搜索笔记标题或标签…"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={linkValue}
-                  open={linkMenuOpen}
-                  invalid={Boolean(linkError)}
-                  clearId="insertLinkClear"
-                  onValueChange={(event) => updateInsertLinkQuery(event.target.value)}
-                  onClear={clearInsertLinkSearch}
-                  onKeyDown={(event) => {
-                    if (isComposingKeyboardEvent(event)) return;
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      const chosen = linkSelectedSafe >= 0 ? linkMatches[linkSelectedSafe] : undefined;
-                      insertLink(chosen?.title, chosen?.id ?? linkTargetId ?? undefined);
-                    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                      if (!linkMenuOpen || linkLoading || !linkMatches.length) return;
-                      event.preventDefault();
-                      event.stopPropagation();
-                      const delta = event.key === "ArrowDown" ? 1 : -1;
-                      setLinkSelected((previous) => {
-                        if (previous < 0) {
-                          return delta === 1 ? 0 : linkMatches.length - 1;
-                        }
-                        return (previous + delta + linkMatches.length) % linkMatches.length;
-                      });
-                    } else if (event.key === "Escape") {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      closeLinkPopover(true);
-                    }
-                  }}
-                />
-                <p
-                  className="editor-link-status"
-                  id="insertLinkStatus"
-                  aria-live="polite"
-                  hidden={linkSelectedSafe < 0}
-                >
-                  {linkSelectedSafe >= 0
-                    ? `${linkMatches.length} 篇匹配；已选第 ${linkSelectedSafe + 1} 篇：${linkMatches[linkSelectedSafe]?.title ?? ""}`
-                    : ""}
-                </p>
-                <p className="editor-link-error" id="insertLinkError" role="alert" hidden={!linkError}>{linkError}</p>
-                <div className="editor-link-actions">
-                  <span className="editor-link-keys" aria-hidden="true">
-                    <kbd>↑</kbd><kbd>↓</kbd><span>选择</span><kbd>Enter</kbd><span>插入</span>
-                  </span>
-                  <button className="page-action" id="insertLinkCancel" type="button" onClick={() => closeLinkPopover(true)}>取消</button>
-                  <button
-                    className="page-action is-primary"
-                    id="insertLinkConfirm"
-                    type="button"
-                    onClick={() => {
-                      const chosen = linkSelectedSafe >= 0 ? linkMatches[linkSelectedSafe] : undefined;
-                      insertLink(chosen?.title, chosen?.id ?? linkTargetId ?? undefined);
-                    }}
-                  >
-                    插入链接
-                  </button>
-                </div>
-              </div>
-              <RemoteSearchMenu
-                id="insertLinkSuggestions"
-                anchorRef={linkTriggerRef}
-                open={linkMenuOpen}
-                loading={linkLoading}
-                selected={linkSelectedSafe}
-                query={linkValue}
-                matches={linkMatches}
-                emptyHint="仍可按当前文字插入链接"
-                optionIdPrefix="insertLinkOption"
-                onChoose={chooseInsertLinkSuggestion}
-              />
             </div>
             {usesOverflow ? (
               <>
@@ -6784,7 +7007,8 @@ export function PaperEditor({
               aria-label="正文"
               onContextMenu={handleBlocksContextMenu}
               onPointerDown={beginBlocksPointerDown}
-              onPointerOver={handleBlocksPointerOver}
+          onPointerOver={handleBlocksPointerOver}
+          onPointerMove={handleBlocksPointerMove}
               onPointerOut={handleBlocksPointerOut}
               onClick={(event) => {
                 const target = event.target as Element | null;
@@ -7142,7 +7366,7 @@ export function PaperEditor({
         />
       ) : null}
 
-      {secretHover && !editSecret && !secretInsert
+      {secretHover && mode === "edit" && !editSecret && !secretInsert
         ? createPortal(
             <div
               className="popover link-hover-bar secret-hover-bar"
@@ -7179,6 +7403,27 @@ export function PaperEditor({
             document.body,
           )
         : null}
+
+      {secretRead && mode === "read" ? (
+        <SecretReadPreview
+          key={secretRead.token}
+          position={secretRead.position}
+          block={secretRead.block}
+          onPointerEnter={() => {
+            secretReadOverPreviewRef.current = true;
+            clearSecretReadHideTimer();
+          }}
+          onPointerLeave={(event) => {
+            secretReadOverPreviewRef.current = false;
+            const related = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+            if (related && secretReadRef.current?.field.contains(related)) {
+              clearSecretReadHideTimer();
+              return;
+            }
+            scheduleSecretReadHide();
+          }}
+        />
+      ) : null}
 
       {linkHover && mode === "edit" && !editLink
         ? createPortal(
@@ -7238,8 +7483,27 @@ export function PaperEditor({
           )
         : null}
 
+      {linkInsert ? (
+        <LinkEditForm
+          key="insert-link"
+          variant="insert"
+          position={linkInsert.position}
+          notes={Object.values(allNotes)}
+          currentNoteId={note.id}
+          initialLabel={linkInsert.selectedText || "链接"}
+          initialTargetValue=""
+          initialTargetTitle=""
+          initialFocus={linkInsert.selectedText ? "label" : "target"}
+          onSave={saveInsertLink}
+          onClose={closeLinkPopover}
+          onDraftChange={syncInsertLinkDraft}
+          validateDraft={validateInsertLinkRange}
+        />
+      ) : null}
+
       {editLink ? (
         <LinkEditForm
+          variant="edit"
           position={editLink.position}
           notes={Object.values(allNotes)}
           currentNoteId={note.id}
@@ -7248,6 +7512,7 @@ export function PaperEditor({
           initialTargetTitle={editLink.initialTargetTitle}
           onSave={saveEditLinkForm}
           onClose={closeEditLinkForm}
+          onDraftChange={syncEditLinkDraft}
         />
       ) : null}
 
@@ -7257,6 +7522,7 @@ export function PaperEditor({
           initialDisplay={secretInsert.initialDisplay}
           onSubmit={submitSecretInsert}
           onClose={closeSecretInsertPopover}
+          onDisplayChange={syncSecretInsertDraftLabel}
           onBusyChange={(busy) => {
             secretInsertBusyRef.current = busy;
           }}

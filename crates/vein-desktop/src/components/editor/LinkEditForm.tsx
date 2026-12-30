@@ -26,14 +26,24 @@ export interface LinkEditFormDraft {
 }
 
 interface LinkEditFormProps {
+  /** Edit keeps the auto label behavior; insert treats the two fields independently. */
+  variant?: "edit" | "insert";
   position: PopupPosition;
   notes: readonly LinkTargetNote[];
   currentNoteId: string;
   initialLabel: string;
   initialTargetValue: string;
   initialTargetTitle: string;
+  initialFocus?: "label" | "target";
   onSave: (draft: LinkEditFormDraft) => void;
   onClose: (restoreFocus: boolean) => void;
+  /** Lets the parent synchronize a live draft (edit anchor or insert placeholder). */
+  onDraftChange?: (draft: LinkEditFormDraft) => void;
+  /**
+   * Parent-owned validation before saving. A returned message is shown on the
+   * link field so the note is not modified until the range is valid again.
+   */
+  validateDraft?: (draft: LinkEditFormDraft) => string | null;
 }
 
 interface FormError {
@@ -42,28 +52,64 @@ interface FormError {
 }
 
 /**
- * Yuque-style compact link editor: 文本 / 链接 / 确定. The link field is a
- * remote-search combobox whose listbox is portaled directly under the trigger.
- * The parent owns the inline anchor and persistence; this form validates and
- * returns the draft without writing to the model itself.
+ * Compact link editor shared by the edit-existing-link and insert-link flows:
+ * 文本 / 链接 / 确定. The link field is a remote-search combobox whose listbox
+ * is portaled directly under the trigger. The parent owns the inline anchor and
+ * persistence; this form validates and returns the draft without writing to the
+ * model itself. Insert mode leaves the label independent from the chosen target
+ * and requires a target even when no result is highlighted.
  */
 export function LinkEditForm({
+  variant = "edit",
   position,
   notes,
   currentNoteId,
   initialLabel,
   initialTargetValue,
   initialTargetTitle,
+  initialFocus = "label",
   onSave,
   onClose,
+  onDraftChange,
+  validateDraft,
 }: LinkEditFormProps) {
+  const isInsert = variant === "insert";
+  const ids = isInsert
+    ? {
+        form: "insertLinkPopover",
+        label: "insertLinkLabelInput",
+        targetRoot: "insertLinkSearch",
+        trigger: "insertLinkTrigger",
+        input: "insertLinkInput",
+        suggestions: "insertLinkSuggestions",
+        optionPrefix: "insertLinkOption",
+        error: "insertLinkError",
+        save: "insertLinkConfirm",
+        dialogLabel: "插入链接",
+        targetLabel: "链接到笔记",
+        emptyHint: "仍可按当前文字插入链接",
+      }
+    : {
+        form: "editLinkPopover",
+        label: "editLinkLabelInput",
+        targetRoot: "editLinkTargetSearch",
+        trigger: "editLinkTargetTrigger",
+        input: "editLinkTargetInput",
+        suggestions: "editLinkSuggestions",
+        optionPrefix: "editLinkOption",
+        error: "editLinkError",
+        save: "editLinkSave",
+        dialogLabel: "编辑链接",
+        targetLabel: "链接到笔记",
+        emptyHint: "仍可按当前文字保存链接",
+      };
   const { ref: formRef, style: formStyle } = usePopupPlacement<HTMLDivElement>(position);
   const labelRef = useRef<HTMLInputElement>(null);
   const targetRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLDivElement>(null);
   const [label, setLabel] = useState(initialLabel);
   const [labelAuto, setLabelAuto] = useState(
-    !initialLabel.trim() || initialLabel.trim() === initialTargetTitle.trim(),
+    !isInsert && (!initialLabel.trim() || initialLabel.trim() === initialTargetTitle.trim()),
   );
   const [targetValue, setTargetValue] = useState(initialTargetValue);
   const [targetDirty, setTargetDirty] = useState(false);
@@ -78,13 +124,17 @@ export function LinkEditForm({
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
+      if (initialFocus === "target") {
+        targetRef.current?.focus({ preventScroll: true });
+        return;
+      }
       const input = labelRef.current;
       if (!input) return;
       input.focus({ preventScroll: true });
       input.select();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, []);
+  }, [initialFocus]);
 
   useEffect(() => () => {
     if (searchTimerRef.current !== null) window.clearTimeout(searchTimerRef.current);
@@ -116,18 +166,25 @@ export function LinkEditForm({
       // Clicking any other field or blank part of the form only dismisses the
       // list, so a mouse user can reach「确定」even while the list overlays it.
       if (!target.closest(".link-edit-form")) return;
-      if (target.closest("#editLinkTargetTrigger") || target.closest("#editLinkSave")) return;
+      if (target.closest(`#${ids.trigger}`) || target.closest(`#${ids.save}`)) return;
       closeMenu();
     };
     document.addEventListener("pointerdown", handlePointerDown, true);
     return () => document.removeEventListener("pointerdown", handlePointerDown, true);
-  }, [menuOpen]);
+    // ids are derived from the fixed variant.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menuOpen, ids.trigger, ids.save]);
+
+  const notifyDraft = (next: LinkEditFormDraft) => {
+    onDraftChange?.(next);
+  };
 
   const updateTarget = (next: string) => {
     setTargetValue(next);
     setTargetDirty(true);
     setChosenNoteId(null);
     setError((previous) => (previous?.field === "target" ? null : previous));
+    notifyDraft({ label, targetDirty: true, targetValue: next, chosenNoteId: null });
     if (searchTimerRef.current !== null) {
       window.clearTimeout(searchTimerRef.current);
       searchTimerRef.current = null;
@@ -151,28 +208,26 @@ export function LinkEditForm({
       if (targetRef.current?.value.trim() !== query) return;
       const results = searchLinkCandidates(notes, currentNoteId, query);
       setMatches(results);
-      setSelected(results.length ? 0 : -1);
+      setSelected(-1);
       setLoading(false);
     }, SEARCH_DELAY_MS);
-  };
-
-  const clearTarget = () => {
-    closeMenu();
-    setTargetValue("");
-    setTargetDirty(true);
-    setChosenNoteId(null);
-    setError((previous) => (previous?.field === "target" ? null : previous));
-    targetRef.current?.focus({ preventScroll: true });
   };
 
   const chooseCandidate = (index: number) => {
     const candidate = matches[index];
     if (!candidate) return;
     closeMenu();
+    const nextLabel = labelAuto ? candidate.title : label;
     setTargetValue(candidate.title);
     setTargetDirty(true);
     setChosenNoteId(candidate.id);
     if (labelAuto) setLabel(candidate.title);
+    notifyDraft({
+      label: nextLabel,
+      targetDirty: true,
+      targetValue: candidate.title,
+      chosenNoteId: candidate.id,
+    });
     setError((previous) => (previous?.field === "target" ? null : previous));
     window.requestAnimationFrame(() => {
       const input = targetRef.current;
@@ -187,27 +242,34 @@ export function LinkEditForm({
     // query into a link target just because Enter / 确定 was pressed early.
     if (loading) return;
     const highlighted = pendingLinkCandidate({ menuOpen, loading, selected, matches });
-    // A highlighted result is the chosen target, so an auto-following label
-    // follows its title just like clicking / Enter on the option itself.
-    const nextLabel = (labelAuto && highlighted ? highlighted.title : label).trim();
+    // A highlighted result is the chosen target. Only the existing-link form
+    // auto-follows a title-like label; insertion always keeps the label user-owned.
+    const nextLabel = (!isInsert && labelAuto && highlighted ? highlighted.title : label).trim();
     if (!nextLabel) {
       setError({ message: "显示文字不能为空", field: "label" });
       labelRef.current?.focus({ preventScroll: true });
       return;
     }
     const nextTarget = highlighted ? highlighted.title : targetValue.trim();
-    if ((targetDirty || highlighted) && !nextTarget) {
+    if ((isInsert || targetDirty || highlighted) && !nextTarget) {
       setError({ message: "请选择或输入要链接到的笔记", field: "target" });
       targetRef.current?.focus({ preventScroll: true });
       return;
     }
-    setError(null);
-    onSave({
+    const draft: LinkEditFormDraft = {
       label: nextLabel,
       targetDirty: targetDirty || Boolean(highlighted),
       targetValue: nextTarget,
       chosenNoteId: highlighted ? highlighted.id : chosenNoteId,
-    });
+    };
+    const rejection = validateDraft?.(draft) ?? null;
+    if (rejection) {
+      setError({ message: rejection, field: "target" });
+      targetRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    setError(null);
+    onSave(draft);
   };
 
   const handleFormKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -235,12 +297,15 @@ export function LinkEditForm({
       event.preventDefault();
       event.stopPropagation();
       const delta = event.key === "ArrowDown" ? 1 : -1;
-      setSelected((previous) => (previous + delta + matches.length) % matches.length);
+      setSelected((previous) => {
+        if (previous < 0) return delta === 1 ? 0 : matches.length - 1;
+        return (previous + delta + matches.length) % matches.length;
+      });
     } else if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
       if (loading) return;
-      if (!loading && menuOpen && selected >= 0 && matches.length) chooseCandidate(selected);
+      if (menuOpen && selected >= 0 && matches.length) chooseCandidate(selected);
       else submit();
     }
   };
@@ -250,67 +315,67 @@ export function LinkEditForm({
       {createPortal(
         <div
           className="popover link-edit-form"
-          id="editLinkPopover"
+          id={ids.form}
           role="dialog"
-          aria-label="编辑链接"
+          aria-label={ids.dialogLabel}
           data-link-edit-scope
           ref={formRef}
           style={formStyle}
           onKeyDown={handleFormKeyDown}
         >
-          <label className="link-edit-field" htmlFor="editLinkLabelInput">
+          <label className="link-edit-field" htmlFor={ids.label}>
             <span className="link-edit-label">文本</span>
             <input
               ref={labelRef}
               className="link-edit-input"
-              id="editLinkLabelInput"
+              id={ids.label}
               type="text"
               aria-label="链接显示文本"
-              aria-describedby="editLinkError"
+              aria-describedby={ids.error}
               aria-invalid={error?.field === "label" ? true : undefined}
               placeholder="显示文字"
               autoComplete="off"
               spellCheck={false}
               value={label}
               onChange={(event) => {
-                setLabel(event.target.value);
+                const nextLabel = event.target.value;
+                setLabel(nextLabel);
                 setLabelAuto(false);
                 if (error?.field === "label") setError(null);
+                notifyDraft({ label: nextLabel, targetDirty, targetValue, chosenNoteId });
               }}
             />
           </label>
           <div className="link-edit-field">
-            <label className="link-edit-label" htmlFor="editLinkTargetInput">
+            <label className="link-edit-label" htmlFor={ids.input}>
               链接
             </label>
             <RemoteSearchTrigger
-              rootId="editLinkTargetSearch"
-              triggerId="editLinkTargetTrigger"
+              rootId={ids.targetRoot}
+              triggerId={ids.trigger}
               triggerRef={triggerRef}
               inputRef={targetRef}
-              id="editLinkTargetInput"
-              aria-label="链接到笔记"
-              aria-controls="editLinkSuggestions"
+              id={ids.input}
+              aria-label={ids.targetLabel}
+              aria-controls={ids.suggestions}
               aria-activedescendant={
-                menuOpen && !loading && selected >= 0 ? `editLinkOption-${selected}` : undefined
+                menuOpen && !loading && selected >= 0 ? `${ids.optionPrefix}-${selected}` : undefined
               }
-              aria-describedby="editLinkError"
+              aria-describedby={ids.error}
               placeholder="搜索笔记标题或标签…"
               autoComplete="off"
               spellCheck={false}
               value={targetValue}
               open={menuOpen}
               invalid={error?.field === "target"}
-              clearId="editLinkTargetClear"
               onValueChange={(event) => updateTarget(event.target.value)}
-              onClear={clearTarget}
             />
           </div>
-          <p className="link-edit-error" id="editLinkError" role="alert" hidden={!error}>
+          <p className="link-edit-error" id={ids.error} role="alert" hidden={!error}>
             {error?.message ?? ""}
           </p>
           <div className="link-edit-actions">
-            <button className="page-action" id="editLinkSave" type="button" disabled={loading} onClick={submit}>
+            <button className="page-action is-primary" id={ids.save} type="button" disabled={loading} onClick={submit}>
               确定
             </button>
           </div>
@@ -318,15 +383,15 @@ export function LinkEditForm({
         document.body,
       )}
       <RemoteSearchMenu
-        id="editLinkSuggestions"
+        id={ids.suggestions}
         anchorRef={triggerRef}
         open={menuOpen}
         loading={loading}
         selected={selected}
         query={targetValue}
         matches={matches}
-        emptyHint="仍可按当前文字保存链接"
-        optionIdPrefix="editLinkOption"
+        emptyHint={ids.emptyHint}
+        optionIdPrefix={ids.optionPrefix}
         editScope
         onChoose={chooseCandidate}
       />

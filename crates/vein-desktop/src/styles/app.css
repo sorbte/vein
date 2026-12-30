@@ -1838,266 +1838,11 @@ html[data-theme="light"] .app {
   color: var(--text);
 }
 
-.editor-link-popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 86;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  width: min(360px, calc(100vw - 24px));
-  padding: 12px;
-  border-radius: 14px;
-  background: var(--c-212121);
-}
-
-.editor-link-head {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 0 2px;
-}
-
-.editor-link-title {
-  color: var(--text);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  line-height: 1.45;
-}
-
-.editor-link-hint {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-  line-height: 1.55;
-}
-
-.editor-link-field {
-  position: relative;
-  display: flex;
-  align-items: center;
-  height: var(--control-height);
-  border-radius: var(--control-radius);
-  background: var(--a-004);
-  box-shadow: inset 0 0 0 1px transparent;
-  transition: background var(--dur-fast), box-shadow var(--dur-fast);
-}
-
-.editor-link-field:hover {
-  background: var(--a-006);
-}
-
-.editor-link-field:focus-within {
-  background: var(--a-006);
-  box-shadow: none;
-}
-
-.editor-link-search-icon {
-  position: absolute;
-  left: var(--control-padding-x);
-  width: var(--control-icon-size);
-  height: var(--control-icon-size);
-  color: var(--text-faint);
-  pointer-events: none;
-}
-
-.editor-link-field input {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 100%;
-  padding: 0 calc(var(--control-icon-size) + var(--control-padding-x) + 6px) 0 calc(var(--control-icon-size) + var(--control-padding-x) + 8px);
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--text);
-  font-size: var(--control-font-size);
-  line-height: 1.5;
-}
-
-.editor-link-field input::placeholder {
-  color: var(--text-faint);
-}
-
-.editor-link-clear {
-  position: absolute;
-  right: 4px;
-  display: grid;
-  place-items: center;
-  width: calc(var(--control-height) - 8px);
-  height: calc(var(--control-height) - 8px);
-  border-radius: var(--control-radius-sm);
-  color: var(--text-faint);
-  transition: background var(--dur-fast), color var(--dur-fast);
-}
-
-.editor-link-clear:hover {
-  background: var(--a-020);
-  color: var(--text);
-}
-
-.editor-link-clear .icon {
-  width: calc(var(--control-icon-size) - 2px);
-  height: calc(var(--control-icon-size) - 2px);
-}
-
-.editor-link-suggestions {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  max-height: 238px;
-  padding: 4px;
-  overflow-y: auto;
-  border-radius: 10px;
-  background: var(--a-004);
-  box-shadow: inset 0 0 0 1px var(--line-soft);
-  overscroll-behavior: contain;
-}
-
-.editor-link-option {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--control-gap);
-  width: 100%;
-  min-height: var(--control-height);
-  padding: 0 var(--control-padding-x);
-  border-radius: var(--control-radius-sm);
-  color: var(--text-soft);
-  text-align: left;
-  transition: background var(--dur-fast), color var(--dur-fast);
-}
-
-.editor-link-option:hover {
-  background: var(--a-018);
-}
-
-.editor-link-option.is-selected,
-.editor-link-option[aria-selected="true"] {
-  background: var(--surface-active);
-  color: var(--text);
-}
-
-.editor-link-option > .icon {
-  flex: none;
-  width: calc(var(--control-icon-size) - 1px);
-  height: calc(var(--control-icon-size) - 1px);
-  color: var(--text-faint);
-}
-
-.editor-link-option.is-selected > .icon,
-.editor-link-option[aria-selected="true"] > .icon {
-  color: var(--text-soft);
-}
-
-.editor-link-option-copy {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.editor-link-option-title,
-.editor-link-option-meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.editor-link-option-title {
-  color: inherit;
-  font-size: var(--control-font-size);
-  font-weight: 450;
-  line-height: 1.45;
-}
-
-.editor-link-option-meta {
-  color: var(--text-faint);
-  font-size: calc(var(--control-font-size) - 2px);
-  font-weight: 400;
-  line-height: 1.45;
-}
-
-.editor-link-option.is-selected .editor-link-option-meta,
-.editor-link-option[aria-selected="true"] .editor-link-option-meta {
-  color: var(--text-muted);
-}
-
 .editor-link-hit {
   border-radius: 3px;
   background: var(--a-015);
   color: var(--text);
   font-weight: 600;
-}
-
-.editor-link-no-results {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 9px 10px;
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-  line-height: 1.55;
-}
-
-.editor-link-no-results span {
-  color: var(--text-faint);
-  font-size: var(--text-2xs);
-}
-
-.editor-link-status {
-  margin: -4px 0 0;
-  padding: 0 2px;
-  color: var(--text-faint);
-  font-size: var(--text-2xs);
-  line-height: 1.5;
-}
-
-.editor-link-error {
-  margin: 0;
-  padding: 0 2px;
-  color: var(--ink);
-  font-size: 11.5px;
-  line-height: 1.65;
-}
-
-.editor-link-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 0 2px 1px;
-}
-
-.editor-link-keys {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin-right: auto;
-  color: var(--text-faint);
-  font-size: var(--text-2xs);
-  line-height: 1.4;
-  white-space: nowrap;
-}
-
-.editor-link-keys kbd {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: 4px;
-  background: var(--a-018);
-  color: var(--text-muted);
-  font-family: var(--font-ui);
-  font-size: 10px;
-  line-height: 1;
-}
-
-.editor-link-keys span {
-  margin-right: 5px;
 }
 
 /* Yuque-style inline link actions: hover/focus a wikilink to reveal one small
@@ -3276,22 +3021,26 @@ html[data-theme="light"] .app {
   display: inline;
   margin: 0;
   padding: 0;
-  border-radius: 0;
+  border-radius: 3px;
   background: transparent;
-  color: var(--ink);
+  color: var(--wikilink);
   font: inherit;
-  text-decoration: underline;
-  text-decoration-color: var(--a-032);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
+  text-decoration: none;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   cursor: pointer;
-  transition: background var(--dur-fast), color var(--dur-fast), text-decoration-color var(--dur-fast);
+  transition: background var(--dur-fast), color var(--dur-fast);
 }
 
 .wikilink:hover {
-  background: transparent;
-  color: var(--ink);
-  text-decoration-color: currentColor;
+  background: var(--wikilink-soft);
+  color: var(--wikilink-hover);
+  text-decoration: none;
+}
+
+.wikilink:focus-visible {
+  outline: 2px solid var(--wikilink);
+  outline-offset: 2px;
 }
 
 .task-list {

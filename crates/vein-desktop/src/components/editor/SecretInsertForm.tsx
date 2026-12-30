@@ -19,6 +19,8 @@ interface SecretInsertFormProps {
   /** Creates the secret and inserts the field; throws a user-facing message. */
   onSubmit: (display: string, secret: string) => Promise<void>;
   onClose: (restoreFocus: boolean) => void;
+  /** Mirrors the display field into the live draft placeholder. */
+  onDisplayChange?: (display: string) => void;
   /** Lets the parent avoid dismissing the popup while encryption is running. */
   onBusyChange?: (busy: boolean) => void;
 }
@@ -33,6 +35,7 @@ export function SecretInsertForm({
   initialDisplay,
   onSubmit,
   onClose,
+  onDisplayChange,
   onBusyChange,
 }: SecretInsertFormProps) {
   const { ref: formRef, style } = usePopupPlacement<HTMLDivElement>(position);
@@ -60,9 +63,9 @@ export function SecretInsertForm({
 
   const submit = async () => {
     if (submitting) return;
-    // Empty display text is a valid encrypted field (the lock mark remains
-    // visible and the ciphertext reference is preserved). Only the content
-    // that is actually encrypted must be present.
+    // Empty display text is a valid encrypted field (the clickable placeholder
+    // area and ciphertext reference are preserved). Only the content that is
+    // actually encrypted must be present.
     const cleaned = cleanSecretLabelText(display);
     // Validate the un-trimmed code-point count against the same 160-character
     // contract as the keystore/MCP; empty remains valid.
@@ -151,7 +154,9 @@ export function SecretInsertForm({
           aria-invalid={error ? true : undefined}
           aria-describedby="secretInsertHint secretInsertError"
           onChange={(event) => {
-            setDisplay(event.target.value);
+            const next = event.target.value;
+            setDisplay(next);
+            onDisplayChange?.(next);
             if (error) setError("");
           }}
         />

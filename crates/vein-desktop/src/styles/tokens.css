@@ -44,6 +44,12 @@
   --status-idle: var(--ink);
   --info: #7aaaff;
   --info-soft: rgba(86, 134, 254, 0.16);
+  --wikilink: #7aaaff;
+  --wikilink-hover: #a9c9ff;
+  --wikilink-soft: rgba(122, 170, 255, 0.16);
+  --encrypted: #f25a5a;
+  --encrypted-hover: #ff8080;
+  --encrypted-soft: rgba(242, 90, 90, 0.16);
   --drag-selection-bg: rgba(122, 170, 255, 0.28);
   /* Code stays legible with two inks; weight and italics carry token roles. */
   --syn-comment: var(--ink);
@@ -265,6 +271,12 @@ html[data-theme="light"] {
   --status-idle: var(--ink);
   --info: #4176e6;
   --info-soft: #edf3fe;
+  --wikilink: #1f6feb;
+  --wikilink-hover: #1456bd;
+  --wikilink-soft: rgba(31, 111, 235, 0.10);
+  --encrypted: #dc2626;
+  --encrypted-hover: #b91c1c;
+  --encrypted-soft: rgba(220, 38, 38, 0.10);
   --drag-selection-bg: rgba(65, 118, 230, 0.22);
   --syn-comment: var(--ink);
   --syn-string: var(--ink);

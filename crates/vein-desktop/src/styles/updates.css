@@ -127,7 +127,7 @@
 .about-head,
 .patrol-detail-head {
   align-items: center;
-  padding: 20px 18px 10px 24px;
+  padding: var(--modal-inset) var(--modal-inset) 10px;
 }
 
 .about-heading,
@@ -156,7 +156,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 10px 30px 28px;
+  padding: 10px var(--modal-inset) var(--modal-inset);
   text-align: center;
 }
 
@@ -314,7 +314,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 18px;
-  padding: 20px 18px 10px 24px;
+  padding: var(--modal-inset) var(--modal-inset) 10px;
 }
 
 .update-head-title {
@@ -603,7 +603,7 @@
   flex: none;
   justify-content: flex-end;
   gap: 8px;
-  padding: 20px 24px 16px;
+  padding: 20px var(--modal-inset) var(--modal-footer-inset-bottom);
 }
 
 .update-actions .update-action-note {
@@ -790,7 +790,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 18px 24px 16px;
+  padding: 18px var(--modal-inset) var(--modal-footer-inset-bottom);
 }
 
 .patrol-detail-foot p {

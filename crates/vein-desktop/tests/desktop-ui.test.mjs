@@ -4079,7 +4079,23 @@ test("note-info selects portal to body, right-align the check, and settings matc
     const labelRect = label.getBoundingClientRect();
     const menuRect = menu.getBoundingClientRect();
     const triggerRect = trigger.getBoundingClientRect();
+    const dialog = modal.querySelector(".info-modal");
+    const dialogRect = dialog.getBoundingClientRect();
+    const title = dialog.querySelector(".info-modal-title");
+    const titleRect = title.getBoundingClientRect();
+    const summary = document.getElementById("infoSummary");
+    const summaryRect = summary.getBoundingClientRect();
+    const save = dialog.querySelector('.info-actions button[type="submit"]');
+    const saveRect = save.getBoundingClientRect();
     return {
+      inset: {
+        titleLeft: Math.round(titleRect.left - dialogRect.left),
+        titleTop: Math.round(titleRect.top - dialogRect.top),
+        fieldLeft: Math.round(summaryRect.left - dialogRect.left),
+        fieldRight: Math.round(dialogRect.right - summaryRect.right),
+        actionRight: Math.round(dialogRect.right - saveRect.right),
+        actionBottom: Math.round(dialogRect.bottom - saveRect.bottom),
+      },
       persistentMenusOnBody: ["infoKind", "infoStatus", "infoSupersededBy"].map(
         (id) => document.getElementById(id + "Menu")?.parentElement === document.body,
       ),
@@ -4096,6 +4112,7 @@ test("note-info selects portal to body, right-align the check, and settings matc
       checkBetweenLabelAndRightEdge: checkRect.left > labelRect.right && checkRect.left > optionRect.left + optionRect.width / 2,
     };
   })()`);
+  assert.deepEqual(info.inset, { titleLeft: 24, titleTop: 24, fieldLeft: 24, fieldRight: 24, actionRight: 24, actionBottom: 24 });
   assert.deepEqual(info.persistentMenusOnBody, [true, true, true]);
   assert.equal(info.menuInModal, false);
   assert.equal(info.menuClass, "popover info-select-menu");
@@ -4205,6 +4222,23 @@ test("archive management preserves source folder grouping/order and uses the des
   await evaluate(`document.querySelector('button[aria-label="归档笔记"]').click()`);
   await waitFor(`Boolean(document.getElementById("archiveModal"))`, { label: "archive management modal" });
   await sleep(240);
+  const archiveInset = await evaluate(`(() => {
+    const modal = document.getElementById("archiveModal");
+    const dialog = modal.querySelector(".archive-modal");
+    const box = dialog.getBoundingClientRect();
+    const title = dialog.querySelector("#archiveModalTitle").getBoundingClientRect();
+    const close = dialog.querySelector(".archive-modal-head .modal-close-btn").getBoundingClientRect();
+    const action = dialog.querySelector(".archive-actions button:last-child").getBoundingClientRect();
+    return {
+      titleLeft: Math.round(title.left - box.left),
+      titleTop: Math.round(title.top - box.top),
+      closeRight: Math.round(box.right - close.right),
+      closeTop: Math.round(close.top - box.top),
+      actionRight: Math.round(box.right - action.right),
+      actionBottom: Math.round(box.bottom - action.bottom),
+    };
+  })()`);
+  assert.deepEqual(archiveInset, { titleLeft: 24, titleTop: 24, closeRight: 24, closeTop: 24, actionRight: 24, actionBottom: 24 });
   const initial = await evaluate(`(() => ({
     groups: [...document.querySelectorAll("#archiveTree .archive-folder-name")].map((el) => el.textContent?.trim() ?? ""),
     notes: [...document.querySelectorAll("#archiveTree .archive-note-title")].map((el) => el.textContent?.trim() ?? ""),
@@ -4401,6 +4435,8 @@ test("About dialog contains only product facts and the GitHub link", async () =>
     const closeBox = close?.getBoundingClientRect();
     const closeIconBox = close?.querySelector("svg")?.getBoundingClientRect();
     const accent = dialog.querySelector(".about-accent");
+    const facts = dialog.querySelector(".about-facts");
+    const factsBox = facts?.getBoundingClientRect();
     return {
       images: modal.querySelectorAll("img").length,
       logoNodes: modal.querySelectorAll(".about-app-icon, .about-logo, .about-mark, [class*='logo']").length,
@@ -4416,6 +4452,12 @@ test("About dialog contains only product facts and the GitHub link", async () =>
       closeRightInset: Math.round(box.right - closeBox.right),
       closeTopInset: Math.round(closeBox.top - box.top),
       closeInHeader: Boolean(close?.closest(".about-head .app-modal-head-actions")),
+      headingLeftInset: Math.round(heading.getBoundingClientRect().left - box.left),
+      factsInsets: factsBox ? {
+        left: Math.round(factsBox.left - box.left),
+        right: Math.round(box.right - factsBox.right),
+        bottom: Math.round(box.bottom - factsBox.bottom),
+      } : null,
       title: document.getElementById("aboutTitle")?.textContent?.trim(),
       wordmark: Array.from(dialog.querySelector(".about-wordmark")?.children ?? []).map((element) => element.textContent?.trim() ?? "").join(" "),
       taglineSeparated: Boolean(dialog.querySelector(".about-accent[aria-hidden='true']")),
@@ -4447,8 +4489,10 @@ test("About dialog contains only product facts and the GitHub link", async () =>
   assert.deepEqual(about.closeBox, { width: 32, height: 32, position: "static" });
   assert.deepEqual(about.closeIconBox, { width: 16, height: 16 });
   assert.equal(about.closeInHeader, true);
-  assert.equal(about.closeRightInset, 18);
-  assert.equal(about.closeTopInset, 21);
+  assert.equal(about.closeRightInset, 24);
+  assert.equal(about.closeTopInset, 24);
+  assert.equal(about.headingLeftInset, 24);
+  assert.deepEqual(about.factsInsets, { left: 24, right: 24, bottom: 24 });
   assert.equal(about.tagline, "本地优先的 Markdown 个人知识库");
   assert.equal(about.version, menuVersion);
   assert.deepEqual(about.labels, ["版本", "GitHub"]);
@@ -5136,7 +5180,9 @@ test("settings feedback stays toast-only and redundant helper copy remains remov
   await waitFor(`Boolean(document.getElementById("aiAccessModal"))`, { label: "AI access modal open" });
   const aiAccess = await evaluate(`(() => {
     const modal = document.getElementById("aiAccessModal");
+    const dialog = modal.querySelector(".ai-access-modal");
     return {
+      padding: getComputedStyle(dialog).padding,
       footnoteCount: modal.querySelectorAll(".ai-access-footnote").length,
       oldCopy: modal.textContent.includes("所有内容都保存在这台设备上"),
       title: modal.querySelector(".ai-access-title")?.textContent?.trim() ?? "",
@@ -5150,6 +5196,7 @@ test("settings feedback stays toast-only and redundant helper copy remains remov
       images: modal.querySelectorAll("img").length,
     };
   })()`);
+  assert.equal(aiAccess.padding, "24px");
   assert.equal(aiAccess.footnoteCount, 0);
   assert.equal(aiAccess.oldCopy, false);
   assert.equal(aiAccess.title, "AI 访问");
@@ -5217,6 +5264,8 @@ test("notification bulk actions are text-only and mark all notices read", async 
       const closeBox = close?.getBoundingClientRect();
       const iconBox = closeIcon?.getBoundingClientRect();
       const actions = Array.from(modal.querySelectorAll(".notice-toolbar-actions button"));
+      const card = modal.querySelector(".notice-item");
+      const cardBox = card?.getBoundingClientRect();
       return {
         title: title?.textContent?.trim(),
         titleFontSize: getComputedStyle(title).fontSize,
@@ -5229,6 +5278,7 @@ test("notification bulk actions are text-only and mark all notices read", async 
         closeIconBox: iconBox ? { width: Math.round(iconBox.width), height: Math.round(iconBox.height) } : null,
         closeRightInset: Math.round(dialogBox.right - closeBox.right),
         closeTopInset: Math.round(closeBox.top - dialogBox.top),
+        cardInsets: cardBox ? { left: Math.round(cardBox.left - dialogBox.left), right: Math.round(dialogBox.right - cardBox.right) } : null,
         actions: actions.map((button) => ({
           text: button.textContent.trim(),
           className: button.className,
@@ -5246,8 +5296,9 @@ test("notification bulk actions are text-only and mark all notices read", async 
     assert.equal(header.closeLabel, "关闭通知中心");
     assert.deepEqual(header.closeBox, { width: 32, height: 32 });
     assert.deepEqual(header.closeIconBox, { width: 16, height: 16 });
-    assert.equal(header.closeRightInset, 18);
-    assert.equal(header.closeTopInset, 21);
+    assert.equal(header.closeRightInset, 24);
+    assert.equal(header.closeTopInset, 24);
+    assert.deepEqual(header.cardInsets, { left: 24, right: 24 });
     assert.deepEqual(header.actions, [
       { text: "全部删除", className: "page-action is-danger", iconCount: 0, disabled: false },
       { text: "全部已读", className: "page-action", iconCount: 0, disabled: false },
@@ -5493,8 +5544,8 @@ test("a legacy patrol notification keeps its own details instead of borrowing th
     assert.equal(detail.headingOutsideBody, true);
     assert.deepEqual(detail.closeBox, { width: 32, height: 32 });
     assert.deepEqual(detail.closeIconBox, { width: 16, height: 16 });
-    assert.equal(detail.closeRightInset, 18);
-    assert.equal(detail.closeTopInset, 21);
+    assert.equal(detail.closeRightInset, 24);
+    assert.equal(detail.closeTopInset, 24);
     assert.equal(detail.eyebrow, null);
     assert.equal(detail.reportTitle, "巡检发现 1 个新问题");
     assert.deepEqual(detail.metaParts, ["2026-12-26 15:07", "只读巡检", "历史通知"]);

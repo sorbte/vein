@@ -152,7 +152,7 @@
   --modal-gap: 16px;
   --modal-footer-gap: 24px;
   --modal-footer-inset-x: 24px;
-  --modal-footer-inset-bottom: 16px;
+  --modal-footer-inset-bottom: 24px;
   --modal-footer-scroll-inset: 8px;
   --modal-actions-gap: 8px;
   /* Editor layout rhythm: content uses a symmetric pair (16 top/bottom,

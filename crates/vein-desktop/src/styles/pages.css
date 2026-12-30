@@ -1543,7 +1543,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 18px;
-  padding: 20px 18px 14px 24px;
+  padding: var(--modal-inset) var(--modal-inset) 14px;
 }
 
 .app-modal-head-actions {
@@ -1551,7 +1551,7 @@
   flex: none;
   align-items: center;
   gap: 8px;
-  padding-top: 1px;
+  padding-top: 0;
 }
 
 .modal-close-btn {
@@ -1622,11 +1622,11 @@
 
 .notifications-modal .app-modal-head {
   align-items: center;
-  padding-bottom: 10px;
+  padding: var(--modal-inset) var(--modal-inset) 10px;
 }
 
 .notifications-modal-body {
-  padding: 0 20px 20px 24px;
+  padding: 0 var(--modal-inset) var(--modal-inset);
 }
 
 .notifications-modal-body .notice-toolbar {
@@ -1636,7 +1636,7 @@
 .notifications-modal-body .notice-list {
   flex: 1;
   min-height: 0;
-  padding-right: 4px;
+  padding-right: 0;
   overflow-y: auto;
 }
 
@@ -1994,7 +1994,7 @@
 .verify-modal .verify-modal-head {
   align-items: flex-start;
   gap: 16px;
-  padding: 22px 18px 12px 24px;
+  padding: var(--modal-inset) var(--modal-inset) 12px;
 }
 
 .verify-modal-heading {
@@ -2019,7 +2019,7 @@
 }
 
 .verify-modal .app-modal-head-actions {
-  padding-top: 2px;
+  padding-top: 0;
 }
 
 .verify-modal .verify-modal-body {
@@ -2064,7 +2064,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  padding: 20px 24px 12px;
+  padding: var(--modal-inset) var(--modal-inset) 12px;
 }
 
 .info-modal-heading {
@@ -2632,7 +2632,7 @@
   width: min(440px, calc(100vw - 48px));
   height: auto;
   max-height: calc(100vh - 48px);
-  padding: 20px var(--modal-footer-inset-x) var(--modal-footer-inset-bottom);
+  padding: var(--modal-inset);
   overflow-x: hidden;
   overflow-y: auto;
   border-radius: 16px;
@@ -2660,7 +2660,7 @@
 
 .trust-review-head .modal-close-btn {
   flex: none;
-  margin: -4px -6px 0 0;
+  margin: 0;
 }
 
 .trust-review-summary {
@@ -2725,7 +2725,7 @@
   width: min(520px, calc(100vw - 48px));
   height: auto;
   max-height: calc(100vh - 48px);
-  padding: 18px var(--modal-footer-inset-x) var(--modal-footer-inset-bottom);
+  padding: var(--modal-inset);
   overflow-x: hidden;
   overflow-y: auto;
   border-radius: 16px;
@@ -3394,7 +3394,7 @@
   width: min(540px, calc(100vw - 48px));
   height: auto;
   max-height: calc(100vh - 48px);
-  padding: 20px var(--modal-footer-inset-x) var(--modal-footer-inset-bottom);
+  padding: var(--modal-inset);
   overflow-y: auto;
   border-radius: 16px;
   background: var(--c-242424);
@@ -3481,7 +3481,7 @@
 .archive-modal-head {
   flex: none;
   align-items: flex-start;
-  padding: 18px 18px 8px 24px;
+  padding: var(--modal-inset) var(--modal-inset) 8px;
 }
 
 .archive-toolbar {
@@ -3504,7 +3504,7 @@
   flex: 1 1 auto;
   min-height: 0;
   max-height: min(320px, calc(100vh - 280px));
-  padding: 0 16px var(--modal-footer-scroll-inset) 24px;
+  padding: 0 var(--modal-inset) var(--modal-footer-scroll-inset);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -3661,7 +3661,7 @@
   width: min(452px, calc(100vw - 48px));
   height: auto;
   max-height: calc(100vh - 48px);
-  padding: 20px 24px var(--modal-footer-inset-bottom);
+  padding: var(--modal-inset);
   overflow-x: hidden;
   overflow-y: auto;
   border-radius: 16px;
@@ -3700,7 +3700,7 @@
 
 .ai-access-head .modal-close-btn {
   flex: none;
-  margin: -4px -6px 0 0;
+  margin: 0;
 }
 
 .ai-access-body {
@@ -4288,7 +4288,7 @@
   width: min(440px, calc(100vw - 48px));
   height: auto;
   max-height: calc(100vh - 48px);
-  padding: 18px var(--modal-footer-inset-x) var(--modal-footer-inset-bottom);
+  padding: var(--modal-inset);
   overflow: hidden;
   border-radius: 16px;
   background: var(--c-242424);
@@ -4329,7 +4329,7 @@
 }
 
 .folder-create-head .modal-close-btn {
-  margin-right: -4px;
+  margin: 0;
 }
 
 .folder-create-head .modal-close-btn:disabled {

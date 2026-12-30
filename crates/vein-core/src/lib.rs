@@ -3,6 +3,7 @@
 pub mod browse;
 pub mod clock;
 pub mod config;
+pub mod diagnostics;
 pub mod display;
 pub mod doctor;
 pub mod error;

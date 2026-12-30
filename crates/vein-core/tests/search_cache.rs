@@ -432,13 +432,24 @@ fn cache_deletion_and_corruption_rebuild_without_touching_markdown() {
     assert_eq!(after_bad_current.results.len(), 1);
     assert_eq!(fs::read(&path).unwrap(), after_trust_bytes);
 
-    // 3. Corrupt graph.json of the current generation.
+    // 3. Corrupt graph.json of the current generation. Search does not read
+    // graph.json on its no-pending fast path, so the graph/backlinks entry
+    // (which owns that derived artifact) detects the damage and rebuilds.
     let old_gen = read_current_generation(&note.cache_dir).unwrap();
     fs::write(
         note.cache_dir.join(&old_gen).join("graph.json"),
         b"{not json",
     )
     .unwrap();
+    let recovered_graph = note.graph().unwrap();
+    assert!(
+        recovered_graph
+            .nodes
+            .iter()
+            .any(|node| node.id.as_deref() == Some(id.as_str()))
+    );
+    let new_gen = read_current_generation(&note.cache_dir).unwrap();
+    assert_ne!(old_gen, new_gen);
     let after_bad_graph = search_all(
         note,
         SearchInput {
@@ -447,8 +458,6 @@ fn cache_deletion_and_corruption_rebuild_without_touching_markdown() {
         },
     );
     assert_eq!(after_bad_graph.results.len(), 1);
-    let new_gen = read_current_generation(&note.cache_dir).unwrap();
-    assert_ne!(old_gen, new_gen);
     assert_eq!(fs::read(&path).unwrap(), after_trust_bytes);
 
     // 4. Corrupt Tantivy metadata.
@@ -593,11 +602,39 @@ fn external_edits_duplicate_ids_unmanaged_files_and_strict_hash_checks() {
     };
     assert_eq!(search_default("originaltoken").results.len(), 1);
 
-    // Normal external edit: mtime/size change -> next search sees invalidation.
+    // Normal external edit: search is write/refresh driven now. Without an
+    // explicit refresh the committed index still describes the old body, but
+    // source revalidation must still refuse to return stale trusted content.
     let raw = fs::read_to_string(&path)
         .unwrap()
         .replace("originaltoken", "modifiedtoken");
     fs::write(&path, raw).unwrap();
+    let stale_hit = search_default("originaltoken");
+    assert!(stale_hit.results.is_empty());
+    assert!(
+        stale_hit
+            .warnings
+            .iter()
+            .any(|w| w.contains("no longer effectively trusted")),
+        "source revalidation must reject the stale trusted index row: {:?}",
+        stale_hit.warnings
+    );
+    let without_refresh = search_default("modifiedtoken");
+    assert!(without_refresh.results.is_empty());
+    assert_eq!(without_refresh.total_matches, 0);
+
+    let generation_before_refresh = read_current_generation(&note.cache_dir).unwrap();
+    let refreshed = note.refresh_index().unwrap();
+    assert!(refreshed.changed);
+    assert!(!refreshed.rebuilt, "valid cache refreshes incrementally");
+    assert_eq!(refreshed.read_files, 1);
+    assert_eq!(refreshed.upserts, 1);
+    assert_eq!(refreshed.deletes, 0);
+    assert_eq!(
+        read_current_generation(&note.cache_dir).unwrap(),
+        generation_before_refresh,
+        "refresh_index must update the existing committed generation"
+    );
     let default_after = search_default("modifiedtoken");
     assert!(default_after.results.is_empty());
     assert_eq!(default_after.omitted_untrusted, 1);
@@ -734,13 +771,28 @@ fn external_edits_duplicate_ids_unmanaged_files_and_strict_hash_checks() {
     );
     fs::remove_file(&copy_path).unwrap();
 
-    // Unmanaged Markdown: readable by path, best-effort indexed, never trusted.
+    // Unmanaged Markdown: readable by path, best-effort indexed after an
+    // explicit refresh, never trusted. Search itself does not scan for it.
     let unmanaged_path = env.vault.join("notes").join("unmanaged.md");
     fs::write(
         &unmanaged_path,
         "# Unmanaged Title\n\nunmanaged secret token\n",
     )
     .unwrap();
+    let before_refresh = search_untrusted("unmanaged secret");
+    assert!(
+        before_refresh.results.is_empty(),
+        "search must not auto-discover direct external edits: {:#?}",
+        before_refresh.results
+    );
+    let refreshed = note.refresh_index().unwrap();
+    assert!(refreshed.changed);
+    assert_eq!(refreshed.upserts, 1, "only the new unmanaged note is read");
+    assert_eq!(
+        refreshed.deletes, 1,
+        "the removed duplicate path is dropped"
+    );
+    assert_eq!(refreshed.read_files, 1);
     let unmanaged_read = note.read_by_path("notes/unmanaged.md").unwrap();
     assert!(unmanaged_read.unmanaged);
     assert!(unmanaged_read.metadata.is_none());
@@ -784,6 +836,18 @@ fn external_edits_duplicate_ids_unmanaged_files_and_strict_hash_checks() {
     let new_rel = "notes/renamed-external.md";
     let new_full = env.vault.join(new_rel);
     fs::rename(&old_full, &new_full).unwrap();
+    let before_refresh = note
+        .search(&SearchInput {
+            query: "externallymoved".into(),
+            ..SearchInput::default()
+        })
+        .unwrap();
+    assert!(before_refresh.results.is_empty());
+    let refreshed = note.refresh_index().unwrap();
+    assert!(refreshed.changed);
+    assert_eq!(refreshed.upserts, 1);
+    assert_eq!(refreshed.deletes, 1);
+    assert_eq!(refreshed.read_files, 1);
     let hit = note
         .search(&SearchInput {
             query: "externallymoved".into(),
@@ -803,8 +867,21 @@ fn external_edits_duplicate_ids_unmanaged_files_and_strict_hash_checks() {
             .any(|node| node.path == moved.note.path)
     );
 
-    // External delete removes the file and the next reconcile removes its index document.
+    // External delete removes the file; the index document is removed by an
+    // explicit refresh (search itself no longer scans the whole vault).
     fs::remove_file(&new_full).unwrap();
+    let before_refresh = note
+        .search(&SearchInput {
+            query: "externallymoved".into(),
+            ..SearchInput::default()
+        })
+        .unwrap();
+    assert!(before_refresh.results.is_empty());
+    let refreshed = note.refresh_index().unwrap();
+    assert!(refreshed.changed);
+    assert_eq!(refreshed.deletes, 1);
+    assert_eq!(refreshed.upserts, 0);
+    assert_eq!(refreshed.read_files, 0);
     let after_delete = note
         .search(&SearchInput {
             query: "externallymoved".into(),

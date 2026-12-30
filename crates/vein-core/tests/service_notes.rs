@@ -1046,7 +1046,7 @@ fn unmanaged_files_can_be_adopted_in_place_without_losing_original_text_then_rev
     // A file with malformed frontmatter keeps every original byte as body text;
     // adopting never guesses/discards unknown or unparsable content.
     let broken_text =
-        "---\nschema: 4\nid: not-a-ulid\ntitle: [unterminated\n---\n\nBROKEN BODY keep-me\n";
+        "---\nschema: 1\nid: not-a-ulid\ntitle: [unterminated\n---\n\nBROKEN BODY keep-me\n";
     let broken_path = env.vault.join("notes/broken-import.md");
     std::fs::write(&broken_path, broken_text).unwrap();
     let malformed = note
@@ -1057,6 +1057,31 @@ fn unmanaged_files_can_be_adopted_in_place_without_losing_original_text_then_rev
     assert_eq!(read.body, broken_text);
     assert!(read.raw.contains("BROKEN BODY keep-me"));
     assert!(read.raw.contains("title: [unterminated"));
+
+    // A file that explicitly declares a future or malformed schema is not
+    // silently re-enveloped as v1, even when the rest of its YAML is broken.
+    for (name, future_text) in [
+        (
+            "future-schema.md",
+            "---\nschema: 2\nid: 01ARZ3NDEKTSV4RRFFQ69G5FAV\ntitle: Future schema\n---\n\nkeep future bytes\n",
+        ),
+        (
+            "broken-future-schema.md",
+            "---\nschema: 4\nid: not-a-ulid\ntitle: [unterminated\n---\n\nkeep broken future bytes\n",
+        ),
+        (
+            "invalid-schema.md",
+            "---\nschema: \"1\"\nid: 01ARZ3NDEKTSV4RRFFQ69G5FAV\ntitle: Invalid schema\n---\n\nkeep invalid bytes\n",
+        ),
+    ] {
+        let path = env.vault.join("notes").join(name);
+        std::fs::write(&path, future_text).unwrap();
+        let error = note
+            .adopt(&format!("notes/{name}"), Some("Must not adopt"))
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput, "{name}: {error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), future_text);
+    }
 
     // The new id participates in normal review operations once adopted.
     let verified = note
@@ -1090,4 +1115,116 @@ fn unmanaged_files_can_be_adopted_in_place_without_losing_original_text_then_rev
     let invalid = note.adopt("notes/invalid-utf8.md", None).unwrap_err();
     assert_eq!(invalid.code, ErrorCode::InvalidInput);
     assert_eq!(std::fs::read(&invalid_path).unwrap(), invalid_bytes);
+}
+
+#[test]
+fn external_duplicate_id_blocks_mutations_until_resolved() {
+    let env = test_env("UTC");
+    let created = env
+        .note
+        .create(
+            basic_create_input("External duplicate", "original body"),
+            Actor::Ai,
+        )
+        .unwrap();
+    let id = created.note.id.clone();
+    let source = env.vault.join(&created.note.path);
+    let duplicate = env.vault.join("notes/external-duplicate-copy.md");
+    std::fs::copy(&source, &duplicate).unwrap();
+
+    // read_by_id already scans the source of truth and sees both files. A
+    // mutation by the same id must not use the manifest snapshot to bypass
+    // that ambiguity and rewrite one of them.
+    let error = env
+        .note
+        .update(
+            &id,
+            &created.note.revision,
+            UpdateInput {
+                body: Some("must not be written".into()),
+                ..UpdateInput::default()
+            },
+            &ai_ctx(),
+        )
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::AmbiguousId, "{error}");
+    assert_eq!(
+        env.note.read_by_path(&created.note.path).unwrap().body,
+        "original body"
+    );
+    assert_eq!(
+        env.note
+            .read_by_path("notes/external-duplicate-copy.md")
+            .unwrap()
+            .body,
+        "original body"
+    );
+
+    // Once the external duplicate is removed, the same validated lookup
+    // succeeds without requiring an index refresh.
+    std::fs::remove_file(&duplicate).unwrap();
+    let updated = env
+        .note
+        .update(
+            &id,
+            &created.note.revision,
+            UpdateInput {
+                body: Some("written after resolving duplicate".into()),
+                ..UpdateInput::default()
+            },
+            &ai_ctx(),
+        )
+        .unwrap();
+    assert_eq!(updated.id, id);
+    assert_eq!(
+        env.note.read_by_id(&id).unwrap().body,
+        "written after resolving duplicate"
+    );
+}
+
+#[test]
+fn external_unique_note_is_writable_by_id_without_refresh() {
+    let env = test_env("UTC");
+    let created = env
+        .note
+        .create(
+            basic_create_input("Original note", "original body"),
+            Actor::Ai,
+        )
+        .unwrap();
+    let original_id = created.note.id.clone();
+    let source = env.vault.join(&created.note.path);
+    let raw = std::fs::read_to_string(&source).unwrap();
+    let old_id_line = format!("id: {original_id}");
+    assert!(raw.contains(&old_id_line));
+    let external_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    let external_raw = raw.replacen(&old_id_line, &format!("id: {external_id}"), 1);
+    let external_path = "notes/external-new-id.md";
+    std::fs::write(env.vault.join(external_path), external_raw).unwrap();
+
+    // The file was added outside NoteService and the index has not been
+    // refreshed. A manageable, unique id must still resolve from disk.
+    let external = env.note.read_by_path(external_path).unwrap();
+    assert_eq!(external.id.as_deref(), Some(external_id));
+    let updated = env
+        .note
+        .update(
+            external_id,
+            &external.revision,
+            UpdateInput {
+                body: Some("changed external note".into()),
+                ..UpdateInput::default()
+            },
+            &ai_ctx(),
+        )
+        .unwrap();
+    assert_eq!(updated.path, external_path);
+    assert_eq!(
+        env.note.read_by_id(external_id).unwrap().body,
+        "changed external note"
+    );
+    assert_eq!(
+        env.note.read_by_id(&original_id).unwrap().body,
+        "original body"
+    );
 }

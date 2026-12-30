@@ -29,6 +29,11 @@ use std::sync::{Arc, RwLock};
 
 use crate::config::VaultConfig;
 use crate::error::{CoreError, Result, io_context};
+use crate::index::{
+    PendingOutcome, load_manifest, manifest_meta_valid, manifest_stamp, pending_records,
+    read_current_generation,
+};
+use crate::path_safety::normalize_note_rel_path;
 use crate::store::{LoadedNote, enumerate_note_paths, load_note_unchecked, scan_note_files};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,6 +243,284 @@ impl IdPathCache {
             .is_some_and(|snapshot| Arc::ptr_eq(snapshot, stale))
         {
             *current = None;
+        }
+    }
+}
+
+/// Manifest-backed derived catalog for write-side id/idempotency lookups.
+///
+/// It is a read-mostly snapshot of `manifest.json` plus the overlay of
+/// service writes recorded in the pending journal. The on-disk Markdown is
+/// still authoritative: every candidate returned from the catalog is read and
+/// re-checked before use, and any cache absence, damage, legacy manifest or
+/// stale candidate falls back to the validated full scan in `IdPathCache`.
+#[derive(Debug, Clone)]
+pub(crate) struct CatalogEntry {
+    id: Option<String>,
+    request_id: Option<String>,
+}
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct CatalogSnapshot {
+    generation: Option<String>,
+    manifest_stamp: Option<(u64, i128)>,
+    manifest_complete: bool,
+    entries: BTreeMap<String, CatalogEntry>,
+    paths_by_id: HashMap<String, Vec<String>>,
+    paths_by_request_id: HashMap<String, Vec<String>>,
+}
+
+impl CatalogSnapshot {
+    fn remove_path(&mut self, path: &str) {
+        let Some(entry) = self.entries.remove(path) else {
+            return;
+        };
+        if let Some(id) = entry.id
+            && let Some(paths) = self.paths_by_id.get_mut(&id)
+        {
+            paths.retain(|candidate| candidate != path);
+            if paths.is_empty() {
+                self.paths_by_id.remove(&id);
+            }
+        }
+        if let Some(request_id) = entry.request_id
+            && let Some(paths) = self.paths_by_request_id.get_mut(&request_id)
+        {
+            paths.retain(|candidate| candidate != path);
+            if paths.is_empty() {
+                self.paths_by_request_id.remove(&request_id);
+            }
+        }
+    }
+
+    fn insert_entry(&mut self, path: String, entry: CatalogEntry) {
+        self.remove_path(&path);
+        if let Some(id) = &entry.id {
+            self.paths_by_id
+                .entry(id.clone())
+                .or_default()
+                .push(path.clone());
+        }
+        if let Some(request_id) = &entry.request_id {
+            self.paths_by_request_id
+                .entry(request_id.clone())
+                .or_default()
+                .push(path.clone());
+        }
+        self.entries.insert(path, entry);
+    }
+
+    pub(crate) fn paths_for_request_id(&self, request_id: &str) -> Option<&Vec<String>> {
+        self.paths_by_request_id.get(request_id)
+    }
+
+    pub(crate) fn has_id(&self, id: &str) -> bool {
+        self.paths_by_id.contains_key(id)
+    }
+
+    pub(crate) fn request_ids_complete(&self) -> bool {
+        self.manifest_complete
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct ManifestCatalog {
+    snapshot: RwLock<Option<Arc<CatalogSnapshot>>>,
+}
+
+impl ManifestCatalog {
+    fn store(&self, snapshot: Option<Arc<CatalogSnapshot>>) {
+        *self
+            .snapshot
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = snapshot;
+    }
+
+    pub(crate) fn invalidate(&self) {
+        self.store(None);
+    }
+
+    /// Load or reuse the derived catalog for the current cache generation.
+    /// Pending change paths are read directly so a write committed by another
+    /// process is visible before the indexer has consumed its journal record.
+    pub(crate) fn refresh(
+        &self,
+        vault_root: &Path,
+        cache_dir: &Path,
+    ) -> Result<Option<Arc<CatalogSnapshot>>> {
+        let pending = pending_records(cache_dir)?;
+        let current_generation = read_current_generation(cache_dir);
+        let stamp = current_generation
+            .as_ref()
+            .and_then(|generation| manifest_stamp(&cache_dir.join(generation)));
+        let existing = self
+            .snapshot
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let reusable = existing.filter(|snapshot| {
+            current_generation.is_some()
+                && snapshot.generation == current_generation
+                && snapshot.manifest_stamp == stamp
+        });
+        if pending.is_empty()
+            && let Some(snapshot) = reusable
+        {
+            return Ok(Some(snapshot));
+        }
+
+        let mut snapshot = match reusable {
+            Some(snapshot) => snapshot,
+            None => {
+                let Some(generation) = current_generation.clone() else {
+                    self.store(None);
+                    return Ok(None);
+                };
+                let generation_dir = cache_dir.join(&generation);
+                if !generation_dir.is_dir() {
+                    self.store(None);
+                    return Ok(None);
+                }
+                let complete = manifest_meta_valid(&generation_dir);
+                let Some(manifest) = load_manifest(&generation_dir) else {
+                    self.store(None);
+                    return Ok(None);
+                };
+                let mut built = CatalogSnapshot {
+                    generation: Some(generation),
+                    manifest_stamp: stamp,
+                    manifest_complete: complete,
+                    ..CatalogSnapshot::default()
+                };
+                for (path, entry) in manifest {
+                    built.insert_entry(
+                        path,
+                        CatalogEntry {
+                            id: entry.id,
+                            request_id: entry.request_id,
+                        },
+                    );
+                }
+                Arc::new(built)
+            }
+        };
+
+        if !pending.is_empty() {
+            let mut unique: Vec<String> = pending
+                .into_iter()
+                .map(|record| record.change.path)
+                .collect();
+            unique.sort();
+            unique.dedup();
+            let snapshot_mut = Arc::make_mut(&mut snapshot);
+            for path in unique {
+                let normalized = normalize_note_rel_path(&path).map_err(|_| {
+                    CoreError::internal("pending index change contains an invalid note path")
+                })?;
+                if normalized != path {
+                    return Err(CoreError::internal(
+                        "pending index change contains a non-canonical note path",
+                    ));
+                }
+                snapshot_mut.remove_path(&path);
+                match load_note_unchecked(vault_root, &path) {
+                    Ok(loaded) => {
+                        let (id, request_id) = match &loaded.parsed.note {
+                            Some(note) => (
+                                Some(note.metadata.id.clone()),
+                                note.metadata.request_id.clone(),
+                            ),
+                            None => (None, None),
+                        };
+                        snapshot_mut.insert_entry(path, CatalogEntry { id, request_id });
+                    }
+                    Err(err) if err.kind() == ErrorKind::NotFound => {}
+                    Err(err) => {
+                        return Err(io_context("failed to read pending catalog path", err));
+                    }
+                }
+            }
+        }
+        self.store(Some(snapshot.clone()));
+        Ok(Some(snapshot))
+    }
+
+    pub(crate) fn upsert_path(&self, path: &str, id: Option<String>, request_id: Option<String>) {
+        let mut guard = self
+            .snapshot
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(snapshot) = guard.as_mut() else {
+            return;
+        };
+        Arc::make_mut(snapshot).insert_entry(path.to_string(), CatalogEntry { id, request_id });
+    }
+
+    pub(crate) fn remove_path(&self, path: &str) {
+        let mut guard = self
+            .snapshot
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(snapshot) = guard.as_mut() else {
+            return;
+        };
+        Arc::make_mut(snapshot).remove_path(path);
+    }
+
+    pub(crate) fn move_path(
+        &self,
+        old_path: &str,
+        new_path: &str,
+        id: Option<String>,
+        request_id: Option<String>,
+    ) {
+        let mut guard = self
+            .snapshot
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(snapshot) = guard.as_mut() else {
+            return;
+        };
+        let snapshot = Arc::make_mut(snapshot);
+        snapshot.remove_path(old_path);
+        snapshot.insert_entry(new_path.to_string(), CatalogEntry { id, request_id });
+    }
+
+    /// Fold a pending apply outcome into the in-memory catalog. A rebuilt
+    /// generation has a new manifest that this snapshot was not built from,
+    /// so the snapshot is dropped and reloaded on the next lookup.
+    pub(crate) fn apply_outcome(&self, outcome: &PendingOutcome) {
+        if outcome.rebuilt {
+            self.invalidate();
+            return;
+        }
+        let mut guard = self
+            .snapshot
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(snapshot) = guard.as_mut() else {
+            return;
+        };
+        let snapshot = Arc::make_mut(snapshot);
+        if snapshot.generation.as_deref() != Some(outcome.generation.as_str()) {
+            *guard = None;
+            return;
+        }
+        for entry in &outcome.applied {
+            if entry.removed {
+                snapshot.remove_path(&entry.path);
+            } else {
+                snapshot.insert_entry(
+                    entry.path.clone(),
+                    CatalogEntry {
+                        id: entry.id.clone(),
+                        request_id: entry.request_id.clone(),
+                    },
+                );
+            }
+        }
+        if outcome.manifest_stamp.is_some() {
+            snapshot.manifest_stamp = outcome.manifest_stamp;
         }
     }
 }

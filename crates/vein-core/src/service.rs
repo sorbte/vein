@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -14,16 +15,20 @@ use crate::config::{
     CONFIG_SCHEMA, McpPermissions, VaultConfig, config_path, default_cache_root, load_config,
     save_config,
 };
+use crate::diagnostics::{DiagValue, record as record_diagnostic};
 use crate::error::{CoreError, ErrorCode, Result, io_context};
 use crate::folders::{
     FolderInfo, FoldersResult, STANDARD_FOLDERS, folder_for_metadata,
     folders_result_with_persisted, load_persisted_folders, normalize_folder_name,
     save_persisted_folders,
 };
-use crate::id_cache::IdPathCache;
+use crate::id_cache::{CatalogSnapshot, IdPathCache, ManifestCatalog};
 use crate::index::{
-    ReconcileOutcome, force_rebuild_locked, index_status_locked, read_current_generation,
-    reconcile_locked, vault_cache_dir,
+    PendingOutcome, ReconcileOutcome, apply_pending_locked, clear_graph_pending,
+    force_rebuild_locked, graph_pending_changes_exist, open_current_cache,
+    open_current_cache_for_update, pending_changes_exist, read_current_generation,
+    rebuild_graph_pending_locked, reconcile_locked, record_pending_changes, remove_pending_files,
+    vault_cache_dir,
 };
 use crate::lease::{
     LeaseGrant, LeaseRelease, LeaseSummary, acquire_locked, active_summary, check_writer_locked,
@@ -208,6 +213,7 @@ pub struct NoteService {
     clock: Arc<dyn Clock>,
     orphans_cleaned: Arc<AtomicBool>,
     id_cache: Arc<IdPathCache>,
+    catalog: Arc<ManifestCatalog>,
 }
 
 impl NoteService {
@@ -282,6 +288,7 @@ impl NoteService {
             clock,
             orphans_cleaned: Arc::new(AtomicBool::new(false)),
             id_cache: Arc::new(IdPathCache::default()),
+            catalog: Arc::new(ManifestCatalog::default()),
         })
     }
 
@@ -343,11 +350,103 @@ impl NoteService {
     /// the committed Markdown any more durable. Otherwise report the cache as
     /// deferred and let a later search/graph call reconcile it.
     fn try_sync_after_write_unlocked(&self) -> bool {
-        match VaultLock::try_acquire_index(&self.vault_root) {
-            Ok(Some(_guard)) => {
-                reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, false).is_err()
+        let started = Instant::now();
+        // No committed cache yet needs a first build; a committed cache with no
+        // pending changes (for example an idempotent replay) is already current
+        // for search, so do not reopen the whole cache just to report success.
+        let deferred = if self.committed_generation_dir().is_some()
+            && !pending_changes_exist(&self.cache_dir)
+        {
+            false
+        } else {
+            match VaultLock::try_acquire_index(&self.vault_root) {
+                Ok(Some(_guard)) => match self.apply_pending_locked() {
+                    Ok(outcome) => {
+                        self.catalog.apply_outcome(&outcome);
+                        false
+                    }
+                    Err(_) => true,
+                },
+                Ok(None) | Err(_) => true,
             }
-            Ok(None) | Err(_) => true,
+        };
+        record_diagnostic(
+            "core.write_sync",
+            &[
+                (
+                    "elapsed_ms",
+                    DiagValue::Millis(started.elapsed().as_secs_f64() * 1000.0),
+                ),
+                ("deferred", DiagValue::Boolean(deferred)),
+            ],
+        );
+        deferred
+    }
+
+    fn apply_pending_locked(&self) -> Result<PendingOutcome> {
+        apply_pending_locked(&self.vault_root, &self.cache_dir, &self.config)
+    }
+
+    fn apply_pending_and_graph_locked(&self) -> Result<LinkGraph> {
+        let outcome = self.apply_pending_locked()?;
+        self.catalog.apply_outcome(&outcome);
+        if graph_pending_changes_exist(&self.cache_dir) {
+            match rebuild_graph_pending_locked(&self.vault_root, &self.cache_dir, &self.config) {
+                Ok(graph) => return Ok(graph),
+                Err(_) => {
+                    clear_graph_pending(&self.cache_dir);
+                    let outcome =
+                        reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, false)?;
+                    self.catalog.invalidate();
+                    return Ok(outcome.graph);
+                }
+            }
+        }
+        match open_current_cache(&self.cache_dir) {
+            Some(current) => Ok(current.graph_cache.graph),
+            None => {
+                clear_graph_pending(&self.cache_dir);
+                let outcome =
+                    reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, false)?;
+                self.catalog.invalidate();
+                Ok(outcome.graph)
+            }
+        }
+    }
+
+    /// Record the pending index changes *before* committing Markdown so a
+    /// crash between the file commit and any post-write indexing still leaves
+    /// a durable recovery record. If the journal itself cannot be written
+    /// while a committed cache exists, drop the `CURRENT` pointer so the next
+    /// index operation rebuilds from Markdown rather than trusting stale data.
+    fn stage_pending_changes(&self, changes: &[(String, Option<String>)]) -> Vec<PathBuf> {
+        if self.committed_generation_dir().is_none() {
+            return Vec::new();
+        }
+        match record_pending_changes(&self.cache_dir, changes) {
+            Ok(files) => files,
+            Err(_) => {
+                let _ = fs::remove_file(self.cache_dir.join("CURRENT"));
+                Vec::new()
+            }
+        }
+    }
+
+    fn stage_pending_change(&self, path: &str, expected_revision: Option<&str>) -> Vec<PathBuf> {
+        self.stage_pending_changes(&[(path.to_string(), expected_revision.map(ToOwned::to_owned))])
+    }
+
+    fn remove_staged_pending(&self, files: &[PathBuf]) {
+        remove_pending_files(&self.cache_dir, files);
+    }
+
+    fn load_catalog_snapshot(&self) -> Option<Arc<CatalogSnapshot>> {
+        match self.catalog.refresh(&self.vault_root, &self.cache_dir) {
+            Ok(snapshot) => snapshot,
+            Err(_) => {
+                self.catalog.invalidate();
+                None
+            }
         }
     }
 
@@ -361,7 +460,7 @@ impl NoteService {
         let mut warnings = Vec::new();
         if index_deferred {
             warnings.push(
-                "index update deferred: Markdown is committed; the next search/doctor will reconcile the cache"
+                "index update deferred: Markdown is committed; the next search/refresh will apply the pending index changes"
                     .to_string(),
             );
         }
@@ -718,6 +817,11 @@ impl NoteService {
     }
 
     fn find_note_by_id_locked(&self, _guard: &VaultLock, id: &str) -> Result<LoadedNote> {
+        // Mutations must observe external file changes (including duplicate
+        // ids) even before an explicit index refresh. The manifest-backed
+        // catalog is a derived snapshot, so using it here would let a write
+        // silently pick one path while read_by_id reports AMBIGUOUS_ID. Use
+        // the source-of-truth id cache, which validates the vault directory.
         self.scan_note_by_id(id)
     }
 
@@ -737,11 +841,55 @@ impl NoteService {
         }
     }
 
-    fn find_note_by_request_id_locked(
+    fn find_note_by_request_id_with_catalog(
         &self,
-        _guard: &VaultLock,
+        snapshot: &Option<Arc<CatalogSnapshot>>,
         request_id: &str,
     ) -> Result<Option<LoadedNote>> {
+        if let Some(catalog) = snapshot
+            && catalog.request_ids_complete()
+        {
+            let mut paths = catalog
+                .paths_for_request_id(request_id)
+                .cloned()
+                .unwrap_or_default();
+            if paths.is_empty() {
+                return Ok(None);
+            }
+            paths.sort();
+            let mut found = None;
+            for rel in paths {
+                match load_note_unchecked(&self.vault_root, &rel) {
+                    Ok(loaded) => {
+                        let matches = loaded.parsed.note.as_ref().is_some_and(|note| {
+                            note.metadata.request_id.as_deref() == Some(request_id)
+                        });
+                        if !matches {
+                            // Stale catalog entry: let the authoritative scan
+                            // answer (it may find the moved/replaced note).
+                            return self.find_note_by_request_id_full(request_id);
+                        }
+                        if found.is_none() {
+                            found = Some(loaded);
+                        }
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        return self.find_note_by_request_id_full(request_id);
+                    }
+                    Err(err) => {
+                        return Err(io_context(
+                            "failed to read note during idempotency lookup",
+                            err,
+                        ));
+                    }
+                }
+            }
+            return Ok(found);
+        }
+        self.find_note_by_request_id_full(request_id)
+    }
+
+    fn find_note_by_request_id_full(&self, request_id: &str) -> Result<Option<LoadedNote>> {
         let paths = enumerate_note_paths(&self.vault_root, &self.config)?;
         for rel in paths {
             let loaded = match load_note_unchecked(&self.vault_root, &rel) {
@@ -827,6 +975,22 @@ impl NoteService {
     }
 
     pub fn create(&self, input: CreateInput, actor: Actor) -> Result<CreateResult> {
+        let started = Instant::now();
+        let actor_code = actor.as_str();
+        let record_create = |created: bool, idempotent_replay: bool| {
+            record_diagnostic(
+                "core.create",
+                &[
+                    (
+                        "elapsed_ms",
+                        DiagValue::Millis(started.elapsed().as_secs_f64() * 1000.0),
+                    ),
+                    ("actor", DiagValue::Code(actor_code)),
+                    ("created", DiagValue::Boolean(created)),
+                    ("idempotent_replay", DiagValue::Boolean(idempotent_replay)),
+                ],
+            );
+        };
         let guard = self.lock()?;
         let now = self.now();
         let today = self.today()?;
@@ -866,14 +1030,17 @@ impl NoteService {
             Some(key) => Some(key.to_string()),
             None => None,
         };
+        let catalog_snapshot = self.load_catalog_snapshot();
         if let Some(key) = &request_id
-            && let Some(existing) = self.find_note_by_request_id_locked(&guard, key)?
+            && let Some(existing) =
+                self.find_note_by_request_id_with_catalog(&catalog_snapshot, key)?
         {
             let note = existing
                 .parsed
                 .note
                 .as_ref()
                 .ok_or_else(|| CoreError::internal("idempotent note is unmanaged"))?;
+            drop(catalog_snapshot);
             drop(guard);
             let index_deferred = self.try_sync_after_write_unlocked();
             let view = self.make_note_view(
@@ -884,6 +1051,7 @@ impl NoteService {
                 today,
                 index_deferred,
             );
+            record_create(false, true);
             return Ok(CreateResult {
                 note: view,
                 created: false,
@@ -910,13 +1078,20 @@ impl NoteService {
         }
         let id = loop {
             let candidate = Ulid::generate().to_string();
-            if self
-                .find_note_by_id_optional_locked(&guard, &candidate)?
-                .is_none()
-            {
+            let collision = match &catalog_snapshot {
+                Some(catalog) => catalog.has_id(&candidate),
+                None => self
+                    .find_note_by_id_optional_locked(&guard, &candidate)?
+                    .is_some(),
+            };
+            if !collision {
                 break candidate;
             }
         };
+        // Release the read-mostly catalog snapshot before mutating the
+        // catalog: retaining it would force `Arc::make_mut` to clone the whole
+        // id/request-id map on every create.
+        drop(catalog_snapshot);
         let origin = match (actor, input.origin) {
             // AI writers cannot claim human provenance or a trusted default.
             (Actor::Ai, _) => NoteOrigin::Ai,
@@ -942,7 +1117,7 @@ impl NoteService {
             .summary
             .map(|summary| summary.trim().to_string())
             .filter(|summary| !summary.is_empty());
-        metadata.request_id = request_id;
+        metadata.request_id = request_id.clone();
         if input.verified {
             metadata.verified_at = Some(today);
             metadata.verified_by = Some(actor);
@@ -970,9 +1145,14 @@ impl NoteService {
         let raw = serialize_note(&note, NewlineStyle::Lf)?;
         let bytes = raw.as_bytes();
         let revision = revision_of(bytes);
-        atomic_replace(&full_path, bytes)
-            .map_err(|err| io_context("failed to write new note", err))?;
+        let staged = self.stage_pending_change(&path, Some(&revision));
+        if let Err(err) = atomic_replace(&full_path, bytes) {
+            self.remove_staged_pending(&staged);
+            return Err(io_context("failed to write new note", err));
+        }
         drop(guard);
+        self.catalog
+            .upsert_path(&path, Some(note.metadata.id.clone()), request_id.clone());
         let index_deferred = self.try_sync_after_write_unlocked();
         let view = self.make_note_view(
             &note.metadata,
@@ -982,6 +1162,7 @@ impl NoteService {
             today,
             index_deferred,
         );
+        record_create(true, false);
         Ok(CreateResult {
             note: view,
             created: true,
@@ -1119,8 +1300,11 @@ impl NoteService {
         let raw = serialize_note(&new_note, loaded.parsed.newline)?;
         let bytes = raw.as_bytes();
         let revision = revision_of(bytes);
-        atomic_replace(&loaded.full_path, bytes)
-            .map_err(|err| io_context("failed to write updated note", err))?;
+        let staged = self.stage_pending_change(&loaded.rel, Some(&revision));
+        if let Err(err) = atomic_replace(&loaded.full_path, bytes) {
+            self.remove_staged_pending(&staged);
+            return Err(io_context("failed to write updated note", err));
+        }
         let lease_warning = self.invalidate_lease_for_human(id, context);
         drop(guard);
         let index_deferred = self.try_sync_after_write_unlocked();
@@ -1339,8 +1523,11 @@ impl NoteService {
         let raw = serialize_note(&new_note, loaded.parsed.newline)?;
         let bytes = raw.as_bytes();
         let revision = revision_of(bytes);
-        atomic_replace(&loaded.full_path, bytes)
-            .map_err(|err| io_context("failed to write verified note", err))?;
+        let staged = self.stage_pending_change(&loaded.rel, Some(&revision));
+        if let Err(err) = atomic_replace(&loaded.full_path, bytes) {
+            self.remove_staged_pending(&staged);
+            return Err(io_context("failed to write verified note", err));
+        }
         let lease_warning = self.invalidate_lease_for_human(id, context);
         drop(guard);
         let index_deferred = self.try_sync_after_write_unlocked();
@@ -1407,8 +1594,11 @@ impl NoteService {
         let raw = serialize_note(&new_note, loaded.parsed.newline)?;
         let bytes = raw.as_bytes();
         let revision = revision_of(bytes);
-        atomic_replace(&loaded.full_path, bytes)
-            .map_err(|err| io_context("failed to write trust review", err))?;
+        let staged = self.stage_pending_change(&loaded.rel, Some(&revision));
+        if let Err(err) = atomic_replace(&loaded.full_path, bytes) {
+            self.remove_staged_pending(&staged);
+            return Err(io_context("failed to write trust review", err));
+        }
         let lease_warning = self.invalidate_lease_for_human(id, context);
         drop(guard);
         let index_deferred = self.try_sync_after_write_unlocked();
@@ -1439,6 +1629,15 @@ impl NoteService {
             return Err(CoreError::invalid_input(
                 "note is already managed; read or update it by id instead",
             ));
+        }
+        // A file that declares an unsupported or malformed schema must never
+        // be folded into a v1 envelope by adoption. Files without any
+        // `schema` field remain ordinary unmanaged input and can still be
+        // adopted explicitly.
+        if let Some(issue) = loaded.parsed.schema_issue.as_ref()
+            && issue.blocks_rewrite()
+        {
+            return Err(issue.to_core_error());
         }
         if !loaded.utf8_valid {
             return Err(CoreError::invalid_input(
@@ -1482,9 +1681,14 @@ impl NoteService {
         let raw = serialize_note(&new_note, loaded.parsed.newline)?;
         let bytes = raw.as_bytes();
         let revision = revision_of(bytes);
-        atomic_replace(&loaded.full_path, bytes)
-            .map_err(|err| io_context("failed to write adopted note", err))?;
+        let staged = self.stage_pending_change(&loaded.rel, Some(&revision));
+        if let Err(err) = atomic_replace(&loaded.full_path, bytes) {
+            self.remove_staged_pending(&staged);
+            return Err(io_context("failed to write adopted note", err));
+        }
         drop(guard);
+        self.catalog
+            .upsert_path(&loaded.rel, Some(new_note.metadata.id.clone()), None);
         let index_deferred = self.try_sync_after_write_unlocked();
         Ok(self.make_note_view(
             &new_note.metadata,
@@ -1596,13 +1800,25 @@ impl NoteService {
             old_graph = Some(graph);
         }
 
-        atomic_move_no_replace(&loaded.full_path, &target_full).map_err(|err| {
+        let move_staged = self.stage_pending_changes(&[
+            (old_path.clone(), None),
+            (new_path.clone(), Some(loaded.revision.clone())),
+        ]);
+        if let Err(err) = atomic_move_no_replace(&loaded.full_path, &target_full) {
+            self.remove_staged_pending(&move_staged);
             if err.kind() == std::io::ErrorKind::AlreadyExists {
-                CoreError::target_exists(format!("target path already exists: {new_path}"))
-            } else {
-                io_context("failed to move note file", err)
+                return Err(CoreError::target_exists(format!(
+                    "target path already exists: {new_path}"
+                )));
             }
-        })?;
+            return Err(io_context("failed to move note file", err));
+        }
+        self.catalog.move_path(
+            &old_path,
+            &new_path,
+            Some(note_before.metadata.id.clone()),
+            note_before.metadata.request_id.clone(),
+        );
 
         let mut backlinks = BacklinkUpdateReport::default();
         if let Some(graph) = &old_graph {
@@ -1669,13 +1885,18 @@ impl NoteService {
                         continue;
                     }
                 };
+                let source_revision = revision_of(raw.as_bytes());
+                let staged = self.stage_pending_change(&source.rel, Some(&source_revision));
                 match atomic_replace(&source.full_path, raw.as_bytes()) {
                     Ok(()) => backlinks.updated.push(source.rel.clone()),
-                    Err(err) => backlinks.failed.push(BacklinkFailure {
-                        path: source.rel.clone(),
-                        error_code: ErrorCode::Internal.to_string(),
-                        message: format!("failed to write backlink update: {}", err.kind()),
-                    }),
+                    Err(err) => {
+                        self.remove_staged_pending(&staged);
+                        backlinks.failed.push(BacklinkFailure {
+                            path: source.rel.clone(),
+                            error_code: ErrorCode::Internal.to_string(),
+                            message: format!("failed to write backlink update: {}", err.kind()),
+                        });
+                    }
                 }
             }
         }
@@ -1688,7 +1909,7 @@ impl NoteService {
         let index_deferred = self.try_sync_after_write_unlocked();
         if index_deferred {
             warnings.push(
-                "index update deferred: Markdown changes are committed; the next search/doctor will reconcile the cache"
+                "index update deferred: Markdown changes are committed; the next search/refresh will apply the pending index changes"
                     .to_string(),
             );
         }
@@ -1762,7 +1983,11 @@ impl NoteService {
                         .or_else(|| Some(expected_revision.to_string()));
                     record.deleted_at = Some(now);
                     let revision_before = record.revision_before.clone().unwrap_or_default();
+                    let removed_path = record.path.clone();
                     self.save_delete_log_locked(&delete_log)?;
+                    if let Some(path) = removed_path {
+                        self.catalog.remove_path(&path);
+                    }
                     let lease_warning = self.invalidate_lease_on_human_action(id);
                     drop(guard);
                     let index_deferred = self.try_sync_after_write_unlocked();
@@ -1789,8 +2014,12 @@ impl NoteService {
                     if loaded.revision != expected_revision {
                         return Err(CoreError::revision_conflict(loaded.revision));
                     }
-                    remove_file_durable(&loaded.full_path)
-                        .map_err(|err| io_context("failed to delete note", err))?;
+                    let staged = self.stage_pending_change(&loaded.rel, None);
+                    if let Err(err) = remove_file_durable(&loaded.full_path) {
+                        self.remove_staged_pending(&staged);
+                        return Err(io_context("failed to delete note", err));
+                    }
+                    self.catalog.remove_path(&loaded.rel);
                     crate::fault::abort_at("delete:after_unlink", &loaded.full_path);
                     let record = delete_log.entries.get_mut(key).unwrap();
                     record.pending = false;
@@ -1834,11 +2063,14 @@ impl NoteService {
         );
         self.save_delete_log_locked(&delete_log)?;
         crate::fault::abort_at("delete:after_pending", &loaded.full_path);
+        let staged = self.stage_pending_change(&path, None);
         if let Err(err) = remove_file_durable(&loaded.full_path) {
+            self.remove_staged_pending(&staged);
             delete_log.entries.remove(key);
             let _ = self.save_delete_log_locked(&delete_log);
             return Err(io_context("failed to delete note", err));
         }
+        self.catalog.remove_path(&path);
         crate::fault::abort_at("delete:after_unlink", &loaded.full_path);
         let record = delete_log.entries.get_mut(key).unwrap();
         record.pending = false;
@@ -1948,19 +2180,78 @@ impl NoteService {
         active_summary(&self.vault_root, id, self.now())
     }
 
+    fn refresh_index_locked(&self, strict_hash: bool) -> Result<ReconcileOutcome> {
+        let started = Instant::now();
+        let result = (|| -> Result<ReconcileOutcome> {
+            let _guard = self.index_lock()?;
+            let outcome =
+                reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, strict_hash)?;
+            // The full scan may have replaced the current generation. Drain any
+            // journal records the scan already reflects (or that raced the scan)
+            // so they cannot accumulate forever; the next search stays fast.
+            if pending_changes_exist(&self.cache_dir) {
+                let pending = self.apply_pending_locked()?;
+                self.catalog.apply_outcome(&pending);
+            }
+            self.catalog.invalidate();
+            Ok(outcome)
+        })();
+        if let Ok(outcome) = &result {
+            record_diagnostic(
+                "core.refresh",
+                &[
+                    (
+                        "elapsed_ms",
+                        DiagValue::Millis(started.elapsed().as_secs_f64() * 1000.0),
+                    ),
+                    ("changed", DiagValue::Boolean(outcome.changed)),
+                    ("rebuilt", DiagValue::Boolean(outcome.rebuilt)),
+                    ("read_files", DiagValue::count(outcome.read_files)),
+                    ("skipped_reads", DiagValue::count(outcome.skipped_reads)),
+                    ("upserts", DiagValue::count(outcome.upserts)),
+                    ("deletes", DiagValue::count(outcome.deletes)),
+                    ("strict_hash", DiagValue::Boolean(strict_hash)),
+                ],
+            );
+        }
+        result
+    }
+
     pub fn reconcile(&self) -> Result<ReconcileOutcome> {
-        let _guard = self.index_lock()?;
-        reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, false)
+        self.refresh_index_locked(false)
+    }
+
+    /// Explicit lightweight refresh: scan vault metadata once, then apply only
+    /// changed paths to the existing committed generation (no full reindex
+    /// unless the cache itself is missing/corrupt). Unlike `search`, this is
+    /// how direct Markdown edits made outside `NoteService` become visible.
+    /// `reconcile_strict` / `doctor --check` additionally hash every file to
+    /// catch same-size same-mtime edits.
+    pub fn refresh_index(&self) -> Result<ReconcileOutcome> {
+        self.refresh_index_locked(false)
     }
 
     pub fn reconcile_strict(&self) -> Result<ReconcileOutcome> {
-        let _guard = self.index_lock()?;
-        reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, true)
+        self.refresh_index_locked(true)
     }
 
     pub fn reindex(&self) -> Result<crate::index::IndexStatus> {
         let _guard = self.index_lock()?;
         let outcome = force_rebuild_locked(&self.vault_root, &self.cache_dir, &self.config)?;
+        let mut documents = outcome.upserts;
+        let mut manifest_entries = outcome.upserts;
+        if pending_changes_exist(&self.cache_dir) {
+            let pending = self.apply_pending_locked()?;
+            self.catalog.apply_outcome(&pending);
+            if let Some(current) = open_current_cache(&self.cache_dir)
+                && let Ok(reader) = current.opened.index.reader_builder().try_into()
+            {
+                let reader: tantivy::IndexReader = reader;
+                documents = reader.searcher().num_docs() as usize;
+                manifest_entries = current.manifest.len();
+            }
+        }
+        self.catalog.invalidate();
         // A fresh generation contains exactly one document and manifest entry
         // per indexed source note. Avoid a second full reconcile just to read
         // back these counts for the status response.
@@ -1968,56 +2259,84 @@ impl NoteService {
             cache_dir: self.cache_dir.to_string_lossy().into_owned(),
             generation: outcome.generation,
             format_version: crate::index::FORMAT_VERSION.to_string(),
-            documents: outcome.upserts,
-            manifest_entries: outcome.upserts,
+            documents,
+            manifest_entries,
             tantivy_version: "0.27.0".to_string(),
         })
     }
 
     pub fn index_status(&self) -> Result<crate::index::IndexStatus> {
         let _guard = self.index_lock()?;
-        index_status_locked(&self.vault_root, &self.cache_dir, &self.config)
+        let outcome = self.apply_pending_locked()?;
+        self.catalog.apply_outcome(&outcome);
+        let current = open_current_cache_for_update(&self.cache_dir).ok_or_else(|| {
+            CoreError::index_unavailable("current index generation is unavailable")
+        })?;
+        let reader = current
+            .opened
+            .index
+            .reader_builder()
+            .try_into()
+            .map_err(|err| {
+                CoreError::index_unavailable(format!("failed to open index reader: {err}"))
+            })?;
+        let reader: tantivy::IndexReader = reader;
+        Ok(crate::index::IndexStatus {
+            cache_dir: self.cache_dir.to_string_lossy().into_owned(),
+            generation: outcome.generation,
+            format_version: crate::index::FORMAT_VERSION.to_string(),
+            documents: reader.searcher().num_docs() as usize,
+            manifest_entries: current.manifest.len(),
+            tantivy_version: "0.27.0".to_string(),
+        })
     }
 
     pub fn search(&self, input: &SearchInput) -> Result<crate::search::SearchOutput> {
+        let started = Instant::now();
         let today = self.today()?;
         let mut last_error = None;
         for _attempt in 0..2 {
-            // Refresh the derived index when it is free. A commit has to sync
-            // several files and can take hundreds of milliseconds under disk
-            // load, so a search that cannot take the lock immediately does not
-            // queue behind it: it queries the last committed generation and
-            // says so in warnings. Source files of returned hits are still
-            // re-read and revalidated, and a retry reconciles any changes the
-            // snapshot did not include yet.
-            let (generation_dir, stale_snapshot) =
+            // Fast path: with no pending journal records the committed
+            // generation is already the source of truth for search; do not
+            // load manifest/graph or scan the vault. Only pending paths (or a
+            // missing/invalid cache) take the index lock and touch the index.
+            let mut stale_snapshot = false;
+            let mut pending_warning = false;
+            let generation_dir = if pending_changes_exist(&self.cache_dir) {
                 match VaultLock::try_acquire_index(&self.vault_root) {
                     Ok(Some(_guard)) => {
-                        let outcome = reconcile_locked(
-                            &self.vault_root,
-                            &self.cache_dir,
-                            &self.config,
-                            false,
-                        )?;
-                        (outcome.generation_dir, false)
+                        let outcome = self.apply_pending_locked()?;
+                        pending_warning = outcome.remaining > 0;
+                        self.catalog.apply_outcome(&outcome);
+                        outcome.generation_dir
                     }
                     Ok(None) => match self.committed_generation_dir() {
-                        Some(generation_dir) => (generation_dir, true),
+                        Some(generation_dir) => {
+                            stale_snapshot = true;
+                            generation_dir
+                        }
                         None => {
-                            // No committed cache exists yet, so there is no
-                            // snapshot to fall back to; wait for a full build.
                             let _guard = self.index_lock()?;
-                            let outcome = reconcile_locked(
-                                &self.vault_root,
-                                &self.cache_dir,
-                                &self.config,
-                                false,
-                            )?;
-                            (outcome.generation_dir, false)
+                            let outcome = self.apply_pending_locked()?;
+                            pending_warning = outcome.remaining > 0;
+                            self.catalog.apply_outcome(&outcome);
+                            outcome.generation_dir
                         }
                     },
                     Err(err) => return Err(err),
-                };
+                }
+            } else {
+                match self.committed_generation_dir() {
+                    Some(generation_dir) => generation_dir,
+                    None => {
+                        let _guard = self.index_lock()?;
+                        let outcome = self.apply_pending_locked()?;
+                        pending_warning = outcome.remaining > 0;
+                        self.catalog.apply_outcome(&outcome);
+                        outcome.generation_dir
+                    }
+                }
+            };
             match search_in_generation(&self.vault_root, &generation_dir, input, today) {
                 Ok(mut output) => {
                     if stale_snapshot {
@@ -2026,10 +2345,42 @@ impl NoteService {
                                 .to_string(),
                         );
                     }
+                    if pending_warning {
+                        output.warnings.push(
+                            "pending index changes could not be applied yet because a source write is still in progress; retry for the newest results"
+                                .to_string(),
+                        );
+                    }
+                    record_diagnostic(
+                        "core.search",
+                        &[
+                            (
+                                "elapsed_ms",
+                                DiagValue::Millis(started.elapsed().as_secs_f64() * 1000.0),
+                            ),
+                            ("hits", DiagValue::count(output.results.len())),
+                            ("omitted_expired", DiagValue::count(output.omitted_expired)),
+                            (
+                                "omitted_inactive",
+                                DiagValue::count(output.omitted_inactive),
+                            ),
+                            (
+                                "omitted_untrusted",
+                                DiagValue::count(output.omitted_untrusted),
+                            ),
+                            ("stale_snapshot", DiagValue::Boolean(stale_snapshot)),
+                        ],
+                    );
                     return Ok(output);
                 }
                 Err(err) if err.code == ErrorCode::IndexUnavailable => {
                     last_error = Some(err);
+                    // The committed generation is unreadable: force a full
+                    // rebuild/refresh under the index lock, then retry.
+                    let _guard = self.index_lock()?;
+                    let _ =
+                        reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, false)?;
+                    self.catalog.invalidate();
                     continue;
                 }
                 Err(err) => return Err(err),
@@ -2041,9 +2392,14 @@ impl NoteService {
     }
 
     pub fn graph(&self) -> Result<LinkGraph> {
+        if !pending_changes_exist(&self.cache_dir)
+            && !graph_pending_changes_exist(&self.cache_dir)
+            && let Some(current) = open_current_cache(&self.cache_dir)
+        {
+            return Ok(current.graph_cache.graph);
+        }
         let _guard = self.index_lock()?;
-        let outcome = reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, false)?;
-        Ok(outcome.graph)
+        self.apply_pending_and_graph_locked()
     }
 
     pub fn backlinks(
@@ -2051,9 +2407,15 @@ impl NoteService {
         target_id: &str,
         target_block: Option<&str>,
     ) -> Result<BacklinksResult> {
+        if !pending_changes_exist(&self.cache_dir)
+            && !graph_pending_changes_exist(&self.cache_dir)
+            && let Some(current) = open_current_cache(&self.cache_dir)
+        {
+            return backlinks_from_graph(&current.graph_cache.graph, target_id, target_block);
+        }
         let _guard = self.index_lock()?;
-        let outcome = reconcile_locked(&self.vault_root, &self.cache_dir, &self.config, false)?;
-        backlinks_from_graph(&outcome.graph, target_id, target_block)
+        let graph = self.apply_pending_and_graph_locked()?;
+        backlinks_from_graph(&graph, target_id, target_block)
     }
 }
 

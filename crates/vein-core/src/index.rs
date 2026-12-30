@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
@@ -15,15 +16,22 @@ use tantivy_jieba::JiebaTokenizer;
 use ulid::Ulid;
 
 use crate::config::VaultConfig;
+use crate::diagnostics::{DiagValue, record as record_diagnostic};
 use crate::error::{CoreError, Result, io_context};
 use crate::fault;
 use crate::links::{LinkGraph, SourceDoc, build_link_graph_refs};
 use crate::markdown::ParsedDocument;
 use crate::model::{NoteStatus, TrustState, assess_trust};
-use crate::platform::atomic_replace;
+use crate::path_safety::{is_ignored_rel_path, normalize_note_rel_path};
+use crate::platform::{atomic_replace, stat_file};
 use crate::store::{build_source_doc_from_parsed, load_note_unchecked, scan_note_files};
 
 pub const FORMAT_VERSION: &str = "v2";
+pub const MANIFEST_SCHEMA: u32 = 2;
+pub const PENDING_VERSION: u32 = 1;
+pub const PENDING_DIR: &str = "pending";
+pub const GRAPH_PENDING_DIR: &str = "graph-pending";
+pub const MANIFEST_META_FILE: &str = "manifest.meta";
 pub const JIEBA_TOKENIZER: &str = "vein_jieba";
 pub const CODE_TOKENIZER: &str = "vein_code";
 pub const EPOCH_ORDINAL: i64 = 719_163; // NaiveDate::from_ymd(1970,1,1).num_days_from_ce()
@@ -168,9 +176,76 @@ pub struct ManifestEntry {
     pub size: u64,
     pub mtime_ns: i64,
     pub revision: String,
+    /// Internal create idempotency marker. Older caches do not have this
+    /// field; `manifest.meta` records whether every entry was written by a
+    /// reader that knows about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    /// Digest of the graph `SourceDoc` projection for this path. Lets the
+    /// write fast path avoid marking the graph for metadata-only updates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_digest: Option<String>,
 }
 
 pub type Manifest = BTreeMap<String, ManifestEntry>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ManifestMeta {
+    schema: u32,
+}
+
+/// One durable pending index change. It is recorded *before* the Markdown
+/// commit and carries the exact revision the commit will produce (or `None`
+/// for a deletion / moved-away path). Later index runs only consume a record
+/// once the file on disk matches that expectation, which makes concurrent
+/// writers and indexers safe without holding the vault lock on the read path.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingChange {
+    #[serde(default = "default_pending_version")]
+    pub version: u32,
+    pub path: String,
+    #[serde(default)]
+    pub expected_revision: Option<String>,
+}
+
+fn default_pending_version() -> u32 {
+    PENDING_VERSION
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PendingRecord {
+    pub file_name: String,
+    pub change: PendingChange,
+}
+
+#[derive(Debug, Clone, Default)]
+struct PendingList {
+    records: Vec<PendingRecord>,
+    corrupt_files: Vec<String>,
+}
+
+/// Catalog update produced by an incremental pending apply.
+#[derive(Debug, Clone)]
+pub struct AppliedCatalogEntry {
+    pub path: String,
+    pub id: Option<String>,
+    pub request_id: Option<String>,
+    pub removed: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PendingOutcome {
+    pub generation: String,
+    pub generation_dir: PathBuf,
+    pub changed: bool,
+    pub upserts: usize,
+    pub deletes: usize,
+    pub read_files: usize,
+    pub applied: Vec<AppliedCatalogEntry>,
+    pub remaining: usize,
+    pub rebuilt: bool,
+    pub manifest_stamp: Option<(u64, i128)>,
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GraphCache {
@@ -445,6 +520,13 @@ pub struct CurrentCache {
     pub opened: OpenedIndex,
 }
 
+struct OpenIndexCache {
+    generation: String,
+    generation_dir: PathBuf,
+    manifest: Manifest,
+    opened: OpenedIndex,
+}
+
 fn valid_generation_name(name: &str) -> bool {
     name.starts_with("gen-")
         && name.len() > 4
@@ -468,9 +550,290 @@ pub fn load_manifest(generation_dir: &Path) -> Option<Manifest> {
     serde_json::from_slice(&bytes).ok()
 }
 
+pub fn manifest_meta_valid(generation_dir: &Path) -> bool {
+    let Ok(bytes) = fs::read(generation_dir.join(MANIFEST_META_FILE)) else {
+        return false;
+    };
+    serde_json::from_slice::<ManifestMeta>(&bytes).is_ok_and(|meta| meta.schema == MANIFEST_SCHEMA)
+}
+
+fn write_manifest_meta(generation_dir: &Path) -> Result<()> {
+    let bytes = serde_json::to_vec(&ManifestMeta {
+        schema: MANIFEST_SCHEMA,
+    })
+    .map_err(|err| CoreError::internal(format!("failed to encode manifest metadata: {err}")))?;
+    atomic_replace(&generation_dir.join(MANIFEST_META_FILE), &bytes)
+        .map_err(|err| io_context("failed to write manifest metadata", err))
+}
+
 pub fn load_graph_cache(generation_dir: &Path) -> Option<GraphCache> {
     let bytes = fs::read(generation_dir.join("graph.json")).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+pub fn pending_changes_dir(cache_dir: &Path) -> PathBuf {
+    cache_dir.join(PENDING_DIR)
+}
+
+pub fn graph_pending_changes_dir(cache_dir: &Path) -> PathBuf {
+    cache_dir.join(GRAPH_PENDING_DIR)
+}
+
+/// Cheap manifest fingerprint used by the in-process derived catalog to notice
+/// another process's committed index/metadata rewrite without re-reading the
+/// whole manifest on every create. New note entries change the file size;
+/// atomic replacement updates mtime as well.
+pub(crate) fn manifest_stamp(generation_dir: &Path) -> Option<(u64, i128)> {
+    stat_file(&generation_dir.join("manifest.json"))
+        .ok()
+        .flatten()
+        .map(|stat| (stat.size, stat.mtime_ns))
+}
+
+/// Parse every pending change record. Temp files are ignored; malformed JSON
+/// records are reported separately so a caller can fall back to a full refresh
+/// and drop the damaged journal entries after that scan.
+fn read_pending_list_in(cache_dir: &Path, dir_name: &str) -> Result<PendingList> {
+    let dir = cache_dir.join(dir_name);
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(PendingList::default());
+        }
+        Err(err) => return Err(io_context("failed to read pending index changes", err)),
+    };
+    let mut list = PendingList::default();
+    for entry in entries {
+        let entry = entry.map_err(|err| io_context("failed to read pending index changes", err))?;
+        let Some(file_name) = entry.file_name().to_str().map(ToOwned::to_owned) else {
+            continue;
+        };
+        if file_name.starts_with('.') || !file_name.ends_with(".json") {
+            continue;
+        }
+        let bytes = match fs::read(entry.path()) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(io_context("failed to read pending index change", err)),
+        };
+        match serde_json::from_slice::<PendingChange>(&bytes) {
+            Ok(change) if change.version == PENDING_VERSION && !change.path.is_empty() => {
+                list.records.push(PendingRecord { file_name, change });
+            }
+            _ => list.corrupt_files.push(file_name),
+        }
+    }
+    list.records
+        .sort_by(|left, right| left.file_name.cmp(&right.file_name));
+    list.corrupt_files.sort();
+    Ok(list)
+}
+
+fn read_pending_list(cache_dir: &Path) -> Result<PendingList> {
+    read_pending_list_in(cache_dir, PENDING_DIR)
+}
+
+fn read_graph_pending_list(cache_dir: &Path) -> Result<PendingList> {
+    read_pending_list_in(cache_dir, GRAPH_PENDING_DIR)
+}
+
+pub(crate) fn pending_records(cache_dir: &Path) -> Result<Vec<PendingRecord>> {
+    let mut list = read_pending_list(cache_dir)?;
+    if !list.corrupt_files.is_empty() {
+        return Err(CoreError::internal(format!(
+            "{} pending index change record(s) are corrupt",
+            list.corrupt_files.len()
+        )));
+    }
+    Ok(std::mem::take(&mut list.records))
+}
+
+pub fn graph_pending_changes_exist(cache_dir: &Path) -> bool {
+    match read_graph_pending_list(cache_dir) {
+        Ok(list) => !list.records.is_empty() || !list.corrupt_files.is_empty(),
+        Err(_) => true,
+    }
+}
+
+/// Cheap check used by the search/graph fast path. Any unreadable pending
+/// state is treated as "pending" so the caller takes the index lock and
+/// falls back to a full scan/rebuild when needed.
+pub fn pending_changes_exist(cache_dir: &Path) -> bool {
+    match read_pending_list(cache_dir) {
+        Ok(list) => !list.records.is_empty() || !list.corrupt_files.is_empty(),
+        Err(_) => true,
+    }
+}
+
+/// Persist pending changes *before* the corresponding Markdown mutation. A
+/// failure leaves the caller responsible for invalidating `CURRENT` so the
+/// next index operation rebuilds from Markdown instead of trusting a stale
+/// committed generation.
+pub(crate) fn record_pending_changes(
+    cache_dir: &Path,
+    changes: &[(String, Option<String>)],
+) -> Result<Vec<PathBuf>> {
+    if changes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let dir = pending_changes_dir(cache_dir);
+    fs::create_dir_all(&dir).map_err(|err| io_context("failed to create pending dir", err))?;
+    let mut written = Vec::with_capacity(changes.len());
+    for (path, expected_revision) in changes {
+        let change = PendingChange {
+            version: PENDING_VERSION,
+            path: path.clone(),
+            expected_revision: expected_revision.clone(),
+        };
+        let bytes = serde_json::to_vec(&change).map_err(|err| {
+            CoreError::internal(format!("failed to encode pending change: {err}"))
+        })?;
+        let target = dir.join(format!("{}.json", Ulid::generate()));
+        atomic_replace(&target, &bytes)
+            .map_err(|err| io_context("failed to write pending change", err))?;
+        written.push(target);
+    }
+    Ok(written)
+}
+
+/// Mark paths whose graph source projection must be refreshed before the next
+/// `graph`/`backlinks` result. This is separate from the index journal so the
+/// write fast path can commit Tantivy + manifest without loading/rebuilding the
+/// whole graph on every note; the graph entry point drains these records.
+fn record_graph_pending_changes(cache_dir: &Path, paths: &[String]) -> Result<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let dir = graph_pending_changes_dir(cache_dir);
+    fs::create_dir_all(&dir)
+        .map_err(|err| io_context("failed to create graph pending dir", err))?;
+    let mut unique: Vec<&String> = paths.iter().collect();
+    unique.sort();
+    unique.dedup();
+    for path in unique {
+        let change = PendingChange {
+            version: PENDING_VERSION,
+            path: path.clone(),
+            expected_revision: None,
+        };
+        let bytes = serde_json::to_vec(&change).map_err(|err| {
+            CoreError::internal(format!("failed to encode graph pending change: {err}"))
+        })?;
+        let target = dir.join(format!("{}.json", Ulid::generate()));
+        atomic_replace(&target, &bytes)
+            .map_err(|err| io_context("failed to write graph pending change", err))?;
+    }
+    Ok(())
+}
+
+fn remove_pending_file_names_in(cache_dir: &Path, dir_name: &str, files: &[String]) {
+    let dir = cache_dir.join(dir_name);
+    for file in files {
+        let _ = fs::remove_file(dir.join(file));
+    }
+}
+
+pub(crate) fn clear_graph_pending(cache_dir: &Path) {
+    let dir = graph_pending_changes_dir(cache_dir);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(ToOwned::to_owned) else {
+            continue;
+        };
+        if name.ends_with(".json") && !name.starts_with('.') {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Refresh graph/backlinks from the paths recorded by index updates. Caller
+/// must hold the index lock. The graph cache itself is loaded here, but the
+/// write fast path does not load or rebuild it on every create/update.
+pub(crate) fn rebuild_graph_pending_locked(
+    vault_root: &Path,
+    cache_dir: &Path,
+    config: &VaultConfig,
+) -> Result<LinkGraph> {
+    let mut list = read_graph_pending_list(cache_dir)
+        .map_err(|_| CoreError::index_unavailable("graph refresh journal is unreadable"))?;
+    let valid = normalize_pending_records(config, &mut list);
+    if !list.corrupt_files.is_empty() {
+        return Err(CoreError::index_unavailable(
+            "graph refresh journal contains corrupt records",
+        ));
+    }
+    if valid.is_empty() {
+        return open_current_cache(cache_dir)
+            .map(|current| current.graph_cache.graph)
+            .ok_or_else(|| {
+                CoreError::index_unavailable("current index generation is unavailable")
+            });
+    }
+    let current = open_current_cache_for_update(cache_dir)
+        .ok_or_else(|| CoreError::index_unavailable("current index generation is unavailable"))?;
+    let CurrentCache {
+        generation: _,
+        generation_dir,
+        manifest: _,
+        mut graph_cache,
+        opened: _,
+    } = current;
+    let mut paths: Vec<String> = valid
+        .iter()
+        .map(|record| record.change.path.clone())
+        .collect();
+    let files: Vec<String> = valid
+        .iter()
+        .map(|record| record.file_name.clone())
+        .collect();
+    paths.sort();
+    paths.dedup();
+    let mut dirty = false;
+    for path in paths {
+        match load_note_unchecked(vault_root, &path) {
+            Ok(loaded) => {
+                let source = build_source_doc_from_parsed(&loaded.rel, &loaded.parsed);
+                if graph_cache.sources.get(&path) != Some(&source) {
+                    graph_cache.sources.insert(path, source);
+                    dirty = true;
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                if graph_cache.sources.remove(&path).is_some() {
+                    dirty = true;
+                }
+            }
+            Err(err) => {
+                return Err(io_context(
+                    "failed to read note during pending graph refresh",
+                    err,
+                ));
+            }
+        }
+    }
+    if dirty {
+        graph_cache.graph = build_link_graph_refs(graph_cache.sources.values());
+        let graph_bytes = serde_json::to_vec_pretty(&graph_cache)
+            .map_err(|err| CoreError::internal(format!("failed to encode graph cache: {err}")))?;
+        fault::abort_at("graph:before_write", &generation_dir);
+        atomic_replace(&generation_dir.join("graph.json"), &graph_bytes)
+            .map_err(|err| io_context("failed to write graph cache", err))?;
+    }
+    fault::abort_at("graph:before_pending_cleanup", &generation_dir);
+    remove_pending_file_names_in(cache_dir, GRAPH_PENDING_DIR, &files);
+    Ok(graph_cache.graph)
+}
+
+pub(crate) fn remove_pending_files(_cache_dir: &Path, files: &[PathBuf]) {
+    for file in files {
+        let _ = fs::remove_file(file);
+    }
+}
+
+fn remove_pending_file_names(cache_dir: &Path, files: &[String]) {
+    remove_pending_file_names_in(cache_dir, PENDING_DIR, files);
 }
 
 pub fn open_generation(generation_dir: &Path) -> Result<OpenedIndex> {
@@ -479,24 +842,43 @@ pub fn open_generation(generation_dir: &Path) -> Result<OpenedIndex> {
 }
 
 pub fn open_current_cache(cache_dir: &Path) -> Option<CurrentCache> {
+    open_current_cache_with(cache_dir, true)
+}
+
+/// Open the committed generation without requiring manifest/graph path-set
+/// equality. Pending index processing updates manifest before the graph is
+/// refreshed, so internal update paths must not treat that intentional skew
+/// as corruption and trigger a full rebuild.
+pub(crate) fn open_current_cache_for_update(cache_dir: &Path) -> Option<CurrentCache> {
+    open_current_cache_with(cache_dir, false)
+}
+
+fn open_current_cache_with(cache_dir: &Path, require_paths_match: bool) -> Option<CurrentCache> {
     let generation = read_current_generation(cache_dir)?;
     let generation_dir = cache_dir.join(&generation);
     if !generation_dir.is_dir() {
         return None;
     }
+    // Generations written before the request-id/manifest metadata upgrade are
+    // rebuilt once from Markdown (the cache is derived data).
+    if !manifest_meta_valid(&generation_dir) {
+        return None;
+    }
     let manifest = load_manifest(&generation_dir)?;
     let graph_cache = load_graph_cache(&generation_dir)?;
-    let manifest_paths: BTreeSet<&String> = manifest.keys().collect();
-    let source_paths: BTreeSet<&String> = graph_cache.sources.keys().collect();
-    let graph_paths: BTreeSet<String> = graph_cache
-        .graph
-        .nodes
-        .iter()
-        .map(|n| n.path.clone())
-        .collect();
-    let graph_manifest_paths: BTreeSet<&String> = graph_paths.iter().collect();
-    if manifest_paths != source_paths || manifest_paths != graph_manifest_paths {
-        return None;
+    if require_paths_match {
+        let manifest_paths: BTreeSet<&String> = manifest.keys().collect();
+        let source_paths: BTreeSet<&String> = graph_cache.sources.keys().collect();
+        let graph_paths: BTreeSet<String> = graph_cache
+            .graph
+            .nodes
+            .iter()
+            .map(|n| n.path.clone())
+            .collect();
+        let graph_manifest_paths: BTreeSet<&String> = graph_paths.iter().collect();
+        if manifest_paths != source_paths || manifest_paths != graph_manifest_paths {
+            return None;
+        }
     }
     let opened = open_generation(&generation_dir).ok()?;
     Some(CurrentCache {
@@ -504,6 +886,25 @@ pub fn open_current_cache(cache_dir: &Path) -> Option<CurrentCache> {
         generation_dir,
         manifest,
         graph_cache,
+        opened,
+    })
+}
+
+/// Lightweight open used only by incremental index updates: no graph cache
+/// deserialization, because the graph is refreshed asynchronously through
+/// `graph-pending` records.
+fn open_index_cache_for_update(cache_dir: &Path) -> Option<OpenIndexCache> {
+    let generation = read_current_generation(cache_dir)?;
+    let generation_dir = cache_dir.join(&generation);
+    if !generation_dir.is_dir() || !manifest_meta_valid(&generation_dir) {
+        return None;
+    }
+    let manifest = load_manifest(&generation_dir)?;
+    let opened = open_generation(&generation_dir).ok()?;
+    Some(OpenIndexCache {
+        generation,
+        generation_dir,
+        manifest,
         opened,
     })
 }
@@ -526,6 +927,8 @@ fn stat_to_entry(
     stat: crate::platform::FileStat,
     id: Option<String>,
     revision: String,
+    request_id: Option<String>,
+    source_digest: Option<String>,
 ) -> ManifestEntry {
     ManifestEntry {
         id,
@@ -536,7 +939,14 @@ fn stat_to_entry(
             i64::MAX
         }),
         revision,
+        request_id,
+        source_digest,
     }
+}
+
+fn source_digest(source: &SourceDoc) -> String {
+    let bytes = serde_json::to_vec(source).unwrap_or_default();
+    format!("blake3:{}", blake3::hash(&bytes).to_hex())
 }
 
 /// Reconcile disk Markdown with the cache manifest and Tantivy index.
@@ -549,16 +959,72 @@ pub fn reconcile_locked(
     config: &VaultConfig,
     strict_hash: bool,
 ) -> Result<ReconcileOutcome> {
-    if let Some(current) = open_current_cache(cache_dir) {
-        match reconcile_current(vault_root, cache_dir, config, current, strict_hash) {
-            Ok(outcome) => {
-                cleanup_old_generations(cache_dir, &outcome.generation);
-                return Ok(outcome);
-            }
-            Err(_) => {
-                // A corrupt/unreadable generation is discarded by rebuilding
-                // into a new generation; the old pointer stays intact until
-                // the new generation is complete.
+    let started = Instant::now();
+    let result = reconcile_locked_inner(vault_root, cache_dir, config, strict_hash);
+    if let Ok(outcome) = &result {
+        record_diagnostic(
+            "core.reconcile",
+            &[
+                (
+                    "elapsed_ms",
+                    DiagValue::Millis(started.elapsed().as_secs_f64() * 1000.0),
+                ),
+                ("changed", DiagValue::Boolean(outcome.changed)),
+                ("rebuilt", DiagValue::Boolean(outcome.rebuilt)),
+                ("read_files", DiagValue::count(outcome.read_files)),
+                ("skipped_reads", DiagValue::count(outcome.skipped_reads)),
+                ("upserts", DiagValue::count(outcome.upserts)),
+                ("deletes", DiagValue::count(outcome.deletes)),
+                ("strict_hash", DiagValue::Boolean(outcome.strict_hash)),
+            ],
+        );
+    }
+    result
+}
+
+fn reconcile_locked_inner(
+    vault_root: &Path,
+    cache_dir: &Path,
+    config: &VaultConfig,
+    strict_hash: bool,
+) -> Result<ReconcileOutcome> {
+    let graph_pending = read_graph_pending_list(cache_dir);
+    let (graph_pending_paths, graph_journal_corrupt): (BTreeSet<String>, bool) = match graph_pending
+    {
+        Ok(list) => (
+            list.records
+                .iter()
+                .map(|record| record.change.path.clone())
+                .collect(),
+            !list.corrupt_files.is_empty(),
+        ),
+        Err(_) => (BTreeSet::new(), true),
+    };
+    if !graph_journal_corrupt {
+        let current = if graph_pending_paths.is_empty() {
+            open_current_cache(cache_dir)
+        } else {
+            open_current_cache_for_update(cache_dir)
+        };
+        if let Some(current) = current {
+            match reconcile_current(
+                vault_root,
+                cache_dir,
+                config,
+                current,
+                strict_hash,
+                &graph_pending_paths,
+            ) {
+                Ok(outcome) => {
+                    clear_graph_pending(cache_dir);
+                    cleanup_old_generations(cache_dir, &outcome.generation);
+                    return Ok(outcome);
+                }
+                Err(_) => {
+                    // A corrupt/unreadable generation is discarded by rebuilding
+                    // into a new generation; the old pointer stays intact until
+                    // the new generation is complete.
+                }
             }
         }
     }
@@ -569,16 +1035,18 @@ pub fn reconcile_locked(
                 "search cache could not be opened or rebuilt; source notes are unchanged",
             )
         })?;
+    clear_graph_pending(cache_dir);
     cleanup_old_generations(cache_dir, &outcome.generation);
     Ok(outcome)
 }
 
 fn reconcile_current(
     vault_root: &Path,
-    cache_dir: &Path,
+    _cache_dir: &Path,
     config: &VaultConfig,
     current: CurrentCache,
     strict_hash: bool,
+    graph_pending_paths: &BTreeSet<String>,
 ) -> Result<ReconcileOutcome> {
     let CurrentCache {
         generation,
@@ -604,6 +1072,7 @@ fn reconcile_current(
             && !strict_hash
             && existing.size == stat.size
             && i128::from(existing.mtime_ns) == stat.mtime_ns
+            && !graph_pending_paths.contains(&rel)
         {
             present.insert(rel);
             skipped_reads += 1;
@@ -621,25 +1090,38 @@ fn reconcile_current(
             .note
             .as_ref()
             .map(|note| note.metadata.id.clone());
+        let request_id = loaded
+            .parsed
+            .note
+            .as_ref()
+            .and_then(|note| note.metadata.request_id.clone());
         let existing_revision = manifest.get(&rel).map(|entry| entry.revision.as_str());
         if existing_revision == Some(loaded.revision.as_str()) {
-            let new_entry = stat_to_entry(stat, id.clone(), loaded.revision.clone());
+            let source = build_source_doc_from_parsed(&loaded.rel, &loaded.parsed);
+            let digest = source_digest(&source);
+            let new_entry = stat_to_entry(
+                stat,
+                id.clone(),
+                loaded.revision.clone(),
+                request_id,
+                Some(digest),
+            );
             if manifest.get(&rel) != Some(&new_entry) {
                 manifest.insert(rel.clone(), new_entry);
                 manifest_changed = true;
             }
-            if let std::collections::btree_map::Entry::Vacant(e) = graph_cache.sources.entry(rel) {
-                e.insert(build_source_doc_from_parsed(&loaded.rel, &loaded.parsed));
-                index_changed = true;
+            if graph_cache.sources.get(&rel) != Some(&source) {
+                graph_cache.sources.insert(rel.clone(), source);
                 graph_dirty = true;
             }
             continue;
         }
+        let source = build_source_doc_from_parsed(&loaded.rel, &loaded.parsed);
+        let digest = source_digest(&source);
         manifest.insert(
             rel.clone(),
-            stat_to_entry(stat, id, loaded.revision.clone()),
+            stat_to_entry(stat, id, loaded.revision.clone(), request_id, Some(digest)),
         );
-        let source = build_source_doc_from_parsed(&loaded.rel, &loaded.parsed);
         if graph_cache.sources.get(&rel) != Some(&source) {
             graph_cache.sources.insert(rel.clone(), source);
             graph_dirty = true;
@@ -664,8 +1146,22 @@ fn reconcile_current(
         }
         deletes.push(path);
     }
+    // The graph cache intentionally lags manifest updates processed by the
+    // pending journal until `graph`/`backlinks` drains it. A full reconcile
+    // brings it back in line; drop any stale source entries the manifest no
+    // longer describes.
+    let stale_graph_paths: Vec<String> = graph_cache
+        .sources
+        .keys()
+        .filter(|path| !manifest.contains_key(*path))
+        .cloned()
+        .collect();
+    for path in stale_graph_paths {
+        graph_cache.sources.remove(&path);
+        graph_dirty = true;
+    }
 
-    if !manifest_changed && !index_changed {
+    if !manifest_changed && !index_changed && !graph_dirty {
         return Ok(ReconcileOutcome {
             generation,
             generation_dir,
@@ -689,26 +1185,25 @@ fn reconcile_current(
             })?;
         let fields = &opened.fields;
         apply_index_changes(writer, fields, &upserts, &deletes, true)?;
-        if graph_dirty {
-            graph_cache.graph = build_link_graph_refs(graph_cache.sources.values());
-        }
         fault::abort_at("index:after_commit_before_manifest", &generation_dir);
     }
     // Commit order: Tantivy commit first (inside apply_index_changes), then
     // graph.json (only when a graph input changed) and manifest.json via
     // atomic replace.
     if graph_dirty {
+        graph_cache.graph = build_link_graph_refs(graph_cache.sources.values());
         let graph_bytes = serde_json::to_vec_pretty(&graph_cache)
             .map_err(|err| CoreError::internal(format!("failed to encode graph cache: {err}")))?;
         atomic_replace(&generation_dir.join("graph.json"), &graph_bytes)
             .map_err(|err| io_context("failed to write graph cache", err))?;
     }
-    fault::abort_at("index:before_manifest_write", &generation_dir);
-    let manifest_bytes = serde_json::to_vec_pretty(&manifest)
-        .map_err(|err| CoreError::internal(format!("failed to encode manifest: {err}")))?;
-    atomic_replace(&generation_dir.join("manifest.json"), &manifest_bytes)
-        .map_err(|err| io_context("failed to write manifest", err))?;
-    let _ = cache_dir;
+    if manifest_changed {
+        fault::abort_at("index:before_manifest_write", &generation_dir);
+        let manifest_bytes = serde_json::to_vec_pretty(&manifest)
+            .map_err(|err| CoreError::internal(format!("failed to encode manifest: {err}")))?;
+        atomic_replace(&generation_dir.join("manifest.json"), &manifest_bytes)
+            .map_err(|err| io_context("failed to write manifest", err))?;
+    }
 
     Ok(ReconcileOutcome {
         generation,
@@ -721,6 +1216,343 @@ fn reconcile_current(
         read_files,
         rebuilt: false,
         strict_hash,
+    })
+}
+
+fn pending_outcome_from_reconcile(outcome: ReconcileOutcome) -> PendingOutcome {
+    let stamp = manifest_stamp(&outcome.generation_dir);
+    PendingOutcome {
+        generation: outcome.generation.clone(),
+        generation_dir: outcome.generation_dir,
+        changed: outcome.changed,
+        upserts: outcome.upserts,
+        deletes: outcome.deletes,
+        read_files: outcome.read_files,
+        applied: Vec::new(),
+        remaining: 0,
+        rebuilt: outcome.rebuilt,
+        manifest_stamp: stamp,
+    }
+}
+
+fn normalize_pending_records(config: &VaultConfig, list: &mut PendingList) -> Vec<PendingRecord> {
+    let records = std::mem::take(&mut list.records);
+    let mut valid = Vec::with_capacity(records.len());
+    for record in records {
+        let normalized = normalize_note_rel_path(&record.change.path);
+        match normalized {
+            Ok(path)
+                if path == record.change.path
+                    && !is_ignored_rel_path(&path, &config.ignored_paths) =>
+            {
+                valid.push(record);
+            }
+            _ => list.corrupt_files.push(record.file_name),
+        }
+    }
+    valid
+}
+
+/// Apply only the paths recorded in the durable pending journal. The caller
+/// must hold the index lock. Records are consumed only after the file on disk
+/// matches their expected revision (or absence) and the manifest/graph/index
+/// update has been committed, so a crash at any boundary simply replays the
+/// remaining records against current Markdown.
+pub(crate) fn apply_pending_locked(
+    vault_root: &Path,
+    cache_dir: &Path,
+    config: &VaultConfig,
+) -> Result<PendingOutcome> {
+    let started = Instant::now();
+    let result = apply_pending_locked_inner(vault_root, cache_dir, config);
+    if let Ok(outcome) = &result {
+        record_diagnostic(
+            "core.pending",
+            &[
+                (
+                    "elapsed_ms",
+                    DiagValue::Millis(started.elapsed().as_secs_f64() * 1000.0),
+                ),
+                ("changed", DiagValue::Boolean(outcome.changed)),
+                ("applied", DiagValue::count(outcome.applied.len())),
+                ("remaining", DiagValue::count(outcome.remaining)),
+                ("read_files", DiagValue::count(outcome.read_files)),
+                ("rebuilt", DiagValue::Boolean(outcome.rebuilt)),
+            ],
+        );
+    }
+    result
+}
+
+fn apply_pending_locked_inner(
+    vault_root: &Path,
+    cache_dir: &Path,
+    config: &VaultConfig,
+) -> Result<PendingOutcome> {
+    let list_result = read_pending_list(cache_dir);
+    let mut list = match list_result {
+        Ok(list) => list,
+        Err(_) => {
+            // The journal itself is unreadable. Fall back to a full source
+            // scan so the caller still answers from Markdown truth.
+            let outcome =
+                rebuild_generation_locked(vault_root, cache_dir, config, false).map_err(|_| {
+                    CoreError::index_unavailable(
+                        "search cache could not be opened or rebuilt; source notes are unchanged",
+                    )
+                })?;
+            return Ok(pending_outcome_from_reconcile(outcome));
+        }
+    };
+    let valid = normalize_pending_records(config, &mut list);
+    let current = open_index_cache_for_update(cache_dir);
+    if let Some(current) = current
+        && list.corrupt_files.is_empty()
+    {
+        if valid.is_empty() {
+            let stamp = manifest_stamp(&current.generation_dir);
+            return Ok(PendingOutcome {
+                generation: current.generation,
+                generation_dir: current.generation_dir,
+                changed: false,
+                upserts: 0,
+                deletes: 0,
+                read_files: 0,
+                applied: Vec::new(),
+                remaining: 0,
+                rebuilt: false,
+                manifest_stamp: stamp,
+            });
+        }
+        return process_pending_records_locked(vault_root, cache_dir, current, valid);
+    }
+
+    // Missing/corrupt cache generation or a damaged journal record: rebuild
+    // the derived cache from Markdown, then replay any still-valid records so
+    // writes that raced the rebuild are never dropped.
+    let rebuild =
+        rebuild_generation_locked(vault_root, cache_dir, config, false).map_err(|_| {
+            CoreError::index_unavailable(
+                "search cache could not be opened or rebuilt; source notes are unchanged",
+            )
+        })?;
+    let mut outcome = pending_outcome_from_reconcile(rebuild);
+    outcome.rebuilt = true;
+    remove_pending_file_names(cache_dir, &list.corrupt_files);
+    if let (Some(current), Ok(mut remaining_list)) = (
+        open_index_cache_for_update(cache_dir),
+        read_pending_list(cache_dir),
+    ) {
+        let valid = normalize_pending_records(config, &mut remaining_list);
+        if !remaining_list.corrupt_files.is_empty() {
+            remove_pending_file_names(cache_dir, &remaining_list.corrupt_files);
+        }
+        if !valid.is_empty() {
+            let extra = process_pending_records_locked(vault_root, cache_dir, current, valid)?;
+            outcome.generation = extra.generation;
+            outcome.generation_dir = extra.generation_dir;
+            outcome.changed = true;
+            outcome.upserts += extra.upserts;
+            outcome.deletes += extra.deletes;
+            outcome.read_files += extra.read_files;
+            outcome.applied = extra.applied;
+            outcome.remaining = extra.remaining;
+            outcome.manifest_stamp = extra.manifest_stamp;
+        }
+    }
+    Ok(outcome)
+}
+
+fn process_pending_records_locked(
+    vault_root: &Path,
+    cache_dir: &Path,
+    current: OpenIndexCache,
+    records: Vec<PendingRecord>,
+) -> Result<PendingOutcome> {
+    let OpenIndexCache {
+        generation,
+        generation_dir,
+        mut manifest,
+        opened,
+    } = current;
+    let mut grouped: BTreeMap<String, Vec<(String, Option<String>)>> = BTreeMap::new();
+    for record in records {
+        grouped
+            .entry(record.change.path.clone())
+            .or_default()
+            .push((record.file_name, record.change.expected_revision));
+    }
+    let mut upserts: Vec<IndexDocData> = Vec::new();
+    let mut deletes: Vec<String> = Vec::new();
+    let mut applied: Vec<AppliedCatalogEntry> = Vec::new();
+    let mut files_to_remove: Vec<String> = Vec::new();
+    let mut manifest_changed = false;
+    let mut index_changed = false;
+    let mut graph_changed_paths: Vec<String> = Vec::new();
+    let mut read_files = 0usize;
+    let mut remaining = 0usize;
+
+    for (path, records) in grouped {
+        let loaded = match load_note_unchecked(vault_root, &path) {
+            Ok(loaded) => {
+                read_files += 1;
+                Some(loaded)
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => {
+                return Err(io_context(
+                    "failed to read note during pending index apply",
+                    err,
+                ));
+            }
+        };
+        let actual = loaded.as_ref().map(|note| note.revision.as_str());
+        let mut matched_files = Vec::new();
+        let mut skipped = 0usize;
+        for (file_name, expected_revision) in &records {
+            if expected_revision.as_deref() == actual {
+                matched_files.push(file_name.clone());
+            } else {
+                skipped += 1;
+            }
+        }
+        if matched_files.is_empty() {
+            remaining += records.len();
+            continue;
+        }
+        remaining += skipped;
+
+        match loaded {
+            Some(loaded) => {
+                let stat = match stat_file(&vault_root.join(&path)) {
+                    Ok(Some(stat)) => stat,
+                    Ok(None) => {
+                        remaining += matched_files.len();
+                        continue;
+                    }
+                    Err(_) => {
+                        remaining += matched_files.len();
+                        continue;
+                    }
+                };
+                let id = loaded
+                    .parsed
+                    .note
+                    .as_ref()
+                    .map(|note| note.metadata.id.clone());
+                let request_id = loaded
+                    .parsed
+                    .note
+                    .as_ref()
+                    .and_then(|note| note.metadata.request_id.clone());
+                let existing = manifest.get(&path).cloned();
+                let revision_same = existing
+                    .as_ref()
+                    .is_some_and(|entry| entry.revision == loaded.revision);
+                let source = build_source_doc_from_parsed(&loaded.rel, &loaded.parsed);
+                let digest = source_digest(&source);
+                let graph_changed = existing
+                    .as_ref()
+                    .is_none_or(|entry| entry.source_digest.as_deref() != Some(digest.as_str()));
+                if !revision_same {
+                    manifest.insert(
+                        path.clone(),
+                        stat_to_entry(
+                            stat,
+                            id.clone(),
+                            loaded.revision.clone(),
+                            request_id.clone(),
+                            Some(digest),
+                        ),
+                    );
+                    upserts.push(build_index_doc_data(&path, &loaded.parsed));
+                    manifest_changed = true;
+                    index_changed = true;
+                } else {
+                    let new_entry = stat_to_entry(
+                        stat,
+                        id.clone(),
+                        loaded.revision.clone(),
+                        request_id.clone(),
+                        Some(digest),
+                    );
+                    if existing.as_ref() != Some(&new_entry) {
+                        manifest.insert(path.clone(), new_entry);
+                        manifest_changed = true;
+                    }
+                }
+                if graph_changed {
+                    graph_changed_paths.push(path.clone());
+                }
+                applied.push(AppliedCatalogEntry {
+                    path: path.clone(),
+                    id,
+                    request_id,
+                    removed: false,
+                });
+                files_to_remove.extend(matched_files);
+            }
+            None => {
+                let had_manifest = manifest.remove(&path).is_some();
+                if had_manifest {
+                    manifest_changed = true;
+                    index_changed = true;
+                    deletes.push(path.clone());
+                }
+                applied.push(AppliedCatalogEntry {
+                    path: path.clone(),
+                    id: None,
+                    request_id: None,
+                    removed: true,
+                });
+                graph_changed_paths.push(path.clone());
+                files_to_remove.extend(matched_files);
+            }
+        }
+    }
+
+    if !graph_changed_paths.is_empty() {
+        record_graph_pending_changes(cache_dir, &graph_changed_paths).map_err(|_| {
+            CoreError::index_unavailable(
+                "search cache could not record the pending graph refresh; source notes are unchanged",
+            )
+        })?;
+    }
+    if index_changed {
+        let writer = opened
+            .index
+            .writer::<TantivyDocument>(15_000_000)
+            .map_err(|err| {
+                CoreError::index_unavailable(format!("failed to open index writer: {err}"))
+            })?;
+        apply_index_changes(writer, &opened.fields, &upserts, &deletes, true)?;
+        fault::abort_at("index:after_commit_before_manifest", &generation_dir);
+    }
+    if manifest_changed {
+        fault::abort_at("index:before_manifest_write", &generation_dir);
+        let manifest_bytes = serde_json::to_vec_pretty(&manifest)
+            .map_err(|err| CoreError::internal(format!("failed to encode manifest: {err}")))?;
+        atomic_replace(&generation_dir.join("manifest.json"), &manifest_bytes)
+            .map_err(|err| io_context("failed to write manifest", err))?;
+    }
+
+    if manifest_changed || !files_to_remove.is_empty() {
+        fault::abort_at("index:before_pending_cleanup", &generation_dir);
+        remove_pending_file_names(cache_dir, &files_to_remove);
+    }
+    let changed = manifest_changed || index_changed;
+    let stamp = manifest_stamp(&generation_dir);
+    Ok(PendingOutcome {
+        generation,
+        generation_dir,
+        changed,
+        upserts: upserts.len(),
+        deletes: deletes.len(),
+        read_files,
+        applied,
+        remaining,
+        rebuilt: false,
+        manifest_stamp: stamp,
     })
 }
 
@@ -782,6 +1614,7 @@ fn write_generation_artifacts(
     atomic_replace(&generation_dir.join("manifest.json"), &manifest_bytes)
         .map_err(|err| io_context("failed to write manifest", err))?;
     drop(manifest_bytes);
+    write_manifest_meta(generation_dir)?;
     fault::abort_at("index:before_current_switch", cache_dir);
     atomic_replace(&cache_dir.join("CURRENT"), generation.as_bytes())
         .map_err(|err| io_context("failed to switch cache generation", err))?;
@@ -814,14 +1647,18 @@ fn rebuild_generation_locked(
             .note
             .as_ref()
             .map(|note| note.metadata.id.clone());
+        let request_id = loaded
+            .parsed
+            .note
+            .as_ref()
+            .and_then(|note| note.metadata.request_id.clone());
+        let source = build_source_doc_from_parsed(&loaded.rel, &loaded.parsed);
+        let digest = source_digest(&source);
         manifest.insert(
             rel.clone(),
-            stat_to_entry(stat, id, loaded.revision.clone()),
+            stat_to_entry(stat, id, loaded.revision.clone(), request_id, Some(digest)),
         );
-        sources.insert(
-            rel.clone(),
-            build_source_doc_from_parsed(&loaded.rel, &loaded.parsed),
-        );
+        sources.insert(rel.clone(), source);
         docs.push(build_index_doc_data(rel, &loaded.parsed));
     }
     let graph = build_link_graph_refs(sources.values());

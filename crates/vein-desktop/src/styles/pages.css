@@ -1453,29 +1453,6 @@
   padding: 9px 0;
 }
 
-.settings-footnote {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  margin: 11px 2px 0;
-  color: var(--text-faint);
-  font-size: var(--text-2xs);
-  line-height: 1.65;
-}
-
-.status-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin-top: 5px;
-  border-radius: 50%;
-  background: var(--c-8c8c8c);
-}
-
-.status-dot.is-on {
-  background: var(--c-e4e4e4);
-}
-
 .index-overview {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1955,25 +1932,6 @@
   background: var(--c-3a3a3a);
   color: var(--ink);
   font-size: 11px;
-}
-
-.settings-modal .settings-footnote {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  margin: 14px 2px 0;
-  color: var(--ink);
-  font-size: 11px;
-  line-height: 1.65;
-}
-
-.settings-modal .status-dot {
-  margin-top: 5px;
-  background: var(--c-7e7e7e);
-}
-
-.settings-modal .status-dot.is-on {
-  background: var(--c-e4e4e4);
 }
 
 .settings-card .index-overview {
@@ -3098,10 +3056,6 @@
   padding: 13px 18px;
 }
 
-.settings-panel[data-settings-panel="appearance"] .settings-footnote-block {
-  margin-top: 10px;
-}
-
 .setting-row-controls {
   display: flex;
   flex: none;
@@ -3282,36 +3236,11 @@
   font-size: 11px;
 }
 
-.settings-footnote {
-  margin: 14px 2px 0;
-  color: var(--text-faint);
-  font-size: 11px;
-  line-height: 1.65;
-}
-
-.settings-footnote-block {
-  display: block;
-}
-
-.settings-modal .status-dot {
-  margin-top: 5px;
-  background: var(--c-7e7e7e);
-}
-
-.settings-modal .status-dot.is-on {
-  background: var(--accent);
-}
-
 .settings-status-line {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
-}
-
-.settings-status-line .settings-footnote {
-  flex: 1 1 auto;
-  min-width: 0;
 }
 
 .settings-details-toggle {
@@ -3372,21 +3301,6 @@
 .settings-inline-notice.is-error {
   background: var(--error-soft);
   color: var(--text);
-}
-
-.settings-row-notice {
-  margin: 0;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--surface-hover);
-  color: var(--text-soft);
-  font-size: 11.5px;
-  line-height: 1.6;
-}
-
-.setting-row-notice {
-  align-items: stretch;
-  padding-top: 0;
 }
 
 .patrol-summary p {
@@ -3860,22 +3774,6 @@
   color: var(--text);
   font-weight: 500;
   text-align: right;
-}
-
-.ai-access-footnote {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 14px 2px 0;
-  color: var(--text-faint);
-  font-size: var(--text-xs);
-  line-height: 1.6;
-}
-
-.ai-access-footnote .icon {
-  flex: none;
-  width: 14px;
-  height: 14px;
 }
 
 .ai-access-actions {
@@ -4620,24 +4518,6 @@
   gap: 8px;
 }
 
-.key-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  margin: 11px 2px 0;
-  color: var(--text-muted);
-  font-size: 11px;
-  line-height: 1.65;
-  opacity: 0.68;
-}
-
-.key-note .icon {
-  flex: none;
-  width: 13px;
-  height: 13px;
-  margin-top: 2px;
-}
-
 /* Key management secondary dialogs reuse the existing sub-modal shell. */
 
 .sub-modal-key {
@@ -4840,10 +4720,6 @@
 .settings-panel-head + .settings-section-label,
 .settings-panel-head + .settings-inline-notice + .settings-section-label {
   margin-top: 0;
-}
-
-.settings-footnote {
-  margin: var(--modal-gap) 0 0;
 }
 
 .settings-sub-modal {

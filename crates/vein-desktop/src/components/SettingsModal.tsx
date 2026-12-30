@@ -268,13 +268,6 @@ function cronInputFromSchedule(schedule: RuntimeDesktopSettings["background"]["p
   return "0 * * * *";
 }
 
-function scheduleSummary(schedule: RuntimeDesktopSettings["background"]["patrol"]["schedule"]): string {
-  if ("expression" in schedule) return schedule.expression;
-  return schedule.kind === "daily"
-    ? `每天 ${String(schedule.hour).padStart(2, "0")}:${String(schedule.minute).padStart(2, "0")}`
-    : `每 ${schedule.minutes} 分钟`;
-}
-
 function scopeSummary(scopes: Scopes): string {
   const count = INSPECT_SCOPE_IDS.filter((id) => scopes[id]).length;
   if (count === 3) return "全部范围（3 项）";
@@ -415,20 +408,16 @@ export function SettingsModal({
   const [trayResident, setTrayResident] = useState(false);
   const [autostart, setAutostart] = useState(false);
   const [inspectBusy, setInspectBusy] = useState(false);
-  const [inspectNotice, setInspectNotice] = useState("");
   const [inspectError, setInspectError] = useState("");
   const [patrolSummary, setPatrolSummary] = useState({
     title: "今天 09:30 · 检查 7 篇笔记",
     body: "2 篇需要复核 · 0 条断链/歧义 · 索引健康",
   });
-  const [backgroundPending, setBackgroundPending] = useState(0);
   const [indexGeneration, setIndexGeneration] = useState("24");
   const [indexLastCheck, setIndexLastCheck] = useState("今天 10:24");
   const [indexBusy, setIndexBusy] = useState(false);
-  const [indexNotice, setIndexNotice] = useState("");
   const [mcpPending, setMcpPending] = useState(0);
   const [pendingControls, setPendingControls] = useState<Set<string>>(() => new Set());
-  const [mcpNotice, setMcpNotice] = useState("");
   const [mcpError, setMcpError] = useState("");
   const [graphLimitDraft, setGraphLimitDraft] = useState(String(normalizeGraphMaxNodes(graphPreferences.maxNodes)));
   const [graphLimitError, setGraphLimitError] = useState("");
@@ -575,14 +564,9 @@ export function SettingsModal({
       if (!mountedRef.current) return;
       syncMcpFromSnapshot(snapshot);
       syncBackgroundFromSnapshot(snapshot);
-      const background = snapshot.settings.background;
-      const cronText = scheduleSummary(background.patrol.schedule);
       setIndexGeneration(snapshot.indexGeneration || "0");
       setIndexLastCheck(snapshot.recentPatrol ? "最近巡检完成" : "索引已载入");
       if (snapshot.recentPatrol) setPatrolSummary(runSummary(snapshot.recentPatrol));
-      if (background.patrol.enabled) {
-        setInspectNotice(`后台巡检已启用（${cronText}）；只读检查，不修改笔记。`);
-      }
     };
     if (onGetLatestRuntime) {
       void onGetLatestRuntime()
@@ -646,20 +630,6 @@ export function SettingsModal({
     return true;
   };
 
-  const describeMcp = (snapshot: RuntimeSnapshot): string => {
-    const parts = [
-      `stdio ${snapshot.stdioEnabled ? `已开启（${permissionSummary(snapshot.stdioPermissions)}）` : "已关闭"}`,
-    ];
-    const status = snapshot.httpStatus;
-    if (status.http_running) parts.push(`HTTP 运行中 ${status.http_bound_addr ?? ""}`);
-    else if (status.http_error) parts.push(`HTTP 启动失败：${status.http_error}`);
-    else if (snapshot.settings.http.enabled) parts.push("HTTP 已停止");
-    if (status.https_running) parts.push(`HTTPS 运行中 ${status.https_bound_addr ?? ""}`);
-    else if (status.https_error) parts.push(`HTTPS 启动失败：${status.https_error}`);
-    else if (snapshot.settings.https.enabled) parts.push("HTTPS 已停止");
-    return parts.join(" · ");
-  };
-
   const settleMcp = (seq: number, failed: boolean) => {
     if (failed) mcpHadFailureRef.current = true;
     if (seq !== mcpSeqRef.current || !mcpHadFailureRef.current) return;
@@ -674,7 +644,6 @@ export function SettingsModal({
     pendingKey: string | null = null,
   ) => {
     setMcpError("");
-    setMcpNotice("");
     const seq = ++mcpSeqRef.current;
     if (pendingKey) setControlPending(pendingKey, true);
     setMcpPending((value) => value + 1);
@@ -687,7 +656,6 @@ export function SettingsModal({
       window.setTimeout(() => {
         finish(false);
         if (seq === mcpSeqRef.current) {
-          setMcpNotice(`已即时生效（界面演示）：本地 stdio ${nextEnabled ? `已开启（${permissionSummary(nextPermissions)}）` : "已关闭"}。`);
           onToast(nextEnabled ? "本地 stdio 已即时开启（界面演示）" : "本地 stdio 已即时关闭（界面演示）");
         }
       }, 120);
@@ -699,7 +667,6 @@ export function SettingsModal({
         finish(false);
         if (seq === mcpSeqRef.current) {
           setMcpError("");
-          setMcpNotice(`已即时生效并写入 .vein/config.toml：${describeMcp(snapshot)}。`);
           onToast(nextEnabled ? "本地 stdio 已即时开启并写入配置" : "本地 stdio 已即时关闭并写入配置");
         }
       })
@@ -779,7 +746,6 @@ export function SettingsModal({
       validateEndpointPair(candidateHttp, candidateHttps);
     if (validation) {
       setMcpError(validation);
-      setMcpNotice("");
       return { ok: false, error: validation };
     }
     const seq = ++mcpSeqRef.current;
@@ -791,7 +757,6 @@ export function SettingsModal({
       setHttpsDraft(candidateHttps);
     }
     setMcpError("");
-    setMcpNotice("");
     if (pendingKey) setControlPending(pendingKey, true);
     setMcpPending((value) => value + 1);
     if (!runtimeRef.current || !onUpdateRuntimeSettings) {
@@ -809,7 +774,6 @@ export function SettingsModal({
           setHttpDraft(candidateHttp);
           httpsDraftRef.current = finalHttps;
           setHttpsDraft(finalHttps);
-          setMcpNotice("已即时生效（界面演示）：MCP 设置在界面中更新，不写入本机配置。");
           onToast(`${toastText}（界面演示）`);
         }
         return { ok: true };
@@ -826,7 +790,6 @@ export function SettingsModal({
       runtimeRef.current = snapshot;
       if (seq === mcpSeqRef.current) {
         syncMcpFromSnapshot(snapshot);
-        setMcpNotice(`已即时生效：${describeMcp(snapshot)}。`);
         onToast(toastText);
       }
       setMcpPending((value) => Math.max(0, value - 1));
@@ -1120,7 +1083,6 @@ export function SettingsModal({
   const runInspectionNow = () => {
     if (inspectBusy) return;
     setInspectError("");
-    setInspectNotice("");
     setInspectBusy(true);
     const currentRuntime = runtimeRef.current;
     if (currentRuntime && onRunPatrolNow) {
@@ -1130,11 +1092,6 @@ export function SettingsModal({
           runtimeRef.current = snapshot;
           const run = snapshot.recentPatrol;
           if (run) setPatrolSummary(runSummary(run));
-          setInspectNotice(
-            run
-              ? `本次只读检查已完成：${run.summary || "巡检完成"}（发现 ${run.total_findings} 项，新增 ${run.new_findings} 项）。结果已更新到“最近一次巡检”。`
-              : "本次只读检查已完成。",
-          );
           onToast("已运行真实只读巡检");
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
@@ -1154,7 +1111,6 @@ export function SettingsModal({
       const body = `${reviewed ? `${reviewed} 篇需要复核` : "未检查评审项"} · 0 条断链/歧义 · ${scopes.index ? "索引健康" : "未检查索引"}`;
       const title = `今天 ${clock} · 检查 7 篇笔记`;
       setPatrolSummary({ title, body });
-      setInspectNotice("本次只读检查已完成（界面演示）：结果已更新到“最近一次巡检”。");
       if (inAppNotify) {
         onAddNotification?.({
           id: `notice-manual-${Date.now()}`,
@@ -1178,14 +1134,11 @@ export function SettingsModal({
     pendingKey: string | null = null,
   ): Promise<boolean> => {
     setInspectError("");
-    setInspectNotice("");
     const seq = ++backgroundSeqRef.current;
     if (pendingKey) setControlPending(pendingKey, true);
-    setBackgroundPending((value) => value + 1);
     try {
       if (!runtimeRef.current || !onUpdateRuntimeSettings) {
         await sleep(120);
-        setBackgroundPending((value) => Math.max(0, value - 1));
         onToast(`${toastText}（界面演示）`);
         return true;
       }
@@ -1198,7 +1151,6 @@ export function SettingsModal({
         syncBackgroundFromSnapshot(snapshot);
         onToast(toastText);
       }
-      setBackgroundPending((value) => Math.max(0, value - 1));
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1208,7 +1160,6 @@ export function SettingsModal({
         setInspectError(`应用失败：${message}`);
         onToast("设置未生效，已恢复原配置");
       }
-      setBackgroundPending((value) => Math.max(0, value - 1));
       return false;
     } finally {
       if (pendingKey) setControlPending(pendingKey, false);
@@ -1284,7 +1235,6 @@ export function SettingsModal({
 
   const rebuildIndex = () => {
     if (indexBusy) return;
-    setIndexNotice("");
     setIndexBusy(true);
     if (runtimeRef.current && onRebuildIndex) {
       void (async () => {
@@ -1293,14 +1243,10 @@ export function SettingsModal({
           runtimeRef.current = snapshot;
           setIndexGeneration(snapshot.indexGeneration || "0");
           setIndexLastCheck("刚刚重建");
-          setIndexNotice(
-            `索引重建完成：generation ${snapshot.indexGeneration || "0"}，已索引 ${snapshot.indexDocuments} 篇；笔记正文、标签与信任记录不受影响。`,
-          );
           onToast("索引缓存已重建并写入本地缓存");
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          setIndexNotice(`索引重建失败：${message}`);
-          onToast("索引重建失败");
+          onToast(message ? `索引重建失败：${message}` : "索引重建失败");
         } finally {
           setIndexBusy(false);
         }
@@ -1311,7 +1257,6 @@ export function SettingsModal({
       setIndexBusy(false);
       setIndexGeneration((value) => String(Number(value) + 1));
       setIndexLastCheck("刚刚重建");
-      setIndexNotice("缓存重建演示完成：generation 已更新，笔记正文、标签与信任记录不受影响。");
       onToast("索引缓存已重建（界面演示）");
     }, 680);
   };
@@ -1625,20 +1570,6 @@ export function SettingsModal({
   if (httpDraft.enabled) badgeParts.push(`HTTP ${activeHttpLabel}`);
   if (httpsDraft.enabled) badgeParts.push(`HTTPS ${activeHttpsLabel}`);
   const stateBadge = mcpPending > 0 ? "正在应用…" : badgeParts.length ? badgeParts.join(" · ") : "已关闭";
-  const statusParts: string[] = [];
-  if (stdio) statusParts.push(`stdio ${stdioLabel}`);
-  if (httpDraft.enabled) statusParts.push(`HTTP ${httpRunning ? activeHttpLabel : "已停止"}`);
-  if (httpsDraft.enabled) statusParts.push(`HTTPS ${httpsRunning ? activeHttpsLabel : "已停止"}`);
-  const httpErrors = [runtime?.httpStatus.http_error, runtime?.httpStatus.https_error].filter(Boolean);
-  const mcpStatusText =
-    mcpPending > 0
-      ? "正在应用 MCP 设置…"
-      : httpErrors.length && runtime
-        ? `启动失败：${httpErrors.join("；")}`
-        : statusParts.length
-          ? `当前：${statusParts.join(" · ")}`
-          : "只读 · 所有入口均未开启";
-  const backgroundSummaryText = `当前：托盘驻留 ${trayResident ? "开" : "关"} · 开机自启 ${autostart ? "开" : "关"} · 后台巡检 ${patrolEnabled ? `开（${cronInput || DEFAULT_CRON}）` : "关"} · 通知${notificationsPaused ? "已暂停" : "开启"}。`;
 
   const stopBackdrop = (event: ReactMouseEvent<HTMLDivElement>) => {
     event.stopPropagation();
@@ -1870,7 +1801,6 @@ export function SettingsModal({
                   <span className="settings-state" id="mcpStatusBadge" title="按当前已生效的设置显示；修改后自动校验并保存。">{stateBadge}</span>
                 </div>
                 {mcpError ? <p className="settings-inline-notice" role="alert" style={{ display: "block" }}>{mcpError}</p> : null}
-                {mcpNotice ? <p className="settings-footnote settings-footnote-block" role="status">{mcpNotice}</p> : null}
                 <p className="settings-section-label">stdio 访问方式</p>
                 <div className="settings-card" id="stdioCard" role="group" aria-label="本地 stdio 设置">
                   <div className="setting-row">
@@ -2134,7 +2064,6 @@ export function SettingsModal({
                   ) : null}
                 </div>
                 <div className="settings-status-line">
-                  <p className="settings-footnote" role="status"><span className="status-dot" aria-hidden="true" /><span id="mcpStatusText">{mcpStatusText}</span></p>
                   <button className="settings-details-toggle" id="mcpDetailsToggle" type="button" aria-expanded={detailsOpen} onClick={() => setDetailsOpen((value) => !value)}>{detailsOpen ? "收起详情" : "诊断详情"}</button>
                 </div>
                 {detailsOpen ? (
@@ -2266,14 +2195,6 @@ export function SettingsModal({
                         </div>
                       </div>
                     </div>
-                    <p className="key-note">
-                      <Icon name="ic-tabler-shield-exclamation-outline" />
-                      <span>界面不展示真实密钥，也不提供无保护复制。恢复备份由恢复口令加密；忘记口令将无法恢复。</span>
-                    </p>
-                    <p className="key-note">
-                      <Icon name="ic-tabler-shield-check-outline" />
-                      <span>AI 默认不向对话返回明文；只有用户在 chat 中明确允许时才返回，不在程序界面配置。</span>
-                    </p>
                   </>
                 )}
               </section>
@@ -2321,11 +2242,6 @@ export function SettingsModal({
                       <span>{inspectBusy ? "正在巡检…" : "立即运行巡检"}</span>
                     </button>
                   </div>
-                  {inspectNotice ? (
-                    <div className="setting-row setting-row-notice">
-                      <p className="settings-row-notice">{inspectNotice}</p>
-                    </div>
-                  ) : null}
                 </div>
                 <p className="settings-section-label">最近一次巡检</p>
                 <div className="settings-card">
@@ -2366,8 +2282,6 @@ export function SettingsModal({
                   </div>
                 </div>
                 {inspectError ? <p className="settings-inline-notice" role="alert" style={{ display: "block" }}>{inspectError}</p> : null}
-                <p className="settings-footnote settings-footnote-block" id="backgroundFootnote" role="status">{backgroundPending > 0 ? `${backgroundSummaryText} 正在即时应用…` : backgroundSummaryText}</p>
-                {!runtime ? <p className="settings-footnote settings-footnote-block">界面演示，不注册系统后台任务。</p> : null}
               </section>
             ) : null}
 
@@ -2429,11 +2343,6 @@ export function SettingsModal({
                       <span>{indexBusy ? "正在重建索引…" : "重建索引"}</span>
                     </button>
                   </div>
-                  {indexNotice ? (
-                    <div className="setting-row setting-row-last setting-row-notice">
-                      <p className="settings-row-notice">{indexNotice}</p>
-                    </div>
-                  ) : null}
                 </div>
                 <p className="settings-section-label">运行状态与诊断</p>
                 <div className="settings-card">
@@ -2520,7 +2429,6 @@ export function SettingsModal({
                     <span className="settings-state">自由链式</span>
                   </div>
                 </div>
-                <p className="settings-footnote settings-footnote-block">节点上限只控制当前画面绘制数量，不改变图谱筛选或笔记数据。</p>
               </section>
             ) : null}
 
@@ -2685,7 +2593,6 @@ export function SettingsModal({
                     />
                   </div>
                 </div>
-                <p className="settings-footnote settings-footnote-block">全局默认用于未单独调整的项目；在「附加功能」里调过的项目以单篇为准，不影响其他笔记。</p>
               </section>
             ) : null}
 
@@ -2719,9 +2626,6 @@ export function SettingsModal({
                     <span className="update-about-version">v{appVersion}</span>
                   </div>
                 </div>
-                <p className="settings-footnote settings-footnote-block">
-                  预览版更新来自官方 GitHub Releases；下载完成后校验安装包的 SHA-256。安装或重启前始终由你确认。
-                </p>
               </section>
             ) : null}
           </div>

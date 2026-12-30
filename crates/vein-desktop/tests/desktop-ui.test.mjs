@@ -1036,7 +1036,7 @@ test("encrypted keys settings renders the demo card after AI 与 MCP and disable
         value: (el.querySelector(".key-mono") ?? el.querySelector(".key-value"))?.textContent?.trim(),
       })),
       buttons: buttons.map((button) => ({ label: button.textContent.trim(), disabled: button.disabled })),
-      notes: Array.from(panel.querySelectorAll(".key-note")).map((el) => el.textContent.trim()),
+      notes: Array.from(panel.querySelectorAll(".key-note, .enc-keys-note")).map((el) => el.textContent.trim()),
       overflowX: modal.scrollWidth - modal.clientWidth,
     };
   })()`);
@@ -1051,8 +1051,7 @@ test("encrypted keys settings renders the demo card after AI 与 MCP and disable
   assert.equal(keys.facts[3].value, "尚未轮换");
   assert.deepEqual(keys.buttons.map((button) => button.label), ["更换主密钥", "导出恢复备份", "导入恢复"]);
   assert.ok(keys.buttons.every((button) => button.disabled), "browser demo must not fake keystore operations");
-  assert.match(keys.notes[0], /界面不展示真实密钥/);
-  assert.match(keys.notes[1], /AI 默认不向对话返回明文/);
+  assert.deepEqual(keys.notes, [], "the redundant security notes below the key card must stay removed");
   assert.equal(keys.overflowX, 0);
   await assertNoRuntimeErrors();
 });
@@ -4863,4 +4862,273 @@ test("auto-update switch stays pending until its native write resolves", async (
   } finally {
     await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
   }
+});
+
+test("settings feedback stays toast-only and redundant helper copy remains removed", async () => {
+  await gotoFresh();
+  await evaluate(`document.querySelector('.nav-item[data-view="settings"]').click()`);
+  await waitFor(`Boolean(document.querySelector(".settings-modal .settings-nav-item"))`, {
+    label: "desktop settings modal for copy cleanup",
+  });
+
+  const tabs = [
+    { label: "AI 与 MCP", cores: ["#stdioCard", "#httpServiceCard", "#httpsServiceCard", "#mcpDetailsToggle"] },
+    { label: "加密密钥", cores: [".key-hero", ".key-buttons"] },
+    { label: "巡检与通知", cores: ["#runInspectBtn", "#patrolLastSummary"] },
+    { label: "数据与索引", cores: ["#rebuildIndexBtn", ".index-overview", ".runtime-status"] },
+    { label: "图谱", cores: ["#graphMaxNodesInput", ".graph-limit-control"] },
+    { label: "外观", cores: [".theme-mode-control", "#settingsWidthControl", "#settingsAutospace"] },
+    { label: "更新与关于", cores: [".switch", ".update-about-row", ".update-about-version"] },
+  ];
+  const removedSelectors = [
+    "#mcpNotice",
+    "#mcpStatusText",
+    "#backgroundFootnote",
+    "#backgroundSummary",
+    "#inspectNotice",
+    "#indexNoticeRow",
+    "#indexNoticeText",
+    ".settings-footnote",
+    ".settings-footnote-block",
+    ".settings-row-notice",
+    ".setting-row-notice",
+    ".key-note",
+    ".enc-keys-note",
+  ];
+  const removedCopy = [
+    "已即时生效",
+    "已写入 .vein/config.toml",
+    "当前：托盘驻留",
+    "节点上限只控制当前画面绘制",
+    "全局默认用于未单独调整",
+    "预览版更新来自官方 GitHub Releases",
+    "界面不展示真实密钥",
+    "AI 默认不向对话返回明文",
+    "本次只读检查已完成",
+    "索引重建完成",
+    "缓存重建演示完成",
+  ];
+
+  for (const tab of tabs) {
+    await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).find((el) => el.textContent.trim() === ${JSON.stringify(tab.label)})?.click()`);
+    await waitFor(`document.querySelector(".settings-nav-item.is-active")?.textContent?.trim() === ${JSON.stringify(tab.label)}`, {
+      label: `${tab.label} settings tab`,
+    });
+    const state = await evaluate(`(() => {
+      const panel = document.querySelector('.settings-modal [data-settings-panel]');
+      const removedSelectors = ${JSON.stringify(removedSelectors)};
+      const removedCopy = ${JSON.stringify(removedCopy)};
+      const cores = ${JSON.stringify(tab.cores)};
+      return {
+        tab: panel?.getAttribute("data-settings-panel") ?? null,
+        forbiddenDom: removedSelectors
+          .map((selector) => ({ selector, count: document.querySelectorAll(selector).length }))
+          .filter((entry) => entry.count > 0),
+        forbiddenCopy: removedCopy.filter((copy) => (panel?.innerText ?? "").includes(copy)),
+        missingCores: cores.filter((selector) => !panel?.querySelector(selector)),
+        // 密钥页在浏览器演示态保留明确的 key-demo-notice；隐藏的校验错误槽不计。
+        // 其余可见内联条不应在任何 tab 尚未操作时预先出现。
+        inlineNotices: panel
+          ? Array.from(panel.querySelectorAll(".settings-inline-notice:not(.key-demo-notice)"))
+              .filter((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden")
+              .length
+          : -1,
+      };
+    })()`);
+    assert.ok(state.tab, `${tab.label} settings panel should be mounted`);
+    assert.deepEqual(state.forbiddenDom, [], `${tab.label} still renders removed helper elements`);
+    assert.deepEqual(state.forbiddenCopy, [], `${tab.label} still renders removed helper copy`);
+    assert.deepEqual(state.missingCores, [], `${tab.label} lost core settings content`);
+    assert.equal(state.inlineNotices, 0, `${tab.label} must not show an inline action or result notice before any action`);
+  }
+
+  // AI 与 MCP：stdio 成功只出现顶部 Toast，页面内没有“已即时生效”或状态脚注。
+  await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).find((el) => el.textContent.trim() === "AI 与 MCP")?.click()`);
+  await waitFor(`document.querySelector(".settings-nav-item.is-active")?.textContent?.trim() === "AI 与 MCP"`, {
+    label: "AI 与 MCP tab before toast-only checks",
+  });
+  await evaluate(`document.querySelector("#stdioCard .switch").click()`);
+  await waitFor(`document.querySelector("#stdioCard .switch")?.getAttribute("aria-checked") === "true"`, {
+    label: "stdio optimistic target",
+  });
+  await waitFor(`/本地 stdio 已即时开启（界面演示）/.test(document.getElementById("toast")?.textContent ?? "")`, {
+    label: "stdio success toast",
+  });
+  await waitFor(`(() => {
+    const target = document.querySelector("#stdioCard .switch");
+    return target && !target.disabled && !target.classList.contains("is-pending") && target.getAttribute("aria-busy") === null;
+  })()`, { label: "stdio pending clears after success toast" });
+  const stdioSuccess = await evaluate(`(() => {
+    const panel = document.querySelector('[data-settings-panel="mcp"]');
+    return {
+      toast: document.getElementById("toast")?.textContent?.trim() ?? "",
+      inlineNotices: panel.querySelectorAll(".settings-inline-notice").length,
+      oldNotice: Boolean(document.getElementById("mcpNotice")),
+      copies: panel.innerText,
+      footnoteCount: panel.querySelectorAll(".settings-footnote, .settings-row-notice").length,
+    };
+  })()`);
+  assert.equal(stdioSuccess.toast, "本地 stdio 已即时开启（界面演示）");
+  assert.equal(stdioSuccess.inlineNotices, 0);
+  assert.equal(stdioSuccess.oldNotice, false);
+  assert.equal(stdioSuccess.footnoteCount, 0);
+  assert.equal(/已即时生效/.test(stdioSuccess.copies), false);
+  assert.equal(stdioSuccess.copies.includes(".vein/config.toml"), false);
+
+  // 仍保留错误内联：把已开启 HTTP 服务的 token 改成空值并在失焦时提交，触发校验错误。
+  // 只改表单当前值、不派发 input 事件，使 onBlur 提交的空值走到真实的校验失败路径。
+  await evaluate(`document.querySelector("#httpServiceCard .switch").click()`);
+  await waitFor(`document.querySelector("#httpServiceCard .switch")?.getAttribute("aria-checked") === "true"`, {
+    label: "HTTP enabled",
+  });
+  await waitFor(`/本机 HTTP 服务已开启（界面演示）/.test(document.getElementById("toast")?.textContent ?? "")`, {
+    label: "HTTP success toast before token validation",
+  });
+  await waitFor(`(() => {
+    const target = document.querySelector("#httpServiceCard .switch");
+    return target && !target.disabled && !target.classList.contains("is-pending") && target.getAttribute("aria-busy") === null;
+  })()`, { label: "HTTP pending clears before validation" });
+  await evaluate(`(() => {
+    const input = document.getElementById("mcpTokenInput");
+    if (!input) throw new Error("missing HTTP token input");
+    input.focus();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setter.call(input, "");
+    // React's onBlur listens for bubbling focusout; dispatch explicitly because
+    // the raw CDP page is not the OS-focused tab in this headless harness.
+    input.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: document.body }));
+  })()`);
+  await waitFor(`Boolean(document.querySelector('[data-settings-panel="mcp"] .settings-inline-notice[role="alert"]'))`, {
+    label: "HTTP token validation error inline",
+  });
+  const mcpError = await evaluate(`(() => {
+    const panel = document.querySelector('[data-settings-panel="mcp"]');
+    return {
+      error: panel.querySelector(".settings-inline-notice[role=alert]")?.textContent?.trim() ?? "",
+      inlineSuccess: panel.querySelectorAll(".settings-inline-notice:not([role=alert])").length,
+    };
+  })()`);
+  assert.match(mcpError.error, /请填写或生成访问令牌/);
+  assert.equal(mcpError.inlineSuccess, 0);
+
+  // 巡检：结果只通过 Toast，最近一次巡检卡片更新，不再有行内结果。
+  await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).find((el) => el.textContent.trim() === "巡检与通知")?.click()`);
+  await waitFor(`document.querySelector(".settings-nav-item.is-active")?.textContent?.trim() === "巡检与通知"`, {
+    label: "patrol tab",
+  });
+  const patrolBefore = await evaluate(`document.getElementById("patrolLastSummary")?.innerText ?? ""`);
+  await evaluate(`document.getElementById("runInspectBtn").click()`);
+  await waitFor(`/巡检完成（界面演示）；真实后台只读巡检待接入/.test(document.getElementById("toast")?.textContent ?? "")`, {
+    label: "patrol completion toast",
+  });
+  await waitFor(`(() => {
+    const button = document.getElementById("runInspectBtn");
+    return button && !button.disabled && !button.classList.contains("is-busy") && button.getAttribute("aria-busy") !== "true";
+  })()`, { label: "patrol run settles" });
+  const patrolAfter = await evaluate(`(() => ({
+    summary: document.getElementById("patrolLastSummary")?.innerText ?? "",
+    rowNotices: document.querySelectorAll(".settings-row-notice, .setting-row-notice").length,
+    oldNotice: Boolean(document.getElementById("inspectNotice")),
+    copy: document.querySelector('[data-settings-panel="inspect"]')?.innerText ?? "",
+    footnote: document.querySelectorAll('[data-settings-panel="inspect"] .settings-footnote').length,
+  }))()`);
+  assert.notEqual(patrolAfter.summary, patrolBefore);
+  assert.match(patrolAfter.summary, /今天 \d{2}:\d{2} · 检查 7 篇笔记/);
+  assert.equal(patrolAfter.rowNotices, 0);
+  assert.equal(patrolAfter.oldNotice, false);
+  assert.equal(patrolAfter.footnote, 0);
+  assert.equal(patrolAfter.copy.includes("本次只读检查已完成"), false);
+
+  // 重建索引：Toast 显示结果，下方没有结果行；generation 与最近校验仍更新。
+  await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).find((el) => el.textContent.trim() === "数据与索引")?.click()`);
+  await waitFor(`document.querySelector(".settings-nav-item.is-active")?.textContent?.trim() === "数据与索引"`, {
+    label: "data and index tab",
+  });
+  const indexBefore = await evaluate(`(() => ({
+    generation: document.getElementById("indexGeneration")?.textContent?.trim() ?? "",
+    overview: Array.from(document.querySelectorAll(".index-overview strong")).map((el) => el.textContent?.trim() ?? ""),
+  }))()`);
+  await evaluate(`document.getElementById("rebuildIndexBtn").click()`);
+  await waitFor(`/索引缓存已重建（界面演示）/.test(document.getElementById("toast")?.textContent ?? "")`, {
+    label: "index rebuild completion toast",
+  });
+  await waitFor(`(() => {
+    const button = document.getElementById("rebuildIndexBtn");
+    return button && !button.disabled && !button.classList.contains("is-busy") && button.getAttribute("aria-busy") !== "true";
+  })()`, { label: "index rebuild settles" });
+  const indexAfter = await evaluate(`(() => ({
+    generation: document.getElementById("indexGeneration")?.textContent?.trim() ?? "",
+    overview: Array.from(document.querySelectorAll(".index-overview strong")).map((el) => el.textContent?.trim() ?? ""),
+    rowNotices: document.querySelectorAll(".settings-row-notice, .setting-row-notice").length,
+    oldNotice: Boolean(document.getElementById("indexNoticeRow") || document.getElementById("indexNoticeText")),
+    copy: document.querySelector('[data-settings-panel="data"]')?.innerText ?? "",
+    footnote: document.querySelectorAll('[data-settings-panel="data"] .settings-footnote').length,
+  }))()`);
+  assert.equal(Number(indexAfter.generation), Number(indexBefore.generation) + 1);
+  assert.equal(indexAfter.overview[1], "刚刚重建");
+  assert.equal(indexAfter.rowNotices, 0);
+  assert.equal(indexAfter.oldNotice, false);
+  assert.equal(indexAfter.footnote, 0);
+  assert.equal(indexAfter.copy.includes("重建完成"), false);
+  assert.equal(indexAfter.copy.includes("缓存重建演示完成"), false);
+
+  // AI 与 MCP：底部摘要小字已移除，但诊断详情按钮贴右且仍可展开。
+  await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).find((el) => el.textContent.trim() === "AI 与 MCP")?.click()`);
+  await waitFor(`document.querySelector(".settings-nav-item.is-active")?.textContent?.trim() === "AI 与 MCP"`, {
+    label: "AI 与 MCP tab for diagnostics",
+  });
+  const diagnosticsLayout = await evaluate(`(() => {
+    const panel = document.querySelector('[data-settings-panel="mcp"]');
+    const button = document.getElementById("mcpDetailsToggle");
+    return {
+      panelRight: panel.getBoundingClientRect().right,
+      buttonRight: button.getBoundingClientRect().right,
+      statusText: Boolean(document.getElementById("mcpStatusText")),
+      footnote: panel.querySelectorAll(".settings-footnote").length,
+    };
+  })()`);
+  assert.equal(diagnosticsLayout.statusText, false);
+  assert.equal(diagnosticsLayout.footnote, 0);
+  assert.ok(Math.abs(diagnosticsLayout.panelRight - diagnosticsLayout.buttonRight) <= 1, "diagnostics toggle should align to the panel's right edge");
+  await evaluate(`document.getElementById("mcpDetailsToggle").click()`);
+  await waitFor(`Boolean(document.getElementById("mcpDetailsPanel"))`, { label: "MCP diagnostics expand" });
+  const diagnostics = await evaluate(`(() => ({
+    text: document.getElementById("mcpDetailsPanel")?.innerText ?? "",
+    toggle: document.getElementById("mcpDetailsToggle")?.textContent?.trim() ?? "",
+    expanded: document.getElementById("mcpDetailsToggle")?.getAttribute("aria-expanded") ?? null,
+  }))()`);
+  assert.match(diagnostics.text, /当前生效/);
+  assert.equal(diagnostics.toggle, "收起详情");
+  assert.equal(diagnostics.expanded, "true");
+
+  // AI 访问弹窗：只保留摘要/事实/按钮，不再有底部安心注记。
+  await evaluate(`document.querySelector(".settings-modal .modal-close-btn").click()`);
+  await waitFor(`!document.querySelector(".settings-modal")`, { label: "settings modal closed" });
+  await evaluate(`document.getElementById("aiAccessBtn").click()`);
+  await waitFor(`Boolean(document.getElementById("aiAccessModal"))`, { label: "AI access modal open" });
+  const aiAccess = await evaluate(`(() => {
+    const modal = document.getElementById("aiAccessModal");
+    return {
+      footnoteCount: modal.querySelectorAll(".ai-access-footnote").length,
+      oldCopy: modal.textContent.includes("所有内容都保存在这台设备上"),
+      title: modal.querySelector(".ai-access-title")?.textContent?.trim() ?? "",
+      summaryTitle: modal.querySelector(".ai-access-summary-title")?.textContent?.trim() ?? "",
+      summaryText: modal.querySelector(".ai-access-summary-text")?.textContent?.trim() ?? "",
+      facts: Array.from(modal.querySelectorAll(".ai-access-facts > div")).map((row) => [
+        row.querySelector("dt")?.textContent?.trim() ?? "",
+        row.querySelector("dd")?.textContent?.trim() ?? "",
+      ]),
+      buttons: Array.from(modal.querySelectorAll("button")).map((button) => button.getAttribute("aria-label") ?? button.textContent?.trim() ?? ""),
+      images: modal.querySelectorAll("img").length,
+    };
+  })()`);
+  assert.equal(aiAccess.footnoteCount, 0);
+  assert.equal(aiAccess.oldCopy, false);
+  assert.equal(aiAccess.title, "AI 访问");
+  assert.equal(aiAccess.summaryTitle, "只读访问");
+  assert.equal(aiAccess.summaryText, "AI 只能搜索和阅读。");
+  assert.deepEqual(aiAccess.facts, [["访问入口", "本机 MCP"], ["权限", "只读"]]);
+  assert.deepEqual(aiAccess.buttons, ["关闭 AI 访问", "知道了"]);
+  assert.equal(aiAccess.images, 0);
+  await assertNoRuntimeErrors();
 });

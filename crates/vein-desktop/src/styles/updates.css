@@ -121,11 +121,6 @@
   line-height: 1.5;
 }
 
-.settings-panel[data-settings-panel="update"] .settings-footnote-block {
-  margin-top: 16px;
-  color: var(--text-muted);
-}
-
 /* 关于窗口：不带 logo，只保留软件基本信息与 GitHub 仓库入口。 */
 .about-dialog {
   position: relative;

@@ -131,10 +131,6 @@ export function AiAccessModal({ open, onClose }: AiAccessModalProps) {
             <div><dt>访问入口</dt><dd>本机 MCP</dd></div>
             <div><dt>权限</dt><dd>只读</dd></div>
           </dl>
-          <p className="ai-access-footnote">
-            <Icon name="ic-tabler-lock-outline" />
-            <span>所有内容都保存在这台设备上。</span>
-          </p>
         </div>
         <div className="ai-access-actions">
           <button ref={primaryRef} className="page-action is-primary" type="button" onClick={() => onCloseRef.current()}>

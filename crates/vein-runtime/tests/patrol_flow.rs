@@ -499,6 +499,57 @@ fn patrol_state_persists_recent_notifications_and_read_flags() {
 }
 
 #[test]
+fn clear_all_notifications_removes_read_and_unread_and_keeps_dedupe() {
+    let env = TestEnv::new();
+    add_review_due(&env, "Alpha");
+    let mut runtime = env.runtime();
+    runtime.run_patrol_now().unwrap();
+    assert_eq!(runtime.notifications().len(), 1);
+    let first_id = runtime.notifications()[0].id.clone();
+    runtime.mark_notification_read(&first_id).unwrap();
+
+    add_review_due(&env, "Beta");
+    let second = runtime.run_patrol_now().unwrap();
+    assert_eq!(runtime.notifications().len(), 2);
+    assert!(
+        runtime
+            .notifications()
+            .iter()
+            .any(|notification| notification.read)
+            && runtime
+                .notifications()
+                .iter()
+                .any(|notification| !notification.read)
+    );
+
+    // The destructive "delete all" action drops both read and unread entries
+    // and persists the empty center immediately.
+    runtime.clear_all_notifications().unwrap();
+    assert!(runtime.notifications().is_empty());
+    let saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(env.paths.patrol_state_path()).unwrap()).unwrap();
+    assert!(saved["notifications"].as_array().unwrap().is_empty());
+    assert!(!saved["notified_keys"].as_array().unwrap().is_empty());
+    assert_eq!(saved["recent_run"]["id"], second.id);
+    runtime.clear_all_notifications().unwrap();
+    runtime.shutdown();
+
+    // Restart: the center stays empty, the latest run remains available and
+    // dedupe history prevents previously seen findings from being notified
+    // again merely because the user deleted their notifications.
+    let mut restarted = env.runtime();
+    assert!(restarted.notifications().is_empty());
+    assert_eq!(
+        restarted.recent_patrol().map(|run| run.id.clone()),
+        Some(second.id.clone())
+    );
+    let third = restarted.run_patrol_now().unwrap();
+    assert_eq!(third.new_findings, 0);
+    assert!(restarted.notifications().is_empty());
+    restarted.shutdown();
+}
+
+#[test]
 fn index_health_scope_reports_unavailable_cache() {
     let env = TestEnv::new();
     // Sabotage only the cache path (outside the vault) so the index cannot be opened.

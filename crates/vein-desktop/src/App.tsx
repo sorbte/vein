@@ -127,7 +127,7 @@ import {
 } from "./lib/noteStyle";
 import {
   backendBootstrap,
-  backendClearReadNotifications,
+  backendClearAllNotifications,
   backendCreateFolder,
   backendCreateNote,
   backendDeleteFolder,
@@ -3334,6 +3334,7 @@ export default function App() {
 
   const markAllNotificationsRead = () => {
     setNotifications((previous) => previous.map((item) => ({ ...item, unread: false })));
+    toast("已将全部通知标为已读");
     if (backendEnabledRef.current && backendReadyRef.current) {
       void enqueueRuntime(() => backendMarkAllNotificationsRead())
         .then((snapshot) => applyRuntimeSnapshot(snapshot))
@@ -3341,12 +3342,24 @@ export default function App() {
     }
   };
 
-  const clearReadNotifications = () => {
-    setNotifications((previous) => previous.filter((item) => item.unread));
+  const clearAllNotifications = () => {
+    const previousNotifications = notifications;
+    const previousFilter = notificationFilter;
+    setNotifications([]);
+    setNotificationFilter("all");
     if (backendEnabledRef.current && backendReadyRef.current) {
-      void enqueueRuntime(() => backendClearReadNotifications())
-        .then((snapshot) => applyRuntimeSnapshot(snapshot))
-        .catch((error) => toast(`清除已读通知失败：${errorMessage(error)}`));
+      void enqueueRuntime(() => backendClearAllNotifications())
+        .then((snapshot) => {
+          applyRuntimeSnapshot(snapshot);
+          toast("已删除全部通知");
+        })
+        .catch((error) => {
+          setNotifications(previousNotifications);
+          setNotificationFilter(previousFilter);
+          toast(`删除全部通知失败：${errorMessage(error)}`);
+        });
+    } else {
+      toast("已删除全部通知");
     }
   };
 
@@ -3781,7 +3794,7 @@ export default function App() {
           filter={notificationFilter}
           onFilterChange={changeNotificationFilter}
           onReadAll={markAllNotificationsRead}
-          onClearRead={clearReadNotifications}
+          onDeleteAll={clearAllNotifications}
           onOpenItem={openNotificationItem}
           onClose={() => setModal(null)}
           pinnedNoticeId={pinnedPatrolNoticeId}

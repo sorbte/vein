@@ -376,6 +376,11 @@ export async function backendClearReadNotifications(): Promise<RuntimeSnapshot> 
   return invoke<RuntimeSnapshot>("runtime_clear_read_notifications");
 }
 
+export async function backendClearAllNotifications(): Promise<RuntimeSnapshot> {
+  requireBackend();
+  return invoke<RuntimeSnapshot>("runtime_clear_all_notifications");
+}
+
 export async function backendRebuildIndex(): Promise<RuntimeSnapshot> {
   requireBackend();
   return invoke<RuntimeSnapshot>("runtime_rebuild_index");

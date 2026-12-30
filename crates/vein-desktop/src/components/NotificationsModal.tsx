@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { Icon } from "./Icon";
 import type { NotificationItem } from "../data/workspace";
 
@@ -7,7 +6,7 @@ interface NotificationsModalProps {
   filter: "all" | "unread";
   onFilterChange: (filter: "all" | "unread") => void;
   onReadAll: () => void;
-  onClearRead?: () => void;
+  onDeleteAll: () => void;
   onOpenItem: (item: NotificationItem, trigger?: HTMLElement | null) => void;
   onClose: () => void;
   pinnedNoticeId?: string | null;
@@ -18,22 +17,13 @@ export function NotificationsModal({
   filter,
   onFilterChange,
   onReadAll,
-  onClearRead,
+  onDeleteAll,
   onOpenItem,
   onClose,
   pinnedNoticeId = null,
 }: NotificationsModalProps) {
-  const [moreOpen, setMoreOpen] = useState(false);
-  useEffect(() => {
-    if (!moreOpen) return;
-    const close = (event: PointerEvent) => {
-      if (event.target instanceof Element && event.target.closest("#notificationsMoreBtn, #notificationsMoreMenu")) return;
-      setMoreOpen(false);
-    };
-    document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
-  }, [moreOpen]);
   const unread = items.filter((item) => item.unread).length;
+  const allCleared = items.length === 0;
   // Keep the notice that opened a secondary patrol dialog mounted even after
   // it becomes read, so closing that dialog can return focus to its button.
   const visible =
@@ -60,45 +50,8 @@ export function NotificationsModal({
         <header className="app-modal-head">
           <h1 className="notifications-modal-title" id="notificationsModalTitle">通知</h1>
           <div className="app-modal-head-actions">
-            <button
-              className="modal-close-btn"
-              id="notificationsMoreBtn"
-              type="button"
-              aria-label="通知菜单"
-              aria-haspopup="menu"
-              aria-expanded={moreOpen}
-              aria-controls="notificationsMoreMenu"
-              title="巡检与通知选项"
-              onClick={() => setMoreOpen((open) => !open)}
-            >
-              <Icon name="ic-tabler-dots-outline" />
-            </button>
             <button className="modal-close-btn" type="button" aria-label="关闭通知中心" title="关闭 (Esc)" onClick={onClose}>
               <Icon name="ic-tabler-x-outline" />
-            </button>
-          </div>
-          <div
-            className="popover more-menu notifications-more-menu"
-            id="notificationsMoreMenu"
-            role="menu"
-            aria-label="显示与保留选项"
-            hidden={!moreOpen}
-            style={{ position: "absolute", top: 48, right: 20, width: 224, maxHeight: "none" }}
-          >
-            <button className="menu-item" type="button" role="menuitem" disabled={unread === 0} onClick={() => { setMoreOpen(false); onReadAll(); }}>
-              <Icon name="ic-tabler-check-outline" /><span className="menu-label">全部标为已读</span>
-            </button>
-            <button
-              className="menu-item"
-              type="button"
-              role="menuitem"
-              disabled={items.every((item) => item.unread) || !onClearRead}
-              onClick={() => {
-                setMoreOpen(false);
-                onClearRead?.();
-              }}
-            >
-              <Icon name="ic-tabler-trash-outline" /><span className="menu-label">清除已读通知</span>
             </button>
           </div>
         </header>
@@ -112,16 +65,20 @@ export function NotificationsModal({
             >
               <span className="segment-indicator" aria-hidden="true" />
               <button className={`segmented-btn${filter === "all" ? " is-active" : ""}`} type="button" role="tab" aria-selected={filter === "all"} tabIndex={filter === "all" ? 0 : -1} onClick={() => onFilterChange("all")}>
-                全部 <span className="segmented-count">{items.length}</span>
+                全部 <span className="segmented-count" id="noticeAllCount">{items.length}</span>
               </button>
               <button className={`segmented-btn${filter === "unread" ? " is-active" : ""}`} type="button" role="tab" aria-selected={filter === "unread"} tabIndex={filter === "unread" ? 0 : -1} onClick={() => onFilterChange("unread")}>
-                未读 <span className="segmented-count">{unread}</span>
+                未读 <span className="segmented-count" id="noticeUnreadCount">{unread}</span>
               </button>
             </div>
-            <button className="page-action" type="button" disabled={unread === 0} onClick={onReadAll}>
-              <Icon name="ic-tabler-check-outline" />
-              <span>全部标为已读</span>
-            </button>
+            <div className="notice-toolbar-actions">
+              <button id="notificationsDeleteAllBtn" className="page-action is-danger" type="button" disabled={allCleared} onClick={onDeleteAll}>
+                全部删除
+              </button>
+              <button id="notificationsReadAllBtn" className="page-action" type="button" disabled={unread === 0} onClick={onReadAll}>
+                全部已读
+              </button>
+            </div>
           </div>
           {visible.length ? (
             <div className="notice-list" aria-live="polite">
@@ -151,10 +108,12 @@ export function NotificationsModal({
             </div>
           ) : (
             <div className="notice-empty">
-              <Icon name="ic-tabler-circle-check-outline" />
-              <h2>没有未读通知了</h2>
-            <p>巡检与复核提醒会出现在这里。</p>
-            <button className="page-action" type="button" onClick={() => onFilterChange("all")}>查看全部</button>
+              <Icon name={allCleared ? "ic-tabler-bell-outline" : "ic-tabler-circle-check-outline"} />
+              <h2>{allCleared ? "还没有通知" : "没有未读通知了"}</h2>
+              <p>巡检与复核提醒会出现在这里。</p>
+              {allCleared ? null : (
+                <button className="page-action" type="button" onClick={() => onFilterChange("all")}>查看全部</button>
+              )}
             </div>
           )}
         </div>

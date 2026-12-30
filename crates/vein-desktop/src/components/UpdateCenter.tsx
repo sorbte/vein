@@ -247,21 +247,29 @@ export function AboutDialog({
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={trapTab}
       >
-        <button
-          className="modal-close-btn about-close"
-          type="button"
-          aria-label="关闭关于知脉"
-          title="关闭 (Esc)"
-          onClick={onClose}
-        >
-          <Icon name="ic-tabler-x-outline" />
-        </button>
+        <header className="app-modal-head about-head">
+          <h1 className="about-heading" id="aboutTitle">关于知脉</h1>
+          <div className="app-modal-head-actions">
+            <button
+              className="modal-close-btn"
+              type="button"
+              aria-label="关闭关于知脉"
+              title="关闭 (Esc)"
+              onClick={onClose}
+            >
+              <Icon name="ic-tabler-x-outline" />
+            </button>
+          </div>
+        </header>
         <div className="about-body">
-          <p className="about-eyebrow">关于</p>
-          <h1 className="about-title" id="aboutTitle">
-            知脉 <span>Vein</span>
-          </h1>
-          <p className="about-tagline">本地优先的 Markdown 个人知识库</p>
+          <div className="about-hero">
+            <p className="about-wordmark">
+              <span className="about-name">知脉</span>
+              <span className="about-name-en">Vein</span>
+            </p>
+            <span className="about-accent" aria-hidden="true" />
+            <p className="about-tagline">本地优先的 Markdown 个人知识库</p>
+          </div>
           <dl className="about-facts">
             <div>
               <dt>版本</dt>

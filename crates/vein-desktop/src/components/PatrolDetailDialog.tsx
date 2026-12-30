@@ -191,18 +191,7 @@ export function PatrolDetailDialog({
         onKeyDown={trapTab}
       >
         <header className="app-modal-head patrol-detail-head">
-          <div>
-            <p className="patrol-eyebrow">巡检详情</p>
-            <h1 className="patrol-detail-title" id="patrolDetailTitle">{notice.title}</h1>
-            <p className="patrol-run-meta">
-              {metaParts.map((part, index) => (
-                <Fragment key={part}>
-                  {index > 0 ? <span className="dot" aria-hidden="true" /> : null}
-                  <span>{part}</span>
-                </Fragment>
-              ))}
-            </p>
-          </div>
+          <h1 className="patrol-dialog-heading" id="patrolDetailTitle">巡检详情</h1>
           <div className="app-modal-head-actions">
             <button
               className="modal-close-btn"
@@ -216,6 +205,17 @@ export function PatrolDetailDialog({
           </div>
         </header>
         <div className="patrol-detail-body">
+          <div className="patrol-report-head">
+            <h2 className="patrol-detail-title" id="patrolReportTitle">{notice.title}</h2>
+            <p className="patrol-run-meta">
+              {metaParts.map((part, index) => (
+                <Fragment key={part}>
+                  {index > 0 ? <span className="dot" aria-hidden="true" /> : null}
+                  <span>{part}</span>
+                </Fragment>
+              ))}
+            </p>
+          </div>
           <div className="patrol-summary-band">
             <Icon name="ic-tabler-clock-check-outline" />
             <span>{summary}</span>

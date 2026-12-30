@@ -121,116 +121,165 @@
   line-height: 1.5;
 }
 
-/* 关于窗口：不带 logo，只保留软件基本信息与 GitHub 仓库入口。 */
-.about-dialog {
-  position: relative;
-  width: 404px;
-  height: auto;
-  max-height: none;
-  padding: var(--modal-inset, 24px);
-  background: var(--c-242424);
-  color: var(--ink);
+/* 关于窗口：不带 logo，只保留软件基本信息与 GitHub 仓库入口。
+   关于与巡检详情共用同一套标准弹窗头部，和通知中心保持 16px 标题、
+   32px 热区 / 16px 图标的右上角关闭按钮及相同内缩位置。 */
+.about-head,
+.patrol-detail-head {
+  align-items: center;
+  padding: 20px 18px 10px 24px;
 }
 
-.about-close {
-  position: absolute;
-  top: 16px;
-  right: 16px;
+.about-heading,
+.patrol-dialog-heading {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+}
+
+.app-modal.about-dialog {
+  position: relative;
+  width: min(440px, calc(100vw - 40px));
+  height: auto;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  background: var(--c-242424);
+  color: var(--ink);
 }
 
 .about-body {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  padding-right: 28px;
+  align-items: center;
+  padding: 10px 30px 28px;
+  text-align: center;
 }
 
-.about-eyebrow,
-.update-eyebrow,
-.patrol-eyebrow {
+.about-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.about-wordmark {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+}
+
+.about-name {
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 40px;
+  font-weight: 590;
+  line-height: 1.16;
+  letter-spacing: 0.055em;
+}
+
+.about-name-en {
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 450;
+  line-height: 1.3;
+  letter-spacing: 0.11em;
+}
+
+.about-accent {
+  width: 52px;
+  height: 3px;
+  margin: 15px 0 13px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--brand-blue), var(--brand-violet));
+}
+
+.update-eyebrow {
   margin: 0 0 4px;
   color: var(--text-muted);
   font-size: 11px;
   letter-spacing: 0.04em;
 }
 
-.about-title {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-  margin: 0;
-  color: var(--ink);
-  font-family: var(--font-ui);
-  font-size: 26px;
-  font-weight: 560;
-  letter-spacing: 0.01em;
-  line-height: 1.25;
-}
-
-.about-title span {
-  color: var(--text-muted);
-  font-size: 15px;
-  font-weight: 400;
-  letter-spacing: 0.04em;
-}
-
 .about-tagline {
-  margin: 8px 0 0;
+  margin: 0;
   color: var(--text-muted);
-  font-size: 12.5px;
-  line-height: 1.6;
+  font-size: var(--text-base);
+  line-height: 1.65;
+  letter-spacing: 0.012em;
 }
 
 .about-facts {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr);
   width: 100%;
-  margin: 14px 0 0;
+  margin: 25px 0 0;
+  padding: 13px 0;
+  border-radius: 14px;
+  background: var(--settings-card-bg);
 }
 
 .about-facts > div {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
-  min-height: 32px;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 58px;
+  padding: 0 12px;
+}
+
+.about-facts > div + div {
+  border-left: 1px solid var(--line-soft);
 }
 
 .about-facts dt {
   flex: none;
-  width: 46px;
   color: var(--text-muted);
-  font-size: 11.5px;
-  line-height: 1.5;
+  font-size: var(--text-xs);
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: 0.05em;
 }
 
 .about-facts dd {
   min-width: 0;
-  margin: 0;
+  margin: 1px 0 0;
 }
 
 .about-version-pill {
   display: inline-flex;
   align-items: center;
-  height: 26px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 11px;
   border-radius: 8px;
   background: var(--settings-control-bg);
   color: var(--ink);
-  font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
-  font-size: 11.5px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .about-repo {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 32px;
-  margin-left: -8px;
-  padding: 0 8px;
+  gap: 5px;
+  height: 28px;
+  padding: 0 7px;
   border-radius: 8px;
-  color: var(--ink);
-  font-size: 12.5px;
+  color: var(--wikilink-hover);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: 500;
   line-height: 1;
   text-decoration: none;
   transition: background var(--dur-fast), color var(--dur-fast);
@@ -239,14 +288,15 @@
 .about-repo:hover,
 .about-repo:focus-visible {
   outline: none;
-  background: var(--settings-control-bg);
+  background: var(--wikilink-soft);
+  color: var(--wikilink-hover);
 }
 
 .about-repo .icon {
   flex: none;
   width: 14px;
   height: 14px;
-  color: var(--text-muted);
+  color: currentColor;
 }
 
 /* 更新弹窗 */
@@ -564,24 +614,28 @@
 }
 
 /* 巡检详情 */
-.patrol-detail-dialog {
-  width: 640px;
+.app-modal.patrol-detail-dialog {
+  width: min(600px, calc(100vw - 64px));
   height: auto;
-  max-height: 740px;
+  max-height: 760px;
   background: var(--c-242424);
   color: var(--ink);
 }
 
-.patrol-detail-head {
-  align-items: flex-start;
-  padding: 20px 18px 10px 24px;
+.patrol-detail-body {
+  padding: 6px 24px 0;
+  overflow-y: auto;
+}
+
+.patrol-report-head {
+  margin: 3px 2px 15px;
 }
 
 .patrol-detail-title {
   margin: 0;
   color: var(--ink);
   font-family: var(--font-ui);
-  font-size: 17px;
+  font-size: var(--text-lg);
   font-weight: 500;
   line-height: 1.4;
 }
@@ -591,7 +645,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin: 7px 0 0;
+  margin: 6px 0 0;
   color: var(--text-muted);
   font-size: 11px;
   line-height: 1.5;
@@ -603,11 +657,6 @@
   border-radius: 50%;
   background: currentColor;
   opacity: 0.55;
-}
-
-.patrol-detail-body {
-  padding: 2px 24px 0;
-  overflow-y: auto;
 }
 
 .patrol-summary-band {

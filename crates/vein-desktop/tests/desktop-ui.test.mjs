@@ -4395,14 +4395,31 @@ test("About dialog contains only product facts and the GitHub link", async () =>
     const box = dialog.getBoundingClientRect();
     const style = getComputedStyle(dialog);
     const repo = dialog.querySelector(".about-repo");
+    const heading = dialog.querySelector(".about-heading");
+    const headingStyle = heading ? getComputedStyle(heading) : null;
+    const close = dialog.querySelector(".about-head .app-modal-head-actions .modal-close-btn");
+    const closeBox = close?.getBoundingClientRect();
+    const closeIconBox = close?.querySelector("svg")?.getBoundingClientRect();
+    const accent = dialog.querySelector(".about-accent");
     return {
       images: modal.querySelectorAll("img").length,
-      heroNodes: modal.querySelectorAll(".about-hero, .about-app-icon").length,
+      logoNodes: modal.querySelectorAll(".about-app-icon, .about-logo, .about-mark, [class*='logo']").length,
       width: Math.round(box.width),
       height: Math.round(box.height),
       padding: style.padding,
       eyebrow: dialog.querySelector(".about-eyebrow")?.textContent?.trim(),
-      title: document.getElementById("aboutTitle")?.textContent?.trim().split(/\\s+/).join(" "),
+      heading: heading?.textContent?.trim(),
+      headingFontSize: headingStyle?.fontSize,
+      headingFontWeight: headingStyle?.fontWeight,
+      closeBox: closeBox ? { width: Math.round(closeBox.width), height: Math.round(closeBox.height), position: getComputedStyle(close).position } : null,
+      closeIconBox: closeIconBox ? { width: Math.round(closeIconBox.width), height: Math.round(closeIconBox.height) } : null,
+      closeRightInset: Math.round(box.right - closeBox.right),
+      closeTopInset: Math.round(closeBox.top - box.top),
+      closeInHeader: Boolean(close?.closest(".about-head .app-modal-head-actions")),
+      title: document.getElementById("aboutTitle")?.textContent?.trim(),
+      wordmark: Array.from(dialog.querySelector(".about-wordmark")?.children ?? []).map((element) => element.textContent?.trim() ?? "").join(" "),
+      taglineSeparated: Boolean(dialog.querySelector(".about-accent[aria-hidden='true']")),
+      accent: accent ? { width: Math.round(accent.getBoundingClientRect().width), height: Math.round(accent.getBoundingClientRect().height) } : null,
       tagline: dialog.querySelector(".about-tagline")?.textContent?.trim(),
       version: dialog.querySelector(".about-version-pill")?.textContent?.trim(),
       labels: Array.from(dialog.querySelectorAll(".about-facts dt")).map((dt) => dt.textContent?.trim()),
@@ -4415,12 +4432,23 @@ test("About dialog contains only product facts and the GitHub link", async () =>
     };
   })()`);
   assert.equal(about.images, 0);
-  assert.equal(about.heroNodes, 0);
-  assert.equal(about.width, 404);
-  assert.ok(about.height >= 200 && about.height <= 235, `expected a compact About dialog, got ${about.height}px`);
-  assert.equal(about.padding, "24px");
-  assert.equal(about.eyebrow, "关于");
-  assert.equal(about.title, "知脉 Vein");
+  assert.equal(about.logoNodes, 0);
+  assert.equal(about.width, 440);
+  assert.ok(about.height >= 300 && about.height <= 325, `expected the colophon About dialog, got ${about.height}px`);
+  assert.equal(about.padding, "0px");
+  assert.equal(about.eyebrow, undefined);
+  assert.equal(about.heading, "关于知脉");
+  assert.equal(about.headingFontSize, "16px");
+  assert.equal(about.headingFontWeight, "500");
+  assert.equal(about.title, "关于知脉");
+  assert.equal(about.wordmark, "知脉 Vein");
+  assert.equal(about.taglineSeparated, true);
+  assert.deepEqual(about.accent, { width: 52, height: 3 });
+  assert.deepEqual(about.closeBox, { width: 32, height: 32, position: "static" });
+  assert.deepEqual(about.closeIconBox, { width: 16, height: 16 });
+  assert.equal(about.closeInHeader, true);
+  assert.equal(about.closeRightInset, 18);
+  assert.equal(about.closeTopInset, 21);
   assert.equal(about.tagline, "本地优先的 Markdown 个人知识库");
   assert.equal(about.version, menuVersion);
   assert.deepEqual(about.labels, ["版本", "GitHub"]);
@@ -5133,6 +5161,219 @@ test("settings feedback stays toast-only and redundant helper copy remains remov
   await assertNoRuntimeErrors();
 });
 
+test("notification bulk actions are text-only and mark all notices read", async () => {
+  const mockSource = await readFile(path.join(packageRoot, "tests", "desktop-ui-backend-mock.js"), "utf8");
+  const seed = `(() => {
+    window.__backend.notifications = ${JSON.stringify([
+      {
+        id: "notice-unread",
+        group: "今天",
+        kind: "巡检",
+        time: "09:30",
+        title: "未读巡检摘要",
+        body: "一条未读通知。",
+        action: "查看",
+        target: "patrol:link",
+        unread: true,
+      },
+      {
+        id: "notice-read",
+        group: "更早",
+        kind: "巡检",
+        time: "昨天 18:00",
+        title: "已读巡检摘要",
+        body: "一条已读通知。",
+        action: "查看",
+        target: "patrol:link",
+        unread: false,
+      },
+    ])};
+  })();`;
+  const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", {
+    source: mockSource + "\n" + seed,
+  });
+  try {
+    visit += 1;
+    const query = `?ui-test=${visit}`;
+    runtimeErrors = [];
+    await send("Page.navigate", { url: baseUrl + query });
+    await waitFor(
+      `location.search === ${JSON.stringify(query)} && Boolean(window.__backend) && Boolean(document.querySelector('.nav-item[data-view="notifications"]'))`,
+      { timeout: 15000, label: "native-mock app mount for notification bulk actions" },
+    );
+    await sleep(180);
+    await evaluate(`document.querySelector('.nav-item[data-view="notifications"]').click()`);
+    await waitFor(`document.querySelectorAll("#notificationsModal .notice-item").length === 2`, {
+      label: "seeded notifications visible",
+    });
+    const header = await evaluate(`(() => {
+      const modal = document.getElementById("notificationsModal");
+      const dialog = modal.querySelector(".notifications-modal");
+      const title = modal.querySelector(".notifications-modal-title");
+      const headActions = modal.querySelectorAll(".app-modal-head .app-modal-head-actions .modal-close-btn");
+      const close = headActions[0];
+      const closeIcon = close?.querySelector("svg");
+      const dialogBox = dialog.getBoundingClientRect();
+      const closeBox = close?.getBoundingClientRect();
+      const iconBox = closeIcon?.getBoundingClientRect();
+      const actions = Array.from(modal.querySelectorAll(".notice-toolbar-actions button"));
+      return {
+        title: title?.textContent?.trim(),
+        titleFontSize: getComputedStyle(title).fontSize,
+        titleWeight: getComputedStyle(title).fontWeight,
+        headButtonCount: headActions.length,
+        moreButton: Boolean(modal.querySelector("#notificationsMoreBtn")),
+        moreMenu: Boolean(modal.querySelector("#notificationsMoreMenu, .notifications-more-menu")),
+        closeLabel: close?.getAttribute("aria-label"),
+        closeBox: closeBox ? { width: Math.round(closeBox.width), height: Math.round(closeBox.height) } : null,
+        closeIconBox: iconBox ? { width: Math.round(iconBox.width), height: Math.round(iconBox.height) } : null,
+        closeRightInset: Math.round(dialogBox.right - closeBox.right),
+        closeTopInset: Math.round(closeBox.top - dialogBox.top),
+        actions: actions.map((button) => ({
+          text: button.textContent.trim(),
+          className: button.className,
+          iconCount: button.querySelectorAll("svg, img").length,
+          disabled: button.disabled,
+        })),
+      };
+    })()`);
+    assert.equal(header.title, "通知");
+    assert.equal(header.titleFontSize, "16px");
+    assert.equal(header.titleWeight, "500");
+    assert.equal(header.headButtonCount, 1);
+    assert.equal(header.moreButton, false);
+    assert.equal(header.moreMenu, false);
+    assert.equal(header.closeLabel, "关闭通知中心");
+    assert.deepEqual(header.closeBox, { width: 32, height: 32 });
+    assert.deepEqual(header.closeIconBox, { width: 16, height: 16 });
+    assert.equal(header.closeRightInset, 18);
+    assert.equal(header.closeTopInset, 21);
+    assert.deepEqual(header.actions, [
+      { text: "全部删除", className: "page-action is-danger", iconCount: 0, disabled: false },
+      { text: "全部已读", className: "page-action", iconCount: 0, disabled: false },
+    ]);
+
+    await evaluate(`document.getElementById("notificationsReadAllBtn").click()`);
+    await waitFor(
+      `window.__backend.notifications.every((item) => !item.unread) && document.querySelectorAll("#notificationsModal .notice-item.is-unread").length === 0`,
+      { label: "all notifications marked read" },
+    );
+    const afterReadAll = await evaluate(`(() => {
+      const modal = document.getElementById("notificationsModal");
+      return {
+        visible: modal.querySelectorAll(".notice-item").length,
+        allCount: document.getElementById("noticeAllCount")?.textContent,
+        unreadCount: document.getElementById("noticeUnreadCount")?.textContent,
+        readAllDisabled: document.getElementById("notificationsReadAllBtn")?.disabled,
+        deleteDisabled: document.getElementById("notificationsDeleteAllBtn")?.disabled,
+        toast: document.getElementById("toast")?.textContent,
+      };
+    })()`);
+    assert.deepEqual(afterReadAll, {
+      visible: 2,
+      allCount: "2",
+      unreadCount: "0",
+      readAllDisabled: true,
+      deleteDisabled: false,
+      toast: "已将全部通知标为已读",
+    });
+    await assertNoRuntimeErrors();
+  } finally {
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  }
+});
+
+test("delete-all removes both read and unread notifications and shows the all-clear empty state", async () => {
+  const mockSource = await readFile(path.join(packageRoot, "tests", "desktop-ui-backend-mock.js"), "utf8");
+  const seed = `(() => {
+    window.__backend.notifications = ${JSON.stringify([
+      {
+        id: "notice-unread",
+        group: "今天",
+        kind: "巡检",
+        time: "09:30",
+        title: "未读巡检摘要",
+        body: "一条未读通知。",
+        action: "查看",
+        target: "patrol:link",
+        unread: true,
+      },
+      {
+        id: "notice-read",
+        group: "更早",
+        kind: "巡检",
+        time: "昨天 18:00",
+        title: "已读巡检摘要",
+        body: "一条已读通知。",
+        action: "查看",
+        target: "patrol:link",
+        unread: false,
+      },
+    ])};
+  })();`;
+  const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", {
+    source: mockSource + "\n" + seed,
+  });
+  try {
+    visit += 1;
+    const query = `?ui-test=${visit}`;
+    runtimeErrors = [];
+    await send("Page.navigate", { url: baseUrl + query });
+    await waitFor(
+      `location.search === ${JSON.stringify(query)} && Boolean(window.__backend) && Boolean(document.querySelector('.nav-item[data-view="notifications"]'))`,
+      { timeout: 15000, label: "native-mock app mount for delete-all notifications" },
+    );
+    await sleep(180);
+    await evaluate(`document.querySelector('.nav-item[data-view="notifications"]').click()`);
+    await waitFor(
+      `document.querySelectorAll("#notificationsModal .notice-item").length === 2 && document.getElementById("notificationsDeleteAllBtn")?.disabled === false`,
+      { label: "read and unread notifications visible" },
+    );
+    const before = await evaluate(`(() => ({
+      read: window.__backend.notifications.filter((item) => !item.unread).length,
+      unread: window.__backend.notifications.filter((item) => item.unread).length,
+    }))()`);
+    assert.deepEqual(before, { read: 1, unread: 1 });
+    await evaluate(`document.getElementById("notificationsDeleteAllBtn").click()`);
+    await waitFor(
+      `window.__backend.notifications.length === 0 && document.querySelectorAll("#notificationsModal .notice-item").length === 0 && Boolean(document.querySelector("#notificationsModal .notice-empty"))`,
+      { label: "all notifications deleted" },
+    );
+    const after = await evaluate(`(() => {
+      const modal = document.getElementById("notificationsModal");
+      const empty = modal.querySelector(".notice-empty");
+      const icon = empty?.querySelector(".icon use");
+      return {
+        hiddenItems: window.__backend.notifications.length,
+        clearCalls: window.__backend.calls.filter((call) => call.cmd === "runtime_clear_all_notifications").length,
+        allCount: document.getElementById("noticeAllCount")?.textContent,
+        unreadCount: document.getElementById("noticeUnreadCount")?.textContent,
+        emptyTitle: empty?.querySelector("h2")?.textContent?.trim(),
+        emptyCopy: empty?.querySelector("p")?.textContent?.trim(),
+        emptyIcon: icon?.getAttribute("href")?.split("#").at(-1),
+        emptyButtons: empty?.querySelectorAll("button").length,
+        deleteDisabled: document.getElementById("notificationsDeleteAllBtn")?.disabled,
+        readAllDisabled: document.getElementById("notificationsReadAllBtn")?.disabled,
+        toast: document.getElementById("toast")?.textContent,
+      };
+    })()`);
+    assert.equal(after.hiddenItems, 0);
+    assert.equal(after.clearCalls, 1);
+    assert.equal(after.allCount, "0");
+    assert.equal(after.unreadCount, "0");
+    assert.equal(after.emptyTitle, "还没有通知");
+    assert.equal(after.emptyCopy, "巡检与复核提醒会出现在这里。");
+    assert.equal(after.emptyIcon, "ic-tabler-bell-outline");
+    assert.equal(after.emptyButtons, 0);
+    assert.equal(after.deleteDisabled, true);
+    assert.equal(after.readAllDisabled, true);
+    assert.equal(after.toast, "已删除全部通知");
+    await assertNoRuntimeErrors();
+  } finally {
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  }
+});
+
 test("a legacy patrol notification keeps its own details instead of borrowing the latest run", async () => {
   const mockSource = await readFile(path.join(packageRoot, "tests", "desktop-ui-backend-mock.js"), "utf8");
   const legacyRuntime = `(() => {
@@ -5224,8 +5465,21 @@ test("a legacy patrol notification keeps its own details instead of borrowing th
     const detail = await evaluate(`(() => {
       const modal = document.getElementById("patrolDetailModal");
       const dialog = modal.querySelector(".patrol-detail-dialog");
+      const heading = modal.querySelector("#patrolDetailTitle");
+      const close = modal.querySelector(".patrol-detail-head .app-modal-head-actions .modal-close-btn");
+      const closeBox = close?.getBoundingClientRect();
+      const closeIconBox = close?.querySelector("svg")?.getBoundingClientRect();
+      const dialogBox = dialog.getBoundingClientRect();
       return {
-        title: modal.querySelector("#patrolDetailTitle")?.textContent?.trim() ?? "",
+        heading: heading?.textContent?.trim() ?? "",
+        headingFontSize: heading ? getComputedStyle(heading).fontSize : "",
+        headingOutsideBody: Boolean(modal.querySelector(".patrol-detail-head .patrol-dialog-heading")),
+        closeBox: closeBox ? { width: Math.round(closeBox.width), height: Math.round(closeBox.height) } : null,
+        closeIconBox: closeIconBox ? { width: Math.round(closeIconBox.width), height: Math.round(closeIconBox.height) } : null,
+        closeRightInset: Math.round(dialogBox.right - closeBox.right),
+        closeTopInset: Math.round(closeBox.top - dialogBox.top),
+        eyebrow: modal.querySelector(".patrol-eyebrow")?.textContent?.trim() ?? null,
+        reportTitle: modal.querySelector("#patrolReportTitle")?.textContent?.trim() ?? "",
         metaParts: Array.from(modal.querySelectorAll(".patrol-run-meta > span:not(.dot)")).map((span) => span.textContent?.trim() ?? ""),
         summary: modal.querySelector(".patrol-summary-band span")?.textContent?.trim() ?? "",
         findings: modal.querySelectorAll(".patrol-finding").length,
@@ -5234,7 +5488,15 @@ test("a legacy patrol notification keeps its own details instead of borrowing th
         readCalls: window.__uiLegacyPatrol.readCalls.slice(),
       };
     })()`);
-    assert.equal(detail.title, "巡检发现 1 个新问题");
+    assert.equal(detail.heading, "巡检详情");
+    assert.equal(detail.headingFontSize, "16px");
+    assert.equal(detail.headingOutsideBody, true);
+    assert.deepEqual(detail.closeBox, { width: 32, height: 32 });
+    assert.deepEqual(detail.closeIconBox, { width: 16, height: 16 });
+    assert.equal(detail.closeRightInset, 18);
+    assert.equal(detail.closeTopInset, 21);
+    assert.equal(detail.eyebrow, null);
+    assert.equal(detail.reportTitle, "巡检发现 1 个新问题");
     assert.deepEqual(detail.metaParts, ["2026-12-26 15:07", "只读巡检", "历史通知"]);
     assert.equal(detail.summary, "巡检完成：共发现 1 个问题，其中新增 1 个。");
     assert.equal(detail.findings, 0);

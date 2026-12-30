@@ -502,6 +502,27 @@ impl DesktopRuntime {
         Ok(())
     }
 
+    /// Remove every persisted in-app notification, whether read or unread.
+    /// Patrol dedupe keys, the latest run and notification settings are kept so
+    /// clearing the center neither re-notifies old findings nor hides the last
+    /// completed patrol.
+    pub fn clear_all_notifications(&mut self) -> Result<()> {
+        let mut state = self.shared.lock_state();
+        if state.notifications.is_empty() {
+            drop(state);
+            self.sync_mirrors();
+            return Ok(());
+        }
+        let mut state_file = state.snapshot_file();
+        state_file.notifications.clear();
+        let path = state.state_path.clone();
+        save_patrol_state(&path, &state_file)?;
+        state.notifications.clear();
+        drop(state);
+        self.sync_mirrors();
+        Ok(())
+    }
+
     /// Pause/resume system notifications; in-app notification recording keeps
     /// following `in_app_notifications`. Persisted in local desktop settings.
     pub fn set_notifications_paused(&mut self, paused: bool) -> Result<()> {

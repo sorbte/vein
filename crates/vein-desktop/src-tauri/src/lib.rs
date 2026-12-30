@@ -701,6 +701,13 @@ async fn runtime_clear_read_notifications(
 }
 
 #[tauri::command]
+async fn runtime_clear_all_notifications(
+    state: State<'_, AppState>,
+) -> Result<RuntimeSnapshot, String> {
+    with_backend(&state, |backend| backend.clear_all_notifications())
+}
+
+#[tauri::command]
 async fn runtime_rebuild_index(state: State<'_, AppState>) -> Result<RuntimeSnapshot, String> {
     with_backend(&state, |backend| backend.rebuild_index())
 }
@@ -1036,6 +1043,7 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
             runtime_mark_notification_read,
             runtime_mark_all_notifications_read,
             runtime_clear_read_notifications,
+            runtime_clear_all_notifications,
             runtime_rebuild_index,
             runtime_set_stdio,
             update_status,

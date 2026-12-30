@@ -68,6 +68,7 @@
     revisionSeq: 1,
     callbackSeq: 0,
     callbacks: new Map(),
+    notifications: [],
   };
   window.__backend = state;
 
@@ -149,7 +150,7 @@
       https_error: null,
     },
     recentPatrol: null,
-    notifications: [],
+    notifications: state.notifications.map((item) => ({ ...item })),
     indexDocuments: 0,
     indexGeneration: "test",
     logs: [],
@@ -181,6 +182,28 @@
     "plugin:event|listen": () => 1,
     "plugin:event|unlisten": () => null,
     runtime_snapshot: () => runtime(),
+    runtime_mark_notification_read: (args) => {
+      state.calls.push({ cmd: "runtime_mark_notification_read", args });
+      state.notifications = state.notifications.map((item) =>
+        item.id === args.id ? { ...item, unread: false } : item,
+      );
+      return runtime();
+    },
+    runtime_mark_all_notifications_read: () => {
+      state.calls.push({ cmd: "runtime_mark_all_notifications_read" });
+      state.notifications = state.notifications.map((item) => ({ ...item, unread: false }));
+      return runtime();
+    },
+    runtime_clear_all_notifications: () => {
+      state.calls.push({ cmd: "runtime_clear_all_notifications" });
+      state.notifications = [];
+      return runtime();
+    },
+    runtime_clear_read_notifications: () => {
+      state.calls.push({ cmd: "runtime_clear_read_notifications" });
+      state.notifications = state.notifications.filter((item) => item.unread);
+      return runtime();
+    },
     vein_save: (args) => {
       state.calls.push({ cmd: "vein_save", args });
       if (state.failSave) throw "REVISION_CONFLICT: disk changed";

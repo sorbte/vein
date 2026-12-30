@@ -1314,6 +1314,14 @@ impl DesktopBackend {
         Ok(self.runtime_snapshot_inner())
     }
 
+    pub fn clear_all_notifications(&mut self) -> Result<RuntimeSnapshot, String> {
+        self.runtime
+            .clear_all_notifications()
+            .map_err(|err| err.to_string())?;
+        self.poll_runtime_events();
+        Ok(self.runtime_snapshot_inner())
+    }
+
     pub fn rebuild_index(&mut self) -> Result<RuntimeSnapshot, String> {
         self.runtime
             .note()

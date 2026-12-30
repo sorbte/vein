@@ -182,7 +182,6 @@ function readme({ channel, version, builtAt, sourceCommit, sourceDirty }) {
     "- 客户端应用图标、窗口图标、浏览器页签图标与系统托盘：白底柔光圆角托板配彩色新标志，在深浅任务栏上都清晰。",
     "- 应用内品牌位一律使用彩色新主标志：启动屏、组件库页眉、关于菜单与标识规范页保持原色，浅色与深色界面共用同一份彩色母版。",
     "- 标识以蓝紫渐变的折叠带构成 V 形；不重绘、不改色、不拉伸，展示时保留约 1.20:1 的原始宽高比。",
-    "- 旧墨黑、纸白、旧彩色与精修母版文件已移除；品牌规范与使用边界见 design/vein-editor/logo/vein/README.md。",
     "- brand/ 随包提供彩色主标志 SVG（vein-logo-color.svg）与白底圆角托板应用图标 SVG（vein-app-icon.svg）。",
     "",
   ].join("\n");

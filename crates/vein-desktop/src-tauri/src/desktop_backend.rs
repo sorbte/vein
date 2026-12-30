@@ -545,7 +545,6 @@ fn read_frontmatter_head(path: &Path) -> std::io::Result<FrontmatterHead> {
         }
         if first {
             let content = line
-                .as_slice()
                 .strip_prefix(&[0xEF, 0xBB, 0xBF][..])
                 .unwrap_or(line.as_slice());
             let Some(newline) = content.iter().position(|byte| *byte == b'\n') else {

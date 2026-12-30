@@ -1,0 +1,25 @@
+{
+  "labels_file": "questions.csv",
+  "labels_sha256": "e4401ebcd829277656e877b2dea98633fdcc840ecf856fd15bd67bb41a25a470",
+  "frozen_at": "2026-12-30T16:26:53.991Z",
+  "baseline_commit": "b491699",
+  "question_count": 50,
+  "corpus_note_count": 37,
+  "category_counts": {
+    "rag_retrieval": 8,
+    "crypto_tls_keys": 7,
+    "auth_access": 5,
+    "backup_recovery": 4,
+    "cache_index_db": 8,
+    "agent_security": 6,
+    "project_vein": 12
+  },
+  "language_pattern_counts": {
+    "zh_en_mix": 20,
+    "cross_lingual": 13,
+    "english": 9,
+    "error_code": 6,
+    "zh_paraphrase": 2
+  },
+  "expected_targets_rule": "expected_targets uses | to separate acceptable targets; the first is the primary target, all listed targets count for Hit@k; best rank among accepted targets determines reciprocal rank. Labels are frozen before baseline execution and must not be edited after results are recorded."
+}

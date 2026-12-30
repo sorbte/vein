@@ -1,0 +1,51 @@
+question_id,question,expected_targets,category,language_pattern,rationale
+q01,从工程视角看，RAG 的典型流水线、常见反模式和信任评测框架应该怎么组织？,paper-rag-stack-review.md,rag_retrieval,zh_en_mix,综合综述覆盖 pipeline、anti-patterns、trust 与 evaluation；用中文工程化措辞提问，不照抄标题。
+q02,多模态 RAG 除了文本还接入图片、视频和表格，它的组件、数据集和评价指标是什么？,paper-multimodal-rag-survey.md,rag_retrieval,zh_en_mix,多模态综述的 components/datasets/metrics 三要素；中英混写，含图片、视频、表格等具体模态词。
+q03,处理图文混合知识时，多模态检索增强生成的主要挑战和未来方向是什么？,paper-multimodal-rag-survey.md,rag_retrieval,cross_lingual,纯中文询问多模态 RAG 的 challenges/future directions，测试跨语言概念召回；目标论文含专门章节。
+q04,RAG 系统怎样把答案定位到原文档截图里的具体区域，而不只是给文档级引用？,paper-visa-visual-attribution.md,rag_retrieval,cross_lingual,用“原文档截图里的具体区域”同义表达 visual source attribution/bounding boxes；VISA 是唯一专讲该问题的论文。
+q05,"How can a vision-language model ground generated answers in bounding boxes over document screenshots, and what evaluation datasets support it?",paper-visa-visual-attribution.md,rag_retrieval,english,英文换述 VISA 的视觉归属与数据集贡献（Wiki-VISA、Paper-VISA），不直接使用标题。
+q06,选 embedding 模型时只看 benchmark 分数够吗，如何比较不同模型家族和检索结果相似度？,paper-embedding-similarity-rag.md,rag_retrieval,zh_en_mix,对应 embedding model 选择、model families 与 retrieval result similarity；该论文核心即质疑只看 benchmark。
+q07,"How do centered kernel alignment, Jaccard overlap and rank similarity complement each other when comparing embedding models for RAG?",paper-embedding-similarity-rag.md,rag_retrieval,english,英文直接询问论文的方法组合（CKA、Jaccard、rank similarity），验证方法术语的精确命中。
+q08,文档切块太碎导致检索不完整时，late chunking 和 contextual retrieval 在相关性、生成连贯性和计算成本上怎么取舍？,paper-rag-chunking-strategies.md,rag_retrieval,zh_en_mix,目标论文专门比较 late chunking 与 contextual retrieval 的效果、连贯性与成本；问题用“切块太碎”同义表达 chunking 碎片化。
+q09,TLS 1.3 握手能不能直接使用可验证凭证 VC 替代 X.509 证书，和 RFC 8446 兼容吗？,paper-tls13-vc-handshake.md,crypto_tls_keys,zh_en_mix,对应 TLS 1.3 + Verifiable Credential + X.509 + RFC 8446 的握手兼容性，属于中英混写协议问题。
+q10,"What changes are needed in OpenSSL to support verifiable credentials and DIDs as a TLS certificate type, and how does performance compare with PKI?",paper-tls13-vc-handshake.md,crypto_tls_keys,english,英文询问 OpenSSL 实现与 PKI 性能对比，区分同一论文的方法与评估部分。
+q11,如何在不改服务端的前提下证明某段数据来自一次 TLS 会话，同时保护隐私？,paper-tlsnotary-review.md,crypto_tls_keys,cross_lingual,以自然语言描述 TLSNotary 的核心问题（无服务端改动、数据来源证明、隐私）；目标摘要明确覆盖。
+q12,TLSNotary 用 MPC 和零知识证明实现数据来源证明时，三个协议阶段分别做什么？,paper-tlsnotary-review.md,crypto_tls_keys,zh_en_mix,对应 TLSNotary 的 MPC-TLS with Notarization、Selective Disclosure、Data Verification 三阶段。
+q13,后量子密码在 TLS 生态里实际部署到什么程度，HTTPS、LDAPS 和其他协议的采用率差多少？,paper-pqc-tls-adoption.md,crypto_tls_keys,cross_lingual,纯中文询问 PQC 实际采用率与协议差异；目标是测量 HTTPS/LDAPS/SMTPS 等的实证论文。
+q14,"What do measurements at the origin-server, entity and domain levels show about post-quantum cryptography readiness across TLS-based protocols?",paper-pqc-tls-adoption.md,crypto_tls_keys,english,英文精确询问 origin-server/entity/domain 三层测量；测试测量术语与指标召回。
+q15,QKD 网络使用可信中继时，密钥资源有限带来的密钥管理问题和研究方向有哪些？,paper-qkd-key-management.md,crypto_tls_keys,cross_lingual,目标为仅摘要的 QKD key management 综述；问题覆盖 trusted repeaters、limited key resources 与 key management，摘要中有直接依据。
+q16,CI/CD 流水线还在到处传静态密钥，怎样用 SPIFFE 和 OIDC 给工作负载发短期身份并做双向认证？,paper-workload-identity-spiffe.md,auth_access,zh_en_mix,对应从静态 secret 到 OIDC federation、SPIFFE 工作负载身份与 mutual authentication 的迁移路径。
+q17,"How does replacing long-lived secrets with SPIFFE workload identities support attestation, mutual authentication and policy-based authorization in Zero Trust CI/CD?",paper-workload-identity-spiffe.md,auth_access,english,英文询问 SPIFFE 的 attestation、mTLS 与 policy-based authorization；与同系列 intent-aware 论文区分。
+q18,零信任 CI/CD 里怎么根据请求意图、运行时上下文和人工审批来动态授权，并支持撤销？,paper-intent-aware-authorization.md,auth_access,cross_lingual,对应 intent-aware authorization 的控制循环、runtime context、human approvals 与 revocation/time-bound access。
+q19,能从组织的需求文档自动生成访问控制策略吗，检索增强和验证精炼流程效果怎么样？,paper-ragent-access-policy.md,auth_access,cross_lingual,以“组织需求文档自动生成访问控制策略”自然描述 RAGent 的 policy generation 与 verification-refinement；不照抄标题。
+q20,IoT 边缘计算按数据采集、存储、使用三个阶段看，RBAC、ABAC 等访问控制模型各有什么优劣？,paper-edge-iot-access-control.md,auth_access,zh_en_mix,对应按 data collection/storage/usage 生命周期组织、比较访问控制模型的综述；中英混写模型名。
+q21,备份任务已经排满时，怎样按用户意图插入新任务而不打乱现有计划？,paper-backup-job-scheduling.md,backup_recovery,cross_lingual,自然描述“在已有备份计划中按 intent 插入新 job 且不 disrupt 当前调度”，目标论文摘要直接覆盖。
+q22,"What time-dependent constraints and user intents matter when scheduling new backup jobs around existing schedules, and on what real-world data was the method evaluated?",paper-backup-job-scheduling.md,backup_recovery,english,英文询问调度约束、用户意图与评估数据（Veritas NetBackup 客户策略），验证评测细节召回。
+q23,外部工具突然不可用时，LLM agent 制定备选计划并从错误反馈里恢复的能力怎么样？,paper-agentic-recovery-failures.md,backup_recovery,zh_en_mix,对应 agent 面对外部失败（函数不可用）、formulate backup plans 与利用环境错误反馈恢复；以备选计划/恢复为核心。
+q24,端到端加密应用在用户丢失设备后怎样去中心化恢复密钥，口令弱也能防离线暴力猜测吗？,paper-kintsugi-key-recovery.md,backup_recovery,cross_lingual,目标 Kintsugi 仅摘要；问题覆盖去中心化恢复节点、低熵口令与防离线猜解，摘要中有明确依据。
+q25,NGINX 缓存用 LRU 在突发流量和多尺寸对象下会抖动，如何用离线强化学习学习淘汰策略？,paper-cold-rl-cache-eviction.md,cache_index_db,zh_en_mix,对应 LRU thrashing、periodic bursts、mixed object sizes 与 offline RL cache eviction，目标摘要直接覆盖。
+q26,"How does a learned cache eviction policy meet a strict microsecond latency budget, what features does it use, and what happens on timeout?",paper-cold-rl-cache-eviction.md,cache_index_db,english,英文询问微秒预算、ONNX sidecar、特征与 500 微秒超时回退 LRU；验证实现细节。
+q27,怎么用主动学习自动调优 LSM-tree 的合并和参数，RocksDB 集成收益多少？,paper-camal-lsm-active-learning.md,cache_index_db,zh_en_mix,对应 active learning 调优 LSM-tree、RocksDB 集成与 28% 平均提升；中英混写存储术语。
+q28,在 LSM-tree 里集成 learned index 到底能提升多少查询性能，内存预算和重训练开销有什么反直觉发现？,paper-learned-indexes-lsm.md,cache_index_db,zh_en_mix,对应 learned index + LSM-tree 的查询收益、内存预算边际效应与 modest retraining overhead。
+q29,给 LSM 存储设计学习型索引时，索引类型、边界位置和粒度怎么选？,paper-learned-indexes-lsm.md,cache_index_db,cross_lingual,纯中文询问 configuration space（index types、boundary positions、granularity）与设计选择，测试跨语言配置概念。
+q30,用 Rust 的 ownership 和并发特性实现去中心化自治数据库，吞吐、延迟和恶意节点下的一致性如何？,paper-decentralized-db-rust.md,cache_index_db,zh_en_mix,对应 Rust DADBS 的 ownership/concurrency、吞吐/延迟指标与 malicious nodes 安全分析。
+q31,高并发 OLTP 数据库锁竞争导致响应时间退化甚至抖动时，有哪些缓解方法？,paper-lock-contention-concurrency.md,cache_index_db,cross_lingual,以“响应时间退化甚至抖动”描述 lock contention/thrashing 与缓解方法；目标摘要覆盖。
+q32,"How do transaction lock and latch contention affect response-time degradation, and why are hardware queueing models insufficient for capacity planning?",paper-lock-contention-concurrency.md,cache_index_db,english,英文询问 lock/latch contention 对响应时间的影响及 queueing network capacity planning 的局限。
+q33,怎样通过偏好优化训练模型抵抗外部检索内容里的提示注入，同时保持正常任务能力？,paper-secalign-prompt-injection.md,agent_security,cross_lingual,对应 preference optimization 防御外部数据 prompt injection 并保持 utility；不出现论文标题。
+q34,"How does preference optimization over secure and insecure outputs reduce prompt-injection success rates, and what happens to model utility?",paper-secalign-prompt-injection.md,agent_security,english,英文询问安全/不安全输出偏好数据、攻击成功率与 utility 权衡，验证方法细节。
+q35,LLM agent 部署时应该采用哪些经典安全原则，defense-in-depth、least privilege 和 complete mediation 怎么落到 AgentSandbox？,paper-llm-agent-security-principles.md,agent_security,zh_en_mix,对应经典安全原则清单与 AgentSandbox 框架；中英混写原则名。
+q36,MCP 生态有哪些特有威胁，怎样用 MCP-38 分类、STRIDE 和 OWASP 做威胁情报与风险评分？,paper-mcpthreathive.md,agent_security,zh_en_mix,对应 MCP-specific threats、MCP-38 taxonomy、STRIDE、OWASP LLM/Agentic Top 10 与复合风险评分。
+q37,agent 的记忆、文件系统和工具状态会跨会话保存，外部恶意指令如果写进这些持久状态会怎样？,paper-stored-prompt-injection.md,agent_security,cross_lingual,以记忆/文件系统/工具持久状态描述 cross-session stored prompt injection；目标论文的核心威胁模型。
+q38,跨会话存储型提示注入的生命周期和持久化渠道是什么，为什么需要 state-centric 安全？,paper-stored-prompt-injection.md,agent_security,zh_en_mix,直接询问生命周期、persistence channels 与 state-centric security，验证该论文特有的分析框架。
+q39,Vein 命令行退出码 4 和 9 分别对应什么错误，MCP 错误对象里的 hint、retryable 和 field 怎么读？,project-vein-error-codes.md,project_vein,error_code,目标笔记含 CLI 退出码完整对照与 MCP 错误字段/retryable 列表；含具体数字和错误码字段。
+q40,调用 MCP 写工具返回 READ_ONLY 时，details.required_permission 和 permissions 表示什么，默认哪些端点只读？,project-vein-permissions-read-only.md|project-vein-error-codes.md,project_vein,error_code,主目标是权限模型笔记；错误码笔记也记录了 READ_ONLY details 的可接受替代说明，因此列第二个可接受目标。
+q41,编辑时提示 REVISION_CONFLICT，为什么不能原样重放旧的 expected_revision，正确恢复步骤是什么？,project-vein-revision-conflict.md|project-vein-error-codes.md,project_vein,error_code,主目标是乐观并发笔记；错误码笔记同样给出冲突恢复动作，作为可接受替代目标。
+q42,LEASE_HELD 和 LEASE_LOST 怎么区分，租约默认 TTL 多久，人工保存或接管会让令牌失效吗？,project-vein-leases.md,project_vein,error_code,只有租约笔记给出默认 600 秒和人工保存/接管使 token 失效的细节；错误码笔记不足以回答全部。
+q43,主密钥、DEK 和笔记里的行内密文是什么关系，换主密钥会重写笔记密文吗？,project-vein-keystore-secrets.md,project_vein,zh_en_mix,目标笔记解释主密钥包裹 DEK、行内 ChaCha20-Poly1305 payload，以及轮换只重新包裹、不改写笔记。
+q44,恢复备份口令至少多长，.veinkey 备份里是否包含笔记正文，导入会覆盖本机密钥库吗？,project-vein-key-backup-recovery.md,project_vein,zh_en_mix,目标笔记含 12 个 Unicode 字符口令、PBKDF2/ChaCha20、备份不含正文、导入替换本机密钥库等细节。
+q45,stdio 默认是否启用，stdout 和 stderr 各自输出什么，HTTP 与 HTTPS 的 Bearer 令牌能否互用？,project-vein-mcp-stdio-http.md,project_vein,zh_en_mix,目标笔记覆盖 stdio 默认关闭、stdout 仅协议响应/stderr 诊断、HTTP/HTTPS 独立令牌 401 等。
+q46,为什么搜索会省略未信任或已过期的笔记，omitted_untrusted 和 include 标志分别是什么意思？,project-vein-search-trust-freshness.md,project_vein,zh_paraphrase,目标笔记详述默认搜索过滤、omitted_* 计数与 include_expired/include_inactive/include_untrusted 放宽语义。
+q47,索引缓存损坏或报 INDEX_UNAVAILABLE 时怎么重建，会不会改写 Markdown，索引锁与对账是怎么工作的？,project-vein-index-cache.md|project-vein-error-codes.md,project_vein,error_code,主目标是索引缓存笔记；错误码笔记也覆盖 INDEX_UNAVAILABLE 重试/vein reindex/不改写 Markdown 的恢复动作。
+q48,vault 写锁等待多久会报 BUSY，MCP 遇到 BUSY 会自动重试几次，idempotency_key 有什么用？,project-vein-concurrency-idempotency.md,project_vein,error_code,目标笔记含 5 秒锁等待、MCP 最多两次带抖动重试、幂等键与删除幂等记录；错误码笔记无重试次数细节。
+q49,永久删除前 preview_token 有效期多久、绑定什么，响应丢失后重试要带哪个幂等键？,project-vein-delete-preview.md,project_vein,zh_en_mix,目标笔记含 10 分钟有效期、绑定 id+revision、必需 idempotency_key 与 already_deleted 重放。
+q50,升级前应该备份 vault 的哪些内容，locks、leases、幂等记录和索引缓存需要备份吗？,project-vein-vault-backup.md,project_vein,zh_paraphrase,目标笔记按用户指南说明备份 Markdown/附件/config.toml，以及 locks/leases/idempotency 与索引缓存无需备份。

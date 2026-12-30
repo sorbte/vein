@@ -1,0 +1,1393 @@
+{
+  "schema": 1,
+  "description": "Vein retrieval evaluation corpus: 25 real papers (23 CC BY 4.0 excerpts, 2 abstract-only due to NC licenses) and 12 independent project-doc notes.",
+  "collected_at": "2026-12-31",
+  "baseline_commit": "b491699",
+  "note_count": 37,
+  "notes": [
+    {
+      "target": "paper-agentic-recovery-failures.md",
+      "title": "Hell or High Water: Evaluating Agentic Recovery from External Failures",
+      "summary": "评测语言模型 agent 面对外部工具故障时制定备选计划并从反馈恢复的基准。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "agent",
+        "recovery",
+        "planning",
+        "benchmark",
+        "failure"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "52dd7c13b464668200ed2d2f808127c1df60599d4ae8dcc3b2dc73b4d98141e0",
+      "paper": {
+        "arxiv_id": "2508.11027v1",
+        "url": "https://arxiv.org/abs/2508.11027v1",
+        "html_url": "https://arxiv.org/html/2508.11027v1",
+        "authors": [
+          "Andrew Wang",
+          "Sophia Hager",
+          "Adi Asija",
+          "Daniel Khashabi",
+          "Nicholas Andrews"
+        ],
+        "year": 2025,
+        "publication_date": "2025-08-14",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2508.11027v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2508.11027v1",
+        "https://arxiv.org/html/2508.11027v1"
+      ],
+      "used_by_questions": [
+        "q23"
+      ]
+    },
+    {
+      "target": "paper-backup-job-scheduling.md",
+      "title": "Intent-driven scheduling of backup jobs",
+      "summary": "在已有备份计划与时间约束下，按用户意图插入新备份作业而不打乱当前调度。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "backup",
+        "scheduling",
+        "jobs",
+        "intent"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "1e067663a8ffdf08ef820a9578580dfb2ecdb983cbac1116e9a898a04a90bd11",
+      "paper": {
+        "arxiv_id": "2501.14763v1",
+        "url": "https://arxiv.org/abs/2501.14763v1",
+        "html_url": "https://arxiv.org/html/2501.14763v1",
+        "authors": [
+          "Souvik Dutta",
+          "Suri Brahmaroutu"
+        ],
+        "year": 2024,
+        "publication_date": "2024-12-25",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2501.14763v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2501.14763v1",
+        "https://arxiv.org/html/2501.14763v1"
+      ],
+      "used_by_questions": [
+        "q21",
+        "q22"
+      ]
+    },
+    {
+      "target": "paper-camal-lsm-active-learning.md",
+      "title": "CAMAL: Optimizing LSM-trees via Active Learning",
+      "summary": "CAMAL：用主动学习与成本模型联合调优 LSM-tree 参数并集成到 RocksDB。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "lsm-tree",
+        "active-learning",
+        "rocksdb",
+        "tuning",
+        "storage"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "7453c22509548799bbc0ab363b3dfa5af6b468d7299c893c45234d5e0996940f",
+      "paper": {
+        "arxiv_id": "2409.15130v1",
+        "url": "https://arxiv.org/abs/2409.15130v1",
+        "html_url": "https://arxiv.org/html/2409.15130v1",
+        "authors": [
+          "Weiping Yu",
+          "Siqiang Luo",
+          "Zihao Yu",
+          "Gao Cong"
+        ],
+        "year": 2024,
+        "publication_date": "2024-09-23",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2409.15130v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2409.15130v1",
+        "https://arxiv.org/html/2409.15130v1"
+      ],
+      "used_by_questions": [
+        "q27"
+      ]
+    },
+    {
+      "target": "paper-cold-rl-cache-eviction.md",
+      "title": "Cold-RL: Learning Cache Eviction with Offline Reinforcement Learning for NGINX",
+      "summary": "Cold-RL：用离线强化学习为 NGINX 训练缓存淘汰策略，以 ONNX sidecar 与微秒级预算替代 LRU 强制过期路径。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "cache",
+        "eviction",
+        "nginx",
+        "reinforcement-learning",
+        "lru"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "6755ed0add1931b9bda584710b60aa8fb178c73a5d42112b3c82b7d34a3f8cce",
+      "paper": {
+        "arxiv_id": "2508.12485v1",
+        "url": "https://arxiv.org/abs/2508.12485v1",
+        "html_url": "https://arxiv.org/html/2508.12485v1",
+        "authors": [
+          "Aayush Gupta",
+          "Arpit Bhayani"
+        ],
+        "year": 2025,
+        "publication_date": "2025-08-17",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2508.12485v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2508.12485v1",
+        "https://arxiv.org/html/2508.12485v1"
+      ],
+      "used_by_questions": [
+        "q25",
+        "q26"
+      ]
+    },
+    {
+      "target": "paper-decentralized-db-rust.md",
+      "title": "An Experimental Framework for Implementing Decentralized Autonomous Database Systems in Rust",
+      "summary": "用 Rust 实现去中心化自治数据库的实验框架、系统设计与性能/安全评估。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "database",
+        "rust",
+        "decentralized",
+        "consensus",
+        "performance"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "afda23020fb81dcf3efdd2d7eb73d215d1cc81fcde284c0f0c1952c69ef67b8d",
+      "paper": {
+        "arxiv_id": "2412.05078v1",
+        "url": "https://arxiv.org/abs/2412.05078v1",
+        "html_url": "https://arxiv.org/html/2412.05078v1",
+        "authors": [
+          "Prakash Aryan",
+          "Radhika Khatri",
+          "Vijayakumar Balakrishnan"
+        ],
+        "year": 2024,
+        "publication_date": "2024-12-06",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2412.05078v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2412.05078v1",
+        "https://arxiv.org/html/2412.05078v1"
+      ],
+      "used_by_questions": [
+        "q30"
+      ]
+    },
+    {
+      "target": "paper-edge-iot-access-control.md",
+      "title": "Edge Computing for IoT: Novel Insights from a Comparative Analysis of Access Control Models",
+      "summary": "按数据采集、存储、使用三阶段比较 IoT 边缘计算中的访问控制模型与区块链方案。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "access-control",
+        "iot",
+        "edge-computing",
+        "rbac",
+        "abac"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "71c16fcddcc485d8aef8cd2b16e0de98f2ebd1f49f4a7e5c1b6188f913c54adc",
+      "paper": {
+        "arxiv_id": "2405.07685v3",
+        "url": "https://arxiv.org/abs/2405.07685v3",
+        "html_url": "https://arxiv.org/html/2405.07685v3",
+        "authors": [
+          "Tao Xue",
+          "Ying Zhang",
+          "Yanbin Wang",
+          "Wenbo Wang",
+          "Shuailou Li",
+          "Haibin Zhang"
+        ],
+        "year": 2024,
+        "publication_date": "2024-05-13",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2405.07685v3",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2405.07685v3",
+        "https://arxiv.org/html/2405.07685v3"
+      ],
+      "used_by_questions": [
+        "q20"
+      ]
+    },
+    {
+      "target": "paper-embedding-similarity-rag.md",
+      "title": "Beyond Benchmarks: Evaluating Embedding Model Similarity for Retrieval Augmented Generation Systems",
+      "summary": "用 CKA 与检索结果重合度比较 RAG 嵌入模型相似性，而不只看 benchmark 分数。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "rag",
+        "embedding",
+        "evaluation",
+        "retrieval"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "a5c2b86d2aab1cabd62762cd81f8ffbe38f9349c9db65ff666e1f4d103464ac0",
+      "paper": {
+        "arxiv_id": "2407.08275v1",
+        "url": "https://arxiv.org/abs/2407.08275v1",
+        "html_url": "https://arxiv.org/html/2407.08275v1",
+        "authors": [
+          "Laura Caspari",
+          "Kanishka Ghosh Dastidar",
+          "Saber Zerhoudi",
+          "Jelena Mitrovic",
+          "Michael Granitzer"
+        ],
+        "year": 2024,
+        "publication_date": "2024-07-11",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2407.08275v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2407.08275v1",
+        "https://arxiv.org/html/2407.08275v1"
+      ],
+      "used_by_questions": [
+        "q06",
+        "q07"
+      ]
+    },
+    {
+      "target": "paper-intent-aware-authorization.md",
+      "title": "Intent-Aware Authorization for Zero Trust CI/CD",
+      "summary": "零信任 CI/CD 的意图感知授权：策略引擎、控制循环、时限撤销与人工审批。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "zero-trust",
+        "authorization",
+        "cicd",
+        "policy",
+        "revocation"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "57cec20aed69198fbf9de822360f1353d0f2a4ae05ff8e0954e47c22c76ba979",
+      "paper": {
+        "arxiv_id": "2504.14777v1",
+        "url": "https://arxiv.org/abs/2504.14777v1",
+        "html_url": "https://arxiv.org/html/2504.14777v1",
+        "authors": [
+          "Surya Teja Avirneni"
+        ],
+        "year": 2025,
+        "publication_date": "2025-04-21",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2504.14777v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2504.14777v1",
+        "https://arxiv.org/html/2504.14777v1"
+      ],
+      "used_by_questions": [
+        "q18"
+      ]
+    },
+    {
+      "target": "paper-kintsugi-key-recovery.md",
+      "title": "Kintsugi: Decentralized E2EE Key Recovery",
+      "summary": "Kintsugi：基于阈值恢复节点与口令认证的去中心化端到端加密密钥恢复协议；仅收录摘要与元数据。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "key-recovery",
+        "e2ee",
+        "threshold",
+        "backup",
+        "security"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "5933df87357ee98cd184e869b7b4bf927a198b5394923248e47eb63160f9eb44",
+      "paper": {
+        "arxiv_id": "2507.21122v1",
+        "url": "https://arxiv.org/abs/2507.21122v1",
+        "html_url": "https://arxiv.org/html/2507.21122v1",
+        "authors": [
+          "Emilie Ma",
+          "Martin Kleppmann"
+        ],
+        "year": 2025,
+        "publication_date": "2025-07-18",
+        "license": "CC BY-NC-ND 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2507.21122v1",
+        "license_evidence_text": "License: CC BY-NC-ND 4.0",
+        "content_scope": "abstract-and-metadata-only",
+        "content_license_note": "Abstract and metadata only; full text is CC BY-NC-ND 4.0 and is not redistributed."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2507.21122v1",
+        "https://arxiv.org/html/2507.21122v1"
+      ],
+      "used_by_questions": [
+        "q24"
+      ]
+    },
+    {
+      "target": "paper-learned-indexes-lsm.md",
+      "title": "Evaluating Learned Indexes in LSM-tree Systems: Benchmarks,Insights and Design Choices",
+      "summary": "系统评测 LSM-tree 中 8 种学习型索引的配置空间、性能、内存与维护开销。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "lsm-tree",
+        "learned-index",
+        "index",
+        "benchmark",
+        "storage"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "13a1a52973bf995784f458df9e1b9f27f4c76cdef2fa91286601809d1843660c",
+      "paper": {
+        "arxiv_id": "2506.08671v1",
+        "url": "https://arxiv.org/abs/2506.08671v1",
+        "html_url": "https://arxiv.org/html/2506.08671v1",
+        "authors": [
+          "Junfeng Liu",
+          "Jiarui Ye",
+          "Mengshi Chen",
+          "Meng Li",
+          "Siqiang Luo"
+        ],
+        "year": 2025,
+        "publication_date": "2025-06-10",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2506.08671v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2506.08671v1",
+        "https://arxiv.org/html/2506.08671v1"
+      ],
+      "used_by_questions": [
+        "q28",
+        "q29"
+      ]
+    },
+    {
+      "target": "paper-llm-agent-security-principles.md",
+      "title": "LLM Agents Should Employ Security Principles",
+      "summary": "主张把 defense-in-depth、least privilege、complete mediation 等经典安全原则用于 LLM agent，并用 AgentSandbox 示例评估。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "llm-agent",
+        "security-principles",
+        "agent-security",
+        "sandbox",
+        "defense"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "e5cc4772a38925700798efb58c1601ce439e8d4c23069eb7cc5237ffd1888454",
+      "paper": {
+        "arxiv_id": "2505.24019v1",
+        "url": "https://arxiv.org/abs/2505.24019v1",
+        "html_url": "https://arxiv.org/html/2505.24019v1",
+        "authors": [
+          "Kaiyuan Zhang",
+          "Zian Su",
+          "Pin-Yu Chen",
+          "Elisa Bertino",
+          "Xiangyu Zhang",
+          "Ninghui Li"
+        ],
+        "year": 2025,
+        "publication_date": "2025-05-29",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2505.24019v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2505.24019v1",
+        "https://arxiv.org/html/2505.24019v1"
+      ],
+      "used_by_questions": [
+        "q35"
+      ]
+    },
+    {
+      "target": "paper-lock-contention-concurrency.md",
+      "title": "Heterogeneous Data Access Model for Concurrency Control and Methods to Deal with High Data Contention",
+      "summary": "分析 OLTP 数据库锁与 latch 争用建模、响应时间退化及高争用缓解方法。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "database",
+        "concurrency",
+        "lock-contention",
+        "oltp",
+        "performance"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "b454e869f36388c7a156e36c19ac1988b996f24557913d39eaa6bf88c4b29442",
+      "paper": {
+        "arxiv_id": "2404.02276v1",
+        "url": "https://arxiv.org/abs/2404.02276v1",
+        "html_url": "https://arxiv.org/html/2404.02276v1",
+        "authors": [
+          "Alexander Thomasian"
+        ],
+        "year": 2024,
+        "publication_date": "2024-04-02",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2404.02276v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2404.02276v1",
+        "https://arxiv.org/html/2404.02276v1"
+      ],
+      "used_by_questions": [
+        "q31",
+        "q32"
+      ]
+    },
+    {
+      "target": "paper-mcpthreathive.md",
+      "title": "MCPThreatHive: Automated Threat Intelligence for Model Context Protocol Ecosystems",
+      "summary": "MCPThreatHive：面向 MCP 生态的自动化威胁情报、MCP-38 分类、风险评分与知识图谱平台。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "mcp",
+        "threat-intelligence",
+        "agent-security",
+        "taxonomy",
+        "risk"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "2b235eb9a947b87e56a28ee25ebf1644d3ef3c55c3bcb17a2b6aac3089aea0c0",
+      "paper": {
+        "arxiv_id": "2604.13849v1",
+        "url": "https://arxiv.org/abs/2604.13849v1",
+        "html_url": "https://arxiv.org/html/2604.13849v1",
+        "authors": [
+          "Yi Ting Shen",
+          "Kentaroh Toyoda",
+          "Alex Leung"
+        ],
+        "year": 2026,
+        "publication_date": "2026-04-15",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2604.13849v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2604.13849v1",
+        "https://arxiv.org/html/2604.13849v1"
+      ],
+      "used_by_questions": [
+        "q36"
+      ]
+    },
+    {
+      "target": "paper-multimodal-rag-survey.md",
+      "title": "A Survey of Multimodal Retrieval-Augmented Generation",
+      "summary": "多模态检索增强生成的组件、数据集、评价指标、挑战与未来方向综述。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "rag",
+        "multimodal",
+        "retrieval",
+        "survey"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "fcbb00b90d139cad3927ed1cc9168c82d55b8c47a323c8772a1af3a5837c0ee5",
+      "paper": {
+        "arxiv_id": "2504.08748v1",
+        "url": "https://arxiv.org/abs/2504.08748v1",
+        "html_url": "https://arxiv.org/html/2504.08748v1",
+        "authors": [
+          "Lang Mei",
+          "Siyu Mo",
+          "Zhihan Yang",
+          "Chong Chen"
+        ],
+        "year": 2025,
+        "publication_date": "2025-03-26",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2504.08748v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2504.08748v1",
+        "https://arxiv.org/html/2504.08748v1"
+      ],
+      "used_by_questions": [
+        "q02",
+        "q03"
+      ]
+    },
+    {
+      "target": "paper-pqc-tls-adoption.md",
+      "title": "Empirical Assessment of Post-Quantum Cryptography Adoption Status in TLS",
+      "summary": "基于大规模测量评估后量子密码在 HTTPS、LDAPS 等 TLS 相关协议中的实际采用率。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "tls",
+        "post-quantum",
+        "cryptography",
+        "measurement"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "53d622be63849ccca206056ccabcacce2ada9344502c02bb7a766e60173ceb56",
+      "paper": {
+        "arxiv_id": "2611.09707v1",
+        "url": "https://arxiv.org/abs/2611.09707v1",
+        "html_url": "https://arxiv.org/html/2611.09707v1",
+        "authors": [
+          "Md Ariful Haque",
+          "Sander Vinberg",
+          "Ben Edwards",
+          "João Cruz"
+        ],
+        "year": 2026,
+        "publication_date": "2026-11-06",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2611.09707v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2611.09707v1",
+        "https://arxiv.org/html/2611.09707v1"
+      ],
+      "used_by_questions": [
+        "q13",
+        "q14"
+      ]
+    },
+    {
+      "target": "paper-qkd-key-management.md",
+      "title": "Quantum Key Distribution Networks -- Key Management: A Survey",
+      "summary": "QKD 网络（含可信中继）密钥管理方法综述；仅收录摘要与元数据。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "qkd",
+        "key-management",
+        "cryptography",
+        "survey"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "cb5fd8a195c3e8950880d1511b07136e41165198850c4ad34acc141251b74ec8",
+      "paper": {
+        "arxiv_id": "2408.04580v1",
+        "url": "https://arxiv.org/abs/2408.04580v1",
+        "html_url": "https://arxiv.org/html/2408.04580v1",
+        "authors": [
+          "Emir Dervisevic",
+          "Amina Tankovic",
+          "Ehsan Fazel",
+          "Ramana Kompella",
+          "Peppino Fazio",
+          "Miroslav Voznak",
+          "Miralem Mehic"
+        ],
+        "year": 2024,
+        "publication_date": "2024-08-08",
+        "license": "CC BY-NC-SA 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2408.04580v1",
+        "license_evidence_text": "License: CC BY-NC-SA 4.0",
+        "content_scope": "abstract-and-metadata-only",
+        "content_license_note": "Abstract and metadata only; full text is CC BY-NC-SA 4.0 and is not redistributed."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2408.04580v1",
+        "https://arxiv.org/html/2408.04580v1"
+      ],
+      "used_by_questions": [
+        "q15"
+      ]
+    },
+    {
+      "target": "paper-rag-chunking-strategies.md",
+      "title": "Reconstructing Context: Evaluating Advanced Chunking Strategies for Retrieval-Augmented Generation",
+      "summary": "比较 late chunking 与 contextual retrieval 两类保留全局上下文的切块策略及成本。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "rag",
+        "chunking",
+        "retrieval",
+        "context"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "9bb8e5b2b2f7c97b8bfe5798d688582c6cd2635cac3f14334c738d18890a4e61",
+      "paper": {
+        "arxiv_id": "2504.19754v1",
+        "url": "https://arxiv.org/abs/2504.19754v1",
+        "html_url": "https://arxiv.org/html/2504.19754v1",
+        "authors": [
+          "Carlo Merola",
+          "Jaspinder Singh"
+        ],
+        "year": 2025,
+        "publication_date": "2025-04-28",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2504.19754v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2504.19754v1",
+        "https://arxiv.org/html/2504.19754v1"
+      ],
+      "used_by_questions": [
+        "q08"
+      ]
+    },
+    {
+      "target": "paper-rag-stack-review.md",
+      "title": "Engineering the RAG Stack: A Comprehensive Review of the Architecture and Trust Frameworks for Retrieval-Augmented Generation Systems",
+      "summary": "系统综述 RAG 架构、评测框架、工程反模式与信任对齐的工程参考。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "rag",
+        "retrieval",
+        "architecture",
+        "trust",
+        "evaluation"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "5316e3fc7d030bb031fc530a44d8a21fde6da3078c599f30834c380da0bd38cf",
+      "paper": {
+        "arxiv_id": "2601.05264v1",
+        "url": "https://arxiv.org/abs/2601.05264v1",
+        "html_url": "https://arxiv.org/html/2601.05264v1",
+        "authors": [
+          "Dean Wampler",
+          "Dave Nielson",
+          "Alireza Seddighi"
+        ],
+        "year": 2025,
+        "publication_date": "2025-11-07",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2601.05264v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2601.05264v1",
+        "https://arxiv.org/html/2601.05264v1"
+      ],
+      "used_by_questions": [
+        "q01"
+      ]
+    },
+    {
+      "target": "paper-ragent-access-policy.md",
+      "title": "RAGent: Retrieval-based Access Control Policy Generation",
+      "summary": "RAGent：从高级需求规格中抽取访问要求，经检索增强生成、验证与精炼产出访问控制策略。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "access-control",
+        "policy",
+        "rag",
+        "generation",
+        "verification"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "0dd6736d6893688589d6d2306a2718bdbcc3656d398dbb51dc80be4ec23e0164",
+      "paper": {
+        "arxiv_id": "2409.07489v2",
+        "url": "https://arxiv.org/abs/2409.07489v2",
+        "html_url": "https://arxiv.org/html/2409.07489v2",
+        "authors": [
+          "Sakuna Harinda Jayasundara",
+          "Nalin Asanka Gamagedara Arachchilage",
+          "Giovanni Russello"
+        ],
+        "year": 2024,
+        "publication_date": "2024-09-08",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2409.07489v2",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2409.07489v2",
+        "https://arxiv.org/html/2409.07489v2"
+      ],
+      "used_by_questions": [
+        "q19"
+      ]
+    },
+    {
+      "target": "paper-secalign-prompt-injection.md",
+      "title": "SecAlign: Defending Against Prompt Injection with Preference Optimization",
+      "summary": "SecAlign：用偏好优化训练 LLM 优先产生安全输出，以抵御外部数据中的提示注入。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "prompt-injection",
+        "llm",
+        "defense",
+        "preference-optimization",
+        "agent-security"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "6b2d964e672f8f5624b265271a11508f37d86804e7ec98c973d26672188f548e",
+      "paper": {
+        "arxiv_id": "2410.05451v3",
+        "url": "https://arxiv.org/abs/2410.05451v3",
+        "html_url": "https://arxiv.org/html/2410.05451v3",
+        "authors": [
+          "Sizhe Chen",
+          "Arman Zharmagambetov",
+          "Saeed Mahloujifar",
+          "Kamalika Chaudhuri",
+          "David Wagner",
+          "Chuan Guo"
+        ],
+        "year": 2024,
+        "publication_date": "2024-10-07",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2410.05451v3",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2410.05451v3",
+        "https://arxiv.org/html/2410.05451v3"
+      ],
+      "used_by_questions": [
+        "q33",
+        "q34"
+      ]
+    },
+    {
+      "target": "paper-stored-prompt-injection.md",
+      "title": "What If Prompt Injection Never Left? Rethinking Agent Security through Cross-Session Stored Prompt Injection",
+      "summary": "提出跨会话存储型提示注入，刻画恶意指令在 agent 持久记忆/文件/工具状态中的生命周期与持久化渠道。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "prompt-injection",
+        "agent-security",
+        "memory",
+        "persistence",
+        "threat-model"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "af633ccaaf7e506c439ca413f2d26920ca47595e70acb0bb18e8a8ef647b9924",
+      "paper": {
+        "arxiv_id": "2606.04425v2",
+        "url": "https://arxiv.org/abs/2606.04425v2",
+        "html_url": "https://arxiv.org/html/2606.04425v2",
+        "authors": [
+          "Yuanbo Xie",
+          "Wenlei Zhu",
+          "Tianyun Liu",
+          "Yingjie Zhang",
+          "Suchen Liu",
+          "Yulin Li",
+          "Liya Su",
+          "Tingwen Liu"
+        ],
+        "year": 2026,
+        "publication_date": "2026-06-03",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2606.04425v2",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2606.04425v2",
+        "https://arxiv.org/html/2606.04425v2"
+      ],
+      "used_by_questions": [
+        "q37",
+        "q38"
+      ]
+    },
+    {
+      "target": "paper-tls13-vc-handshake.md",
+      "title": "An Efficient TLS 1.3 Handshake Protocol with VC Certificate Type",
+      "summary": "在兼容 TLS 1.3 与 RFC 8446 的前提下，用可验证凭证 VC 作为证书类型的握手设计与 OpenSSL 实现。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "tls",
+        "tls1.3",
+        "certificate",
+        "verifiable-credential",
+        "openssl"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "a3485b6a4db84435ef63f045d7bb229ad31492d2d6a1a3dc6b4a3983f2cafa13",
+      "paper": {
+        "arxiv_id": "2407.12536v3",
+        "url": "https://arxiv.org/abs/2407.12536v3",
+        "html_url": "https://arxiv.org/html/2407.12536v3",
+        "authors": [
+          "Leonardo Perugini",
+          "Andrea Vesco"
+        ],
+        "year": 2024,
+        "publication_date": "2024-07-17",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2407.12536v3",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2407.12536v3",
+        "https://arxiv.org/html/2407.12536v3"
+      ],
+      "used_by_questions": [
+        "q09",
+        "q10"
+      ]
+    },
+    {
+      "target": "paper-tlsnotary-review.md",
+      "title": "A Comprehensive Review of TLSNotary Protocol",
+      "summary": "TLSNotary 协议综述：用 MPC 与零知识证明为 TLS 会话数据提供来源证明。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "tls",
+        "tlsnotary",
+        "mpc",
+        "zero-knowledge",
+        "provenance"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "3ed832ee560fb078501a0299295482bbf48265a5631eca1f41eaa339e30cb7d1",
+      "paper": {
+        "arxiv_id": "2409.17670v2",
+        "url": "https://arxiv.org/abs/2409.17670v2",
+        "html_url": "https://arxiv.org/html/2409.17670v2",
+        "authors": [
+          "Maciej Kalka",
+          "Marek Kirejczyk"
+        ],
+        "year": 2024,
+        "publication_date": "2024-09-26",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2409.17670v2",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2409.17670v2",
+        "https://arxiv.org/html/2409.17670v2"
+      ],
+      "used_by_questions": [
+        "q11",
+        "q12"
+      ]
+    },
+    {
+      "target": "paper-visa-visual-attribution.md",
+      "title": "VISA: Retrieval Augmented Generation with Visual Source Attribution",
+      "summary": "VISA：用视觉语言模型在文档截图上以边界框给出答案的视觉来源归属。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "rag",
+        "attribution",
+        "vision-language",
+        "citation"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "4e5a5127807c35d3e4122ac09765736abcae7e775cda05e4bf6d69bb63ec4093",
+      "paper": {
+        "arxiv_id": "2412.14457v1",
+        "url": "https://arxiv.org/abs/2412.14457v1",
+        "html_url": "https://arxiv.org/html/2412.14457v1",
+        "authors": [
+          "Xueguang Ma",
+          "Shengyao Zhuang",
+          "Bevan Koopman",
+          "Guido Zuccon",
+          "Wenhu Chen",
+          "Jimmy Lin"
+        ],
+        "year": 2024,
+        "publication_date": "2024-12-19",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2412.14457v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2412.14457v1",
+        "https://arxiv.org/html/2412.14457v1"
+      ],
+      "used_by_questions": [
+        "q04",
+        "q05"
+      ]
+    },
+    {
+      "target": "paper-workload-identity-spiffe.md",
+      "title": "Establishing Workload Identity for Zero Trust CI/CD: From Secrets to SPIFFE-Based Authentication",
+      "summary": "从静态 secret 转向 OIDC federation 与 SPIFFE 工作负载身份的零信任 CI/CD 认证路径。",
+      "kind": "knowledge",
+      "folder": "检索评测",
+      "tags": [
+        "zero-trust",
+        "cicd",
+        "spiffe",
+        "oidc",
+        "workload-identity"
+      ],
+      "source_kind": "paper",
+      "body_sha256": "d77b03a95846d9525c9c8f26c192506ed5cb38b7bfb9db6df5354da897b44289",
+      "paper": {
+        "arxiv_id": "2504.14760v1",
+        "url": "https://arxiv.org/abs/2504.14760v1",
+        "html_url": "https://arxiv.org/html/2504.14760v1",
+        "authors": [
+          "Surya Teja Avirneni"
+        ],
+        "year": 2025,
+        "publication_date": "2025-04-20",
+        "license": "CC BY 4.0",
+        "license_evidence_url": "https://arxiv.org/html/2504.14760v1",
+        "license_evidence_text": "License: CC BY 4.0",
+        "content_scope": "abstract-plus-selected-excerpts-and-conclusion",
+        "content_license_note": "Excerpts redistributed under CC BY 4.0."
+      },
+      "collected_at": "2026-12-31",
+      "sources": [
+        "https://arxiv.org/abs/2504.14760v1",
+        "https://arxiv.org/html/2504.14760v1"
+      ],
+      "used_by_questions": [
+        "q16",
+        "q17"
+      ]
+    },
+    {
+      "target": "project-vein-concurrency-idempotency.md",
+      "title": "Vein vault 锁、并发与幂等",
+      "summary": "vault 写锁 5 秒等待与 BUSY、MCP 自动重试、原子写入、revision、idempotency_key 与租约校验。",
+      "kind": "project",
+      "folder": "检索评测",
+      "tags": [
+        "vein",
+        "concurrency",
+        "lock",
+        "busy",
+        "idempotency"
+      ],
+      "source_kind": "project_docs",
+      "body_sha256": "ffad2162d262058d785ead586d271305ce40c7c455b02409271339f46fde3a4c",
+      "collected_at": "2026-12-31",
+      "baseline_commit": "b491699",
+      "sources": [
+        "docs/ARCHITECTURE.md",
+        "docs/MCP_CLIENT_SETUP.md",
+        "docs/ERROR_CODES.md"
+      ],
+      "content_scope": "independent-markdown-note-derived-from-repository-docs",
+      "used_by_questions": [
+        "q48"
+      ]
+    },
+    {
+      "target": "project-vein-delete-preview.md",
+      "title": "Vein 永久删除预览与幂等重试",
+      "summary": "删除权限、vein_delete_preview 返回、preview_token 10 分钟绑定、人工确认与幂等重试、不可恢复边界。",
+      "kind": "project",
+      "folder": "检索评测",
+      "tags": [
+        "vein",
+        "delete",
+        "preview-token",
+        "idempotency",
+        "mcp"
+      ],
+      "source_kind": "project_docs",
+      "body_sha256": "e1f661bb5d2cc15ad544d8213d3cd192a5d82b2b25470eacefcf4e77273b89b2",
+      "collected_at": "2026-12-31",
+      "baseline_commit": "b491699",
+      "sources": [
+        "docs/ARCHITECTURE.md",
+        "docs/MCP_CLIENT_SETUP.md",
+        "docs/ERROR_CODES.md",
+        "docs/USER_GUIDE.md"
+      ],
+      "content_scope": "independent-markdown-note-derived-from-repository-docs",
+      "used_by_questions": [
+        "q49"
+      ]
+    },
+    {
+      "target": "project-vein-error-codes.md",
+      "title": "Vein 错误码与 MCP 错误对象速查",
+      "summary": "Vein CLI 退出码、稳定错误码、MCP 错误对象字段及 retryable 边界速查。",
+      "kind": "project",
+      "folder": "检索评测",
+      "tags": [
+        "vein",
+        "error-codes",
+        "mcp",
+        "cli",
+        "troubleshooting"
+      ],
+      "source_kind": "project_docs",
+      "body_sha256": "7b8660e65aae178985a11d66f7855c7735476cd43b7b187c9538925f42f8e292",
+      "collected_at": "2026-12-31",
+      "baseline_commit": "b491699",
+      "sources": [
+        "docs/ERROR_CODES.md",
+        "docs/MCP_CLIENT_SETUP.md",
+        "docs/ARCHITECTURE.md",
+        "crates/vein-cli/src/main.rs"
+      ],
+      "content_scope": "independent-markdown-note-derived-from-repository-docs",
+      "used_by_questions": [
+        "q39",
+        "q40",
+        "q41",
+        "q47"
+      ]
+    },
+    {
+      "target": "project-vein-index-cache.md",
+      "title": "Vein 全文索引缓存与对账",
+      "summary": "索引 v2 布局、generation/CURRENT、manifest 对账、index.lock、index_deferred 与 INDEX_UNAVAILABLE 重建。",
+      "kind": "project",
+      "folder": "检索评测",
+      "tags": [
+        "vein",
+        "index",
+        "cache",
+        "tantivy",
+        "reindex"
+      ],
+      "source_kind": "project_docs",
+      "body_sha256": "9ae5bd05a1dbe8b65b4cd6304514d288223eb07d0e133b571c550b40309d0430",
+      "collected_at": "2026-12-31",
+      "baseline_commit": "b491699",
+      "sources": [
+        "docs/ARCHITECTURE.md",
+        "docs/ERROR_CODES.md",
+        "docs/USER_GUIDE.md"
+      ],
+      "content_scope": "independent-markdown-note-derived-from-repository-docs",
+      "used_by_questions": [
+        "q47"
+      ]
+    },
+    {
+      "target": "project-vein-key-backup-recovery.md",
+      "title": "Vein 密钥库恢复备份 .veinkey 与导入恢复",
+      "summary": ".veinkey 恢复备份的口令、加密、包含内容、导入校验/替换边界及密钥库损坏时的行为。",
+      "kind": "project",
+      "folder": "检索评测",
+      "tags": [
+        "vein",
+        "keystore",
+        "backup",
+        "recovery",
+        "veinkey"
+      ],
+      "source_kind": "project_docs",
+      "body_sha256": "61adde755b32e5a0289474cbc29d791759931e5a622b18369600ce62362872c7",
+      "collected_at": "2026-12-31",
+      "baseline_commit": "b491699",
+      "sources": [
+        "docs/ARCHITECTURE.md",
+        "docs/MCP_CLIENT_SETUP.md",
+        "docs/USER_GUIDE.md",
+        "docs/ERROR_CODES.md"
+      ],
+      "content_scope": "independent-markdown-note-derived-from-repository-docs",
+      "used_by_questions": [
+        "q44"
+      ]
+    },
+    {
+      "target": "project-vein-keystore-secrets.md",
+      "title": "Vein 密钥库、主密钥与行内加密秘密",
+      "summary": "程序侧 JSON 密钥库、主密钥/DEK 包裹、行内密文格式、主密钥轮换与秘密工具权限。",
+      "kind": "project",
+      "folder": "检索评测",
+      "tags": [
+        "vein",
+        "keystore",
+        "secrets",
+        "encryption",
+        "mcp"
+      ],
+      "source_kind": "project_docs",
+      "body_sha256": "1cbe03c1de63b3e45fce004f40f74512004ef01c824327837bcea32aa58dff81",
+      "collected_at": "2026-12-31",
+      "baseline_commit": "b491699",
+      "sources": [
+        "docs/ARCHITECTURE.md",
+        "docs/MCP_CLIENT_SETUP.md",
+        "docs/USER_GUIDE.md"
+      ],
+      "content_scope": "independent-markdown-note-derived-from-repository-docs",
+      "used_by_questions": [
+        "q43"
+      ]
+    },
+    {
+      "target": "project-vein-leases.md",
+      "title": "Vein 任务租约与 LEASE_HELD / LEASE_LOST",
+      "summary": "任务租约的 TTL、受理操作、令牌失效条件，以及与 LEASE_HELD/LEASE_LOST 和 revision 的关系。",
+      "kind": "project",
+      "folder": "检索评测",
+      "tags": [
+        "vein",
+        "lease",
+        "concurrency",
+        "mcp",
+        "lease-token"
+      ],
+      "source_kind": "project_docs",
+      "body_sha256": "7edb1c8f1c7f26dad03d115f0c0981e40b91e2cd1c943e37ecf1051ab306c354",
+      "collected_at": "2026-12-31",
+      "baseline_commit": "b491699",
+      "sources": [
+        "docs/ARCHITECTURE.md",
+        "docs/MCP_CLIENT_SETUP.md",
+        "docs/USER_GUIDE.md",
+        "docs/ERROR_CODES.md"
+      ],
+      "content_scope": "independent-markdown-note-derived-from-repository-docs",
+      "used_by_questions": [
+        "q42"
+      ]
+    },
+    {
+      "target": "project-vein-mcp-stdio-http.md",
+      "title": "Vein MCP stdio 与 HTTP/HTTPS 传输",
+      "summary": "stdio JSON-RPC 行协议、stdout/stderr 分工、设计默认关闭、独立 HTTP/HTTPS 端点与令牌/TLS 边界。",
+      "kind": "project",
+      "folder": "检索评测",
+      "tags": [
+        "vein",
+        "mcp",
+        "stdio",
+        "http",
+        "https",
+        "tls"
+      ],
+      "source_kind": "project_docs",
+      "body_sha256": "d86cef38c5e1c1b769064a17766a5ed9654aeb67e77077bef30ee360fdb868e7",
+      "collected_at": "2026-12-31",
+      "baseline_commit": "b491699",
+      "sources": [
+        "docs/MCP_CLIENT_SETUP.md",
+        "docs/ARCHITECTURE.md",
+        "docs/USER_GUIDE.md"
+      ],
+      "content_scope": "independent-markdown-note-derived-from-repository-docs",
+      "used_by_questions": [
+        "q45"
+      ]
+    },
+    {
+      "target": "project-vein-permissions-read-only.md",
+      "title": "Vein MCP 权限模型与 READ_ONLY",
+      "summary": "四项独立写权限、工具映射、默认只读状态、旧配置迁移与 READ_ONLY 错误细节。",
+      "kind": "project",
+      "folder": "检索评测",
+      "tags": [
+        "vein",
+        "mcp",
+        "permissions",
+        "read-only",
+        "auth"
+      ],
+      "source_kind": "project_docs",
+      "body_sha256": "69a59cd43607f9d9e074cfe164b02afb694a9cc4387b78ad635ee2fcbf27fb68",
+      "collected_at": "2026-12-31",
+      "baseline_commit": "b491699",
+      "sources": [
+        "docs/MCP_CLIENT_SETUP.md",
+        "docs/ARCHITECTURE.md",
+        "docs/ERROR_CODES.md"
+      ],
+      "content_scope": "independent-markdown-note-derived-from-repository-docs",
+      "used_by_questions": [
+        "q40"
+      ]
+    },
+    {
+      "target": "project-vein-revision-conflict.md",
+      "title": "Vein 乐观并发与 REVISION_CONFLICT",
+      "summary": "revision 计算方式、expected_revision 校验、REVISION_CONFLICT 恢复步骤与桌面冲突处理。",
+      "kind": "project",
+      "folder": "检索评测",
+      "tags": [
+        "vein",
+        "revision",
+        "concurrency",
+        "conflict",
+        "mcp"
+      ],
+      "source_kind": "project_docs",
+      "body_sha256": "de52e061b3b28c8de0d1c984de0ae8fa961a85c20caf51d89850fd1cd31d73ba",
+      "collected_at": "2026-12-31",
+      "baseline_commit": "b491699",
+      "sources": [
+        "docs/ARCHITECTURE.md",
+        "docs/ERROR_CODES.md",
+        "docs/MCP_CLIENT_SETUP.md",
+        "docs/USER_GUIDE.md"
+      ],
+      "content_scope": "independent-markdown-note-derived-from-repository-docs",
+      "used_by_questions": [
+        "q41"
+      ]
+    },
+    {
+      "target": "project-vein-search-trust-freshness.md",
+      "title": "Vein 默认搜索的信任与时效过滤",
+      "summary": "默认搜索过滤 active/未过期/有效 trusted、include 标志、omitted 计数、时效状态与信任评审规则。",
+      "kind": "project",
+      "folder": "检索评测",
+      "tags": [
+        "vein",
+        "search",
+        "trust",
+        "freshness",
+        "filtering"
+      ],
+      "source_kind": "project_docs",
+      "body_sha256": "7624b0a1ff05deae049ea07e86b0fe80af6b9225430d3f409f5829a598cd94e9",
+      "collected_at": "2026-12-31",
+      "baseline_commit": "b491699",
+      "sources": [
+        "docs/ARCHITECTURE.md",
+        "docs/MCP_CLIENT_SETUP.md"
+      ],
+      "content_scope": "independent-markdown-note-derived-from-repository-docs",
+      "used_by_questions": [
+        "q46"
+      ]
+    },
+    {
+      "target": "project-vein-vault-backup.md",
+      "title": "Vein vault 备份与恢复边界",
+      "summary": "升级前备份 Markdown/附件/config.toml、运行时状态与索引缓存无需备份、密钥库与删除恢复边界。",
+      "kind": "project",
+      "folder": "检索评测",
+      "tags": [
+        "vein",
+        "backup",
+        "recovery",
+        "vault",
+        "keystore"
+      ],
+      "source_kind": "project_docs",
+      "body_sha256": "d90f313f2bbbf1c90c5457e631ac99c953004b342196e9afecdeba20807be10b",
+      "collected_at": "2026-12-31",
+      "baseline_commit": "b491699",
+      "sources": [
+        "docs/USER_GUIDE.md",
+        "docs/ARCHITECTURE.md",
+        "docs/MCP_CLIENT_SETUP.md",
+        "docs/RELEASE.md"
+      ],
+      "content_scope": "independent-markdown-note-derived-from-repository-docs",
+      "used_by_questions": [
+        "q50"
+      ]
+    }
+  ],
+  "question_count": 50,
+  "labels_file": "questions.csv"
+}

@@ -29,13 +29,13 @@ export const nativeUpdaterApi: UpdaterApi = {
 /* Browser-only preview backend. The packaged desktop app always uses the
    native Rust updater above; this keeps the static frontend demo interactive
    without ever contacting the network or touching files. */
-const DEMO_VERSION = "0.2.0-preview.8";
-const DEMO_NEXT_VERSION = "0.2.0-preview.9";
+const DEMO_VERSION = "0.2.0-preview.9";
+const DEMO_NEXT_VERSION = "0.2.0-preview.10";
 const DEMO_TOTAL_BYTES = 60_817_408;
 const DEMO_RELEASE_NOTES = [
-  "超宽模式的正文保持左右留白对称并居中；块拖动柄浮在左侧留白内，不再紧贴纸面最左缘。",
-  "超宽页面在较窄窗口下同样完整显示浮动拖动柄，不再被滚动容器裁切；标宽模式仍保持原有阅读宽度。",
-  "本次仅调整布局样式与回归测试，不改变笔记格式、巡检、MCP 或加密行为。",
+  "关于知脉与巡检详情的弹窗头部统一：去掉小字眉题，使用与通知一致的标题和右上角关闭按钮；关于知脉改为居中字标、简介与版本/GitHub 信息卡，仍不显示 logo。",
+  "通知中心移除右上角三点菜单，操作改为无图标的「全部删除」与「全部已读」；全部删除会同时清除已读和未读通知并显示“还没有通知”空态。",
+  "删除全部通知会持久化并保留巡检去重与最近巡检记录，不会让旧问题重新提醒；本次还补齐了历史通知兜底态的设计说明。",
 ];
 
 function demoInitialState(): UpdateStateDto {
@@ -88,7 +88,7 @@ const demoUpdaterApi: UpdaterApi = {
       tag: `v${DEMO_NEXT_VERSION}`,
       publishedAt: "2026-12-30",
       notes: [...DEMO_RELEASE_NOTES],
-      assetName: "vein-0.2.0-preview.9-windows-x64-setup.exe",
+      assetName: "vein-0.2.0-preview.10-windows-x64-setup.exe",
       assetSize: DEMO_TOTAL_BYTES,
     };
     return demoSnapshot();

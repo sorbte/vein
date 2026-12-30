@@ -29,13 +29,13 @@ export const nativeUpdaterApi: UpdaterApi = {
 /* Browser-only preview backend. The packaged desktop app always uses the
    native Rust updater above; this keeps the static frontend demo interactive
    without ever contacting the network or touching files. */
-const DEMO_VERSION = "0.2.0-preview.5";
-const DEMO_NEXT_VERSION = "0.2.0-preview.6";
+const DEMO_VERSION = "0.2.0-preview.6";
+const DEMO_NEXT_VERSION = "0.2.0-preview.7";
 const DEMO_TOTAL_BYTES = 60_817_408;
 const DEMO_RELEASE_NOTES = [
-  "设置弹窗与编辑器间距、新品牌标识、启动页加载动画与精简的「关于知脉」已同步到桌面端。",
-  "修复编辑器操作栏重叠与窄书库图标裁切；主题切换立即生效，不再出现人为延迟的 loading。",
-  "为真实异步的开关、写权限复选项、密钥读取与加密内容解密补全控件内 loading；写权限下拉触发框统一为 200px，超出内容以省略号收尾。",
+  "设置成功结果改为只通过顶部 Toast 反馈：MCP 配置、巡检和索引重建不再在页面内追加成功提示；校验与应用失败仍保留内联原因。",
+  "删除巡检底部常驻摘要、加密密钥两条注记、图谱/外观/更新底部额外小字与 AI 访问弹窗脚注；诊断详情仍可展开查看。",
+  "正式设计稿与回归测试同步清理重复提示；写权限触发框 200px、带说明菜单 240px 与真实异步控件 loading 行为保持不变。",
 ];
 
 function demoInitialState(): UpdateStateDto {
@@ -88,7 +88,7 @@ const demoUpdaterApi: UpdaterApi = {
       tag: `v${DEMO_NEXT_VERSION}`,
       publishedAt: "2026-12-30",
       notes: [...DEMO_RELEASE_NOTES],
-      assetName: "vein-0.2.0-preview.6-windows-x64-setup.exe",
+      assetName: "vein-0.2.0-preview.7-windows-x64-setup.exe",
       assetSize: DEMO_TOTAL_BYTES,
     };
     return demoSnapshot();

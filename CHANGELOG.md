@@ -2,9 +2,28 @@
 
 本文件记录面向用户公开发布的版本和本地体验预览构建，并在顶部单列尚未公开发布的版本。项目仍在开发调试阶段，**只发布 preview 预览版，不发布生产版或任何正式版本**；Release 标题与资产命名使用英文。此前未公开发布的内部迭代与内部会话记录不再逐条列出，也不随公开仓库发布。实际发布日期、下载文件与校验值以 [GitHub Releases](https://github.com/sorbte/vein/releases) 为准。
 
+## 0.2.0-preview.6 — Preview（本地体验构建，2026-12-30；尚未公开发布）
+
+> 当前唯一版本源 `release/preview.json` 已升为 `0.2.0-preview.6`；该版本用于本地体验安装，但尚未打 tag、推送到 GitHub Release 或公开发布。最新公开发布仍是 `0.1.0-preview.12`，其产物不包含以下改动。
+
+### 改进
+
+- **设置成功反馈统一走 Toast**：AI 与 MCP 配置、开关、权限与二级弹窗保存成功时不再在面板顶部追加“已即时生效并写入 .vein/config.toml…”等内联提示；只保留成功 Toast、校验/应用失败内联原因与失败 Toast。巡检与通知的开关、保存配置、立即运行巡检成功结果同样只通过 Toast，移除 `inspectNotice` 与 `settings-row-notice` 成功行；真实巡检失败仍就地显示原因。重建索引移除 `indexNotice` 和卡片内的内联结果行，成功只通过 Toast（真实“索引缓存已重建并写入本地缓存”、演示“索引缓存已重建（界面演示）”）反馈，真实失败 Toast 带错误详情；索引版本、最近校验、重建中状态与按钮 loading 继续更新。
+- **移除冗余小字与说明**：AI 与 MCP 删除底部 `mcpStatusText` 常驻状态摘要与圆点，保留贴右的「诊断详情」按钮及可展开的诊断面板；删除浏览器演示脚注“界面演示，不注册系统后台任务。”。巡检与通知删除底部“当前：托盘驻留…”逐项摘要。加密密钥卡片下删除两条说明（真实密钥/恢复口令、AI 默认不返回明文）；卡片内指纹提示、保护方式与按钮保持不变。图谱节点上限、外观全局阅读样式、更新与关于的 GitHub Releases/SHA-256 三处底部说明删除，卡片内功能描述保留。AI 访问弹窗删除底部“所有内容都保存在这台设备上。”注释，保留只读摘要、访问入口/权限事实与「知道了」。
+- **只保留必要说明与错误**：通用的 `.settings-inline-notice` 组件与错误态（MCP 校验、应用失败、巡检失败、密钥错误、Tauri key 错误、图谱非法输入等）保留；字段必要说明、卡片内简短功能描述、加载与 pending 状态、写权限下拉 200px/240px 规则和真实异步 Toast/失败回滚不变。清理软件端 `SettingsModal.tsx`、`Dialogs.tsx`、`pages.css`、`updates-about.css` 中不再使用的脚注/注记类与无用状态。
+- **正式设计稿与软件同步**：`editor.html`、`editor.js`、`components-dialogs.html` 及共享 CSS 同步删除上述内联成功条、底部摘要/脚注与重复快照；设计原型把 MCP 提示改为仅错误使用的 `#mcpError`，成功只显示 Toast。`components-dialogs.html` 的 AI 访问弹窗、密钥卡片、设置快照同步清理；通用错误/内联提示组件标本继续保留。正式稿版本标签、设计 README 基线与注解同步到 `0.2.0-preview.6` / 下一演示 `0.2.0-preview.7`；新增 `editor-settings-feedback-clean` 注解，总数 63 条；组件仍为 6 张组件页 **95 个顶层示例**、**78 个图标**。
+- **桌面端版本**：`release/preview.json`、`README` 中本地体验版本与演示更新器（当前 `.6`、下一演示 `.7` 及对应资产名）同步；`.5` 的视觉与交互同步保持不回退，正式设计目录继续被 Git 忽略。
+
+### 测试与文档
+
+- **UI 回归**：`desktop-ui.test.mjs` 由 39 项增至 **40 项**，全部通过。新增综合用例遍历七个设置分类，确认被删除的旧元素/文案均不出现且核心卡片仍在；真实点击 stdio 开关验证成功只出现 Toast 且无成功内联条；HTTP 令牌校验错误仍以 `role="alert"` 内联显示；立即巡检与重建索引仅 Toast、卡片与 generation/lastCheck 更新且无内联结果行；诊断详情按钮贴右并正常展开；AI 访问弹窗无 footnote 且保留事实与「知道了」。原加密密钥测试同步断言 `.key-note/.enc-keys-note` 为空并保留卡片 facts/hints/按钮检查。
+- **纯逻辑与构建**：15 个前端 `.test.ts` 文件仍 **110/110** 通过（`src/lib` 12 文件 69/69）；`pnpm typecheck` 与 `pnpm build` 通过。构建后的桌面前端在 Chrome 中实测 AI 与 MCP、加密密钥、巡检、数据与索引、图谱、外观、更新七个页面无错误或横向溢出，Toast 与错误提示、诊断详情行为符合预期。
+- **设计核对**：正式目录 13 个 HTML 在 1440×900 / 1280×800 下 0 脚本错误、0 横向溢出、0 重复 ID；63 条注解全部命中，`editor-settings-feedback-clean` 可定位；旧的内联成功条、底部摘要、密钥注记与 AI 访问脚注在所有正式页及重复快照中计数为 0。
+- **文档与版本**：`release/preview.json`、`CHANGELOG.md`、`README.md`、`README.zh.md`、`SECURITY.md`、`docs/ARCHITECTURE.md`、`docs/DEVELOPMENT.md`、`docs/RELEASE.md`、`docs/USER_GUIDE.md`、`release/notes/preview.md` 与浏览器演示更新器同步到 `0.2.0-preview.6`（演示下一版本 `0.2.0-preview.7`）。本轮只改桌面前端组件/样式/测试/演示元数据/文档与设计原型，不改 Rust 后端、密钥库格式、Markdown/vault 数据格式、MCP 权限或加密保护语义；`0.2.0-preview.6` 尚未发布到 GitHub Releases。
+
 ## 0.2.0-preview.5 — Preview（本地体验构建，2026-12-30；尚未公开发布）
 
-> 当前唯一版本源 `release/preview.json` 已升为 `0.2.0-preview.5`；该版本用于本地体验安装，但尚未打 tag、推送到 GitHub Release 或公开发布。最新公开发布仍是 `0.1.0-preview.12`，其产物不包含以下改动。
+> 交付 `0.2.0-preview.5` 时唯一版本源为 `release/preview.json` 的 `0.2.0-preview.5`；该版本用于本地体验安装，但尚未打 tag、推送到 GitHub Release 或公开发布。最新公开发布仍是 `0.1.0-preview.12`，其产物不包含以下改动。
 
 ### 改进
 

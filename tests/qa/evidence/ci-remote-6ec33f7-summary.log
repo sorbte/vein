@@ -1,0 +1,17 @@
+# GitHub Actions remote verification summary
+date_utc=2026-12-30T20:17:21Z
+head_sha=6ec33f7a9a7fc9364c1e132e06855d54c6b11e10
+run=CI id=52829018554 status=completed conclusion=success created_at=2026-12-30T20:00:32Z updated_at=2026-12-30T20:12:09Z url=https://github.com/sorbte/vein/actions/runs/52829018554
+job=Rust (ubuntu-latest, 1.100.1) status=completed conclusion=success
+job=CLI lightweight package (linux-x64) status=completed conclusion=success
+job=CLI lightweight package (macos-universal) status=completed conclusion=success
+job=Frontend (typecheck, tests, build) status=completed conclusion=success
+job=Rust (ubuntu-latest, stable) status=completed conclusion=success
+job=Rust (windows-latest, stable) status=completed conclusion=success
+job=CLI lightweight package (windows-x64) status=completed conclusion=success
+job=Rust (macos-15, stable) status=completed conclusion=success
+run=Capabilities QA id=52829018572 status=completed conclusion=success created_at=2026-12-30T20:00:32Z updated_at=2026-12-30T20:15:09Z url=https://github.com/sorbte/vein/actions/runs/52829018572
+job=Capabilities (ubuntu-latest) status=completed conclusion=success
+job=Capabilities (windows-latest) status=completed conclusion=success
+job=Capabilities (macos-latest) status=completed conclusion=success
+note=Results fetched from GitHub Actions API by gh for final push 6ec33f7; earlier pushes on 287a997/2f67c3d/8afab94 exposed and then fixed Clippy 1.101 lint, Linux unused import and Windows temp-path smoke assertion; final runs above are complete.

@@ -113,7 +113,7 @@ node scripts/eval-retrieval.mjs --bin "<VEIN_BIN>" --output-dir "<TEMP_OUT>" \
 
 ### 2.6 本轮测试限制
 
-- 本机环境为 Windows；Linux 与 macOS 的能力/安全测试由 [.github/workflows/capabilities.yml](../.github/workflows/capabilities.yml) 在三平台运行（真实运行状态以 Actions 与执行记录为准，不在本地伪造）。桌面 GUI 的原生 WebView/DPAPI 手工验收、Linux/macOS 真实桌面体验与 Windows 同等覆盖仍未在本轮完成。
+- 本机环境为 Windows；Linux 与 macOS 的能力/安全测试由 [.github/workflows/capabilities.yml](../.github/workflows/capabilities.yml) 在三平台运行。最终推送 `6ec33f7` 的真实 GitHub Actions 结果：CI 8/8 jobs、Capabilities QA 3/3 jobs 均成功（详见 [execution_results.csv](../tests/qa/execution_results.csv) 的 `RUN-CI-REMOTE-02/03` 与 [远端结果摘要](../tests/qa/evidence/ci-remote-6ec33f7-summary.log)）；这包含三平台 Rust、前端、CLI 轻量包构建/冒烟和 10 秒 smoke，不等于 8h 长稳。桌面 GUI 的原生 WebView/DPAPI 手工验收、Linux/macOS 真实桌面体验与 Windows 同等覆盖仍未在本轮完成。
 - 8 小时 HTTP 长稳、桌面 GUI 长时间驻留与泄漏观察属于最终发布前/发布流程，本轮只做短时后端冒烟与可复现入口验证，均未声称完成。
 - `vein secret show` 的成功交互路径需要真实 TTY；自动化覆盖非交互拒绝、core 解密与显式授权 `vein_secret_reveal` 路径。
 - 论文中 2 篇因非 CC-BY 全文许可只保存摘要，问答信息量受限；项目笔记为对仓库文档/源码的独立整理，未来产品行为变化需更新语料并重新冻结标注/基线。

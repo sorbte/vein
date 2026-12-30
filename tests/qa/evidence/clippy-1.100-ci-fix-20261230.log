@@ -1,0 +1,6 @@
+# date_utc=2026-12-30T19:52:49Z
+# command=cargo clippy --workspace --all-targets --locked -- -D warnings
+# note=final source after CI compatibility fix 8afab94; MSRV/default toolchain 1.100.1; exit 0
+# transcript begins
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.69s
+

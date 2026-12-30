@@ -1,0 +1,6 @@
+# date_utc=2026-12-30T19:52:48Z
+# command=cargo +1.101.0-x86_64-pc-windows-gnu clippy --workspace --all-targets --locked -- -D warnings
+# note=final source after CI compatibility fix 8afab94; stable toolchain 1.101.0 (GNU host equivalent; Windows CI uses MSVC); exit 0
+# transcript begins
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.71s
+

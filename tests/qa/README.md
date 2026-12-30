@@ -42,7 +42,7 @@ QA 工作流阶段只在该目录和专属测试/脚本内工作，不改产品�
   `SEC-05`（密钥库/元数据只读）、`SEC-06`（stdio 只读默认与独立 encrypt/modify）、
   `SEC-07`（HTTP 默认只读/401/授权路径）、`SEC-08`（Agent 流程全输出扫描）、
   `SEC-09`（CLI/MCP stderr/stdout 扫描；无专用调试日志时的口径）、`SEC-10`（runtime HTML 导出，既有测试）。
-- 跨平台/CI：`PLAT-01`（Windows 本机真实执行）、`PLAT-02`（capabilities.yml，待推送后远端验证）。
+- 跨平台/CI：`PLAT-01`（Windows 本机真实执行）、`PLAT-02`（capabilities.yml；已在最终 6ec33f7 的三平台运行中通过，见 `RUN-CI-REMOTE-03`）。
 - 长稳：`SOAK-01`（短时 smoke）、`SOAK-02`（最终发布前 8h，预留，本轮不运行）。
 - 桌面启动与长稳：`DESK-01`（引用任务 3/其他工作流，预留；本任务不启动 GUI）。
 
@@ -171,10 +171,11 @@ CSV/证据完整且 live heap 无持续增长，才可作为最终发布前验�
   包含新 `qa_security` 测试与既有 secret/HTTP/索引/操作测试；`qa_http_soak` 被编译但默认忽略不运行。
 - 步骤二：10 秒短时 soak smoke（`VEIN_SOAK_SECONDS=10`，`--ignored --nocapture`），验证忽略入口在三个
   平台真实可用；不含 8h、不含桌面 GUI、不发布、不提交/写仓库（CSV 默认在 gitignored 的 `target/qa-soak/`）。
-- QA 工作流执行时只在本机 Windows 验证了相关命令与工作流结构，尚未推送远端。最终集成后由 lead
-  推送 `main` 触发 Actions；三平台真实状态以 `execution_results.csv` 的 `RUN-CI-REMOTE-*` 追加记录
-  与 Actions 页面为准，不把排队、取消或未完成写成通过。相关测试在 Windows 本地的真实通过/失败记录见
-  `execution_results.csv`。
+- QA 工作流执行时只在本机验证了命令与结构；推送 `main` 后由真实 GitHub Actions 三平台运行。前序
+  `287a997`、`2f67c3d`、`8afab94` 的失败/取消促成了三项修复：Rust 1.101 的 desktop Clippy 新 lint、
+  Linux 下 soak 测试的未使用导入、Windows 临时路径别名导致的 CLI smoke 误报比较。最终 `6ec33f7` 的 CI
+  （8/8 jobs）与 Capabilities QA（3/3 jobs）均 completed/success；见 `RUN-CI-REMOTE-02/03`、
+  `evidence/ci-remote-6ec33f7-summary.log` 与 Actions 页面。不把先前排队/取消/失败或未完成写成通过。
 
 ## 未覆盖/预留/阻塞
 
@@ -188,8 +189,9 @@ CSV/证据完整且 live heap 无持续增长，才可作为最终发布前验�
 - **`vein secret show` 交互成功路径**：需要真实 TTY；自动化只验证非交互拒绝、core 解密与显式
   `vein_secret_reveal` 路径。
 - **诊断日志**：固定矩阵冻结时无专用日志；冻结后 lead 新增并接入 debug-only 诊断模块（默认关闭、发布编译移除、窄值类型），由 `docs/DIAGNOSTICS.md` 和独立验证覆盖；未改变固定矩阵目标/标注，也不把桌面 GUI 日志计入自动化覆盖。
-- Linux/macOS 远端 CI、真实桌面平台验证需在推送后的 Actions 与发布流程确认；Windows 本地的实际
-  执行范围与未覆盖项见 `execution_results.csv`。
+- Linux/macOS/Windows 的三平台 CI 已由最终 `6ec33f7` 的 Actions 实际验证（`RUN-CI-REMOTE-02/03`）；
+  真实桌面原生 GUI/WebView/DPAPI 与长稳仍属于未完成的手工/发布前验收，Windows 本地的实际覆盖见
+  `execution_results.csv`。
 
 ## 读取结果
 
@@ -209,20 +211,28 @@ CSV/证据完整且 live heap 无持续增长，才可作为最终发布前验�
   无需刷新即可按 id 写入）。以下最终行是修复后的有效结果；修复前的 `RUN-SUITE-04`、`RUN-RUNTIME-01`、
   `RUN-DESKTOP-02`、`RUN-DIAG-01`、`RUN-CLI-PKG-01`、`RUN-EVAL-FINAL-01` 保留为历史记录，不再作为最终结果。
   `RUN-FRONTEND-01` 验证的是其后未再改动的前端源码与测试，仍有效。
+- 审查后另有三次 CI 兼容修复（`2f67c3d`、`8afab94`、`6ec33f7`）：移除 desktop BOM 前缀剥离前多余的
+  `.as_slice()`、ignored soak 测试改用全限定 `std::process::Command`、smoke-cli 的 Windows 路径比较规范化。
+  它们只涉及对应的 lint/条件编译/冒烟脚本，不改变产品行为或 CLI 包内容。本机双工具链 Clippy 见
+  `RUN-LINT-01`（1.101.0 与 1.100.1 均 exit 0）；最终 `6ec33f7` 的 CI/Capabilities 三平台结果见
+  `RUN-CI-REMOTE-02/03`，其中三平台 CLI 包构建与冒烟、两个 Linux Rust、Windows Rust、macOS Rust 和前端全部成功；
+  修复后的最终桌面定向复跑为 `RUN-DESKTOP-04`。
 - 最终 core/CLI/MCP 干净串行全量（`RUN-SUITE-05`，`--all-targets --locked`，26 targets）：
   **231 passed / 0 failed / 1 ignored**（`qa_http_soak` 默认忽略未运行），其中 core 140、CLI 42、MCP 49；
   `service_notes` 10/10、`frontmatter_format` 12/12、`incremental_index` 4/4、`secrets` 14/14、`search_cache` 10/10；
-  证据 `evidence/final-core-cli-mcp-postreview-20261230.log`。此前 `RUN-SUITE-01` 的 2 个 `crash_recovery` 失败
+  证据 `evidence/final-core-cli-mcp-postreview-20261230.log`。该本地运行早于三次 CI 兼容提交；它们不改
+  core/CLI/MCP 库代码（soak 仅改 ignored 测试内的命令调用写法），最终源码由 `RUN-CI-REMOTE-02/03` 在三平台
+  实际执行完整 core/CLI/MCP 测试与 10 秒 smoke。此前 `RUN-SUITE-01` 的 2 个 `crash_recovery` 失败
   （已由 perf-core 修复，定向 `RUN-CRASH-RERUN-01` 7/7 通过）与 `RUN-SUITE-02` 的并发构建 `os error 32`
   环境失败均保留在结果 CSV，未被抹去。
 - 全 workspace 单命令尝试（`RUN-WORKSPACE-01`，修复前代码，且修复不改该测试前提）在 desktop lib 的既有
   Windows symlink 权限测试 `failed_copy_removes_partial_target_and_leaves_source` 处以 OS 1314 失败并停止：
   到停止前 278 passed / 1 failed / 1 ignored。**不把它记为 workspace 通过**；修复后也未再以单命令重跑
   workspace（避免把分开运行伪装成单命令通过）。修复后的其余目标为 `RUN-RUNTIME-02` **108 passed**、
-  `RUN-DESKTOP-03` **127 passed / 0 failed / 1 ignored / 1 environment-filtered**（显式过滤上述 symlink
+  `RUN-DESKTOP-04` **127 passed / 0 failed / 1 ignored / 1 environment-filtered**（显式过滤上述 symlink
   权限测试，未声称通过）；连同 `RUN-SUITE-05`，最终分项合计 **466 passed / 0 failed / 2 ignored / 1 environment-filtered**。
   证据分别为 `evidence/final-workspace-20261230.log`、`evidence/final-runtime-postreview-20261230.log`、
-  `evidence/final-desktop-postreview-20261230.log`。
+  `evidence/final-desktop-ci-fix-20261230.log`。
 - 安全模拟（Windows 真实运行）：CLI `qa_security` **5 passed / 0 failed**、MCP `qa_security`
   **2 passed / 0 failed**；既有 `secret_cli` 3/3、`secret_tools` 9/9、`http_transport` 12/12、
   `http_hosting` 8/8、`export_html` 5/5 通过。Basic auth 的原始 `用户名:密码` 与预编码秘密两条
@@ -241,7 +251,9 @@ CSV/证据完整且 live heap 无持续增长，才可作为最终发布前验�
   解包冒烟验证二进制/许可/README/release.json/SHA256SUMS 且无桌面文件，命令覆盖 init、config、create、list、
   index refresh、folders、doctor、secret list、setup（--print 与 claude-desktop）全部通过；证据
   `evidence/cli-package-build-postreview-20261230.log`、`evidence/cli-package-smoke-postreview-20261230.log`。归档位于忽略的
-  `target/release-artifacts/`，未提交、未发布；Linux/macOS 包与冒烟仍以远端 CI 实际结果为准。
+  `target/release-artifacts/`，未提交、未发布。最终 `6ec33f7` 的远端 CI 已在本机之外实际完成 Windows、
+  Linux、macOS 三个轻量包构建与冒烟（3/3 success，`RUN-CI-REMOTE-02`）；修复 Windows 路径比较后的
+  smoke-cli 同时通过远端 Windows job；未发布任何包。
 - 最终检索复测（`RUN-EVAL-FINAL-02`，仅参考、非门槛）：审查修复后的 release CLI 在 37 篇/50 题/冻结标注上
   37/37 导入可见性通过，Top1 47/50、Hit@3 49/50、MRR 0.96，与 `b491699` 基线逐题比较
   improved 0、regressed 0、unchanged 50；结果文件为 `tests/retrieval-eval/results/final-20261230-postreview-*`，
@@ -252,6 +264,8 @@ CSV/证据完整且 live heap 无持续增长，才可作为最终发布前验�
   p95≈5.8–12.5ms / live heap 约 34.1–35.0MB 稳定（final_growth=0）/ peak 53.9MB / RSS 63.95→65.86MB /
   threads 21→20 / handles 145→144**；证据 `evidence/soak-smoke-20261230T165356Z.csv` 与 `.log`。
   **这是 20 秒 smoke，不是 8 小时通过**；RSS 小幅上升来自分配器/运行时保留，活堆未持续增长。
+  最终 `6ec33f7` 的远端 Capabilities QA 另在三平台各实际执行 10 秒 smoke（`RUN-CI-REMOTE-03`），全部成功。
 - 未运行（CSV 标记 `not_run`）：最终发布前 8h 长稳、桌面原生 GUI/启动/长稳、`vein secret show` 的交互 TTY
-  成功路径；任务 6 检索基线与最终复测均只作参考。远端 GitHub Actions 三平台状态由推送后追加的
-  `RUN-CI-REMOTE-*` 记录与实际 Actions 页面为准；排队、取消或未完成不写成通过。
+  成功路径；任务 6 检索基线与最终复测均只作参考。最终远端 `RUN-CI-REMOTE-02/03` 均已成功；先前
+  `52785922447`、`52825172431`、`52827015193`、`52827671896` 的失败/取消及修复过程保留在 GitHub；
+  相关本地失败/修复记录在结果 CSV，不把未完成写成通过。

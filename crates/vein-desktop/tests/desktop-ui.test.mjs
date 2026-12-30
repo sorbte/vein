@@ -4854,57 +4854,129 @@ test("slow launch copy activates when native bootstrap takes longer than the thr
       timeout: 3000,
       label: "slow launch message",
     });
-    const during = await evaluate(`(() => ({
-      message: document.getElementById("launchMessage")?.textContent?.trim(),
-      launchVisible: Boolean(document.querySelector(".launch-screen")),
-      appMounted: Boolean(document.querySelector(".paper")),
-      logo: (() => {
-        const logo = document.querySelector(".launch-logo");
-        const wrap = document.querySelector(".launch-mark-wrap");
-        const mark = document.querySelector(".launch-mark");
-        if (!logo || !wrap || !mark) return null;
-        const style = getComputedStyle(logo);
-        return {
-          viewBox: logo.getAttribute("viewBox"),
-          width: style.width,
-          height: style.height,
-          wrapWidth: getComputedStyle(wrap).width,
-          wrapHeight: getComputedStyle(wrap).height,
-          markWidth: getComputedStyle(mark).width,
-          markHeight: getComputedStyle(mark).height,
-          gradientCount: logo.querySelectorAll("linearGradient").length,
-          sheen: Boolean(logo.querySelector(".launch-sheen-band")),
-          outline: Boolean(logo.querySelector("#outline")),
-        };
-      })(),
-      animations: [...new Set(document.getAnimations().map((animation) => animation.animationName).filter(Boolean))].sort(),
-      sheenRunning: Boolean(document.querySelector(".launch-sheen-band")?.getAnimations().some((animation) => animation.playState === "running")),
-    }))()`);
+    await waitFor(
+      `document.querySelector(".launch-art img")?.complete === true && document.querySelector(".launch-art img")?.naturalWidth === 812`,
+      { timeout: 5000, label: "launch artwork loaded" },
+    );
+    const launchSnapshot = `(() => {
+      const box = (selector) => {
+        const element = document.querySelector(selector);
+        if (!element) return null;
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height };
+      };
+      const img = document.querySelector(".launch-art img");
+      const source = document.querySelector(".launch-art source");
+      const progress = document.querySelector(".launch-progress");
+      return {
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+        message: document.getElementById("launchMessage")?.textContent?.trim(),
+        launchVisible: Boolean(document.querySelector(".launch-screen")),
+        appMounted: Boolean(document.querySelector(".paper")),
+        inlineLogo: Boolean(document.querySelector(".launch-logo")),
+        logo: img ? {
+          src: img.getAttribute("src"),
+          currentSrc: img.currentSrc,
+          complete: img.complete,
+          naturalWidth: img.naturalWidth,
+          naturalHeight: img.naturalHeight,
+          alt: img.getAttribute("alt"),
+          draggable: img.getAttribute("draggable"),
+        } : null,
+        pictureSource: source ? { srcset: source.getAttribute("srcset"), media: source.getAttribute("media") } : null,
+        marks: box(".launch-mark-wrap"),
+        wordmark: box(".launch-wordmark"),
+        copy: box(".launch-copy"),
+        progressBox: box(".launch-progress"),
+        trailPath: document.querySelector(".launch-trail path")?.getAttribute("d"),
+        progressLabel: progress?.getAttribute("aria-label"),
+        progressValueText: progress?.getAttribute("aria-valuetext"),
+        comets: [...document.querySelectorAll(".launch-comet")].map((element) => {
+          const style = getComputedStyle(element);
+          return { animationName: style.animationName, offsetDistance: style.offsetDistance, display: style.display };
+        }),
+        animations: [...new Set(document.getAnimations().map((animation) => animation.animationName).filter(Boolean))].sort(),
+      };
+    })()`;
+    const during = await evaluate(launchSnapshot);
     assert.equal(during.message, "知识库有点大，正在整理本地索引与连接…");
     assert.equal(during.launchVisible, true);
     assert.equal(during.appMounted, false);
-    assert.ok(during.logo, "launch screen must render the approved inline logo");
-    assert.equal(during.logo.viewBox, "271 324 754 628");
-    assert.equal(during.logo.width, "112px");
-    assert.equal(during.logo.height, "94px");
-    assert.equal(during.logo.wrapWidth, "116px");
-    assert.equal(during.logo.wrapHeight, "98px");
-    assert.equal(during.logo.markWidth, "112px");
-    assert.equal(during.logo.markHeight, "94px");
-    assert.ok(during.logo.gradientCount >= 6, "the inline logo keeps its color gradients");
-    assert.equal(during.logo.sheen, true);
-    assert.equal(during.logo.outline, true);
-    for (const animation of ["launch-halo", "launch-logo-breathe", "launch-sheen", "launch-progress"]) {
-      assert.ok(during.animations.includes(animation), `launch animation ${animation} should be running (got ${during.animations.join(", ")})`);
+    assert.equal(during.inlineLogo, false, "launch artwork must use the external logo-loading asset instead of the old inline logo");
+    assert.ok(during.logo && during.logo.complete, "launch screen must load the approved animated logo asset");
+    assert.equal(during.logo.src, "/brand/vein-logo-loading.svg");
+    assert.match(during.logo.currentSrc, /\/brand\/vein-logo-loading\.svg$/);
+    assert.equal(during.logo.naturalWidth, 812);
+    assert.equal(during.logo.naturalHeight, 812);
+    assert.equal(during.logo.alt, "");
+    assert.equal(during.logo.draggable, "false");
+    assert.deepEqual(during.pictureSource, {
+      srcset: "/brand/vein-logo-loading-still.svg",
+      media: "(prefers-reduced-motion: reduce)",
+    });
+    assert.ok(during.marks && during.wordmark && during.copy && during.progressBox);
+    const expectedMark = Math.min(176, Math.max(164, during.viewport.width * 0.12));
+    assert.ok(Math.abs(during.marks.width - expectedMark) < 0.5, `launch mark stage width should follow clamp(164px, 12vw, 176px), got ${during.marks.width}`);
+    assert.ok(Math.abs(during.marks.height - expectedMark) < 0.5, `launch mark stage height should follow clamp(164px, 12vw, 176px), got ${during.marks.height}`);
+    assert.ok(Math.abs(during.copy.width - 244) < 0.5, "the copy column should stay 244px wide");
+    assert.ok(Math.abs((during.copy.left - during.marks.right) - 2) < 0.5, "the mark and copy column should be 2px apart");
+    const visibleTop = during.marks.top + during.marks.height * ((434 - 132) / 812);
+    const visibleHeight = during.marks.height * ((908 - 434) / 812);
+    assert.ok(during.wordmark.top >= visibleTop - 1, "the software name must not sit above the logo's visible top");
+    assert.ok(during.wordmark.top - visibleTop <= 4, "the software name should start level with the logo's visible top");
+    assert.ok(Math.abs(during.copy.height - visibleHeight) <= 8, "the copy column height should stay close to the logo's visible height");
+    assert.ok(Math.abs(during.progressBox.width - 244) < 0.5);
+    assert.ok(Math.abs(during.progressBox.height - 22) < 0.5);
+    assert.equal(during.progressLabel, "正在启动知脉");
+    assert.equal(during.progressValueText, null, "indeterminate launch progress should not expose a static aria-valuetext");
+    assert.equal(during.trailPath, "M -72 24 Q 122 -12 316 24");
+    assert.equal(during.comets.length, 2, "the arc should carry two staggered comet tails");
+    for (const comet of during.comets) {
+      assert.equal(comet.animationName, "launch-comet");
+      assert.equal(comet.display, "block");
     }
-    assert.equal(during.sheenRunning, true);
+    const offsets = during.comets.map((comet) => Number.parseFloat(comet.offsetDistance));
+    assert.ok(offsets.every(Number.isFinite), "both comets should report a live offset-distance");
+    assert.ok(Math.abs(Math.abs(offsets[0] - offsets[1]) - 50) < 5, `comet tails should travel half a cycle apart, got ${offsets.join(" / ")}`);
+    assert.ok(during.animations.includes("launch-comet"));
+    for (const animation of ["launch-halo", "launch-logo-breathe", "launch-sheen", "launch-progress"]) {
+      assert.equal(during.animations.includes(animation), false, `retired launch animation ${animation} must not return`);
+    }
     await evaluate(`window.__releaseBackendBootstrap()`);
     await waitFor(`Boolean(document.querySelector(".paper")) && !document.querySelector(".launch-screen")`, {
       timeout: 15000,
       label: "app mounts after bootstrap is released",
     });
     await assertNoRuntimeErrors();
+
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    visit += 1;
+    const reducedQuery = `?ui-test=${visit}`;
+    runtimeErrors = [];
+    await send("Page.navigate", { url: baseUrl + reducedQuery });
+    await waitFor(
+      `location.search === ${JSON.stringify(reducedQuery)} && document.readyState === "complete" && matchMedia("(prefers-reduced-motion: reduce)").matches && Boolean(document.querySelector(".launch-screen")) && document.querySelector(".launch-art img")?.complete === true && document.querySelector(".launch-art img")?.naturalWidth === 812`,
+      { timeout: 15000, label: "reduced-motion launch screen" },
+    );
+    const reduced = await evaluate(launchSnapshot);
+    assert.ok(reduced.launchVisible);
+    assert.equal(reduced.inlineLogo, false);
+    assert.ok(reduced.logo && reduced.logo.complete);
+    assert.match(reduced.logo.currentSrc, /\/brand\/vein-logo-loading-still\.svg$/);
+    assert.equal(reduced.logo.naturalWidth, 812);
+    assert.equal(reduced.comets.length, 2);
+    assert.equal(reduced.comets[0].animationName, "none");
+    assert.equal(reduced.comets[0].offsetDistance, "50%");
+    assert.equal(reduced.comets[1].display, "none");
+    assert.equal(reduced.animations.includes("launch-comet"), false, "reduced motion must leave the comet progress static");
+    await evaluate(`window.__releaseBackendBootstrap()`);
+    await waitFor(`Boolean(document.querySelector(".paper")) && !document.querySelector(".launch-screen")`, {
+      timeout: 15000,
+      label: "app mounts after the reduced-motion launch",
+    });
+    await assertNoRuntimeErrors();
   } finally {
+    await send("Emulation.setEmulatedMedia", { features: [] });
     await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
   }
 });

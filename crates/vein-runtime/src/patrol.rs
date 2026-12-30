@@ -210,6 +210,11 @@ fn state_path_for(config_dir: &Path) -> PathBuf {
 /// Load patrol state. Missing files yield defaults. A corrupt file is
 /// quarantined (renamed aside) and reported as a warning instead of blocking
 /// start-up; user-facing error text never includes notification bodies.
+///
+/// Notifications persisted before per-notification run snapshots existed have
+/// no `run` field. They cannot be opened consistently against a later patrol
+/// run, so they are removed on load and the cleaned state is written back
+/// atomically. New notifications always carry their own snapshot.
 pub(crate) fn load_patrol_state(config_dir: &Path) -> (PatrolStateFile, Vec<String>) {
     let path = state_path_for(config_dir);
     let bytes = match fs::read(&path) {
@@ -228,7 +233,29 @@ pub(crate) fn load_patrol_state(config_dir: &Path) -> (PatrolStateFile, Vec<Stri
         }
     };
     match serde_json::from_slice::<PatrolStateFile>(&bytes) {
-        Ok(state) => (state, Vec::new()),
+        Ok(mut state) => {
+            let legacy_count = state
+                .notifications
+                .iter()
+                .filter(|notification| notification.run.is_none())
+                .count();
+            let mut warnings = Vec::new();
+            if legacy_count > 0 {
+                state
+                    .notifications
+                    .retain(|notification| notification.run.is_some());
+                // Keep startup available even if the best-effort cleanup
+                // cannot be persisted; the legacy entries are still excluded
+                // from this session and will be retried on the next load.
+                if let Err(err) = save_patrol_state(&path, &state) {
+                    warnings.push(format!(
+                        "已忽略 {legacy_count} 条缺少巡检快照的旧通知，但写回清理后的巡检状态失败（{}）：{err}",
+                        path.display()
+                    ));
+                }
+            }
+            (state, warnings)
+        }
         Err(err) => {
             let backup = config_dir.join(format!(
                 "{PATROL_STATE_FILE_NAME}.corrupt-{}",
@@ -1208,10 +1235,22 @@ mod tests {
     fn state_file_roundtrip_and_corrupt_quarantine() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(PATROL_STATE_FILE_NAME);
+        let now = Utc::now();
+        let run = PatrolRun {
+            id: "run-n1".into(),
+            started_at: now,
+            finished_at: now,
+            findings: Vec::new(),
+            new_findings: 0,
+            total_findings: 0,
+            summary: "巡检完成：未发现问题。".into(),
+            notified_system: false,
+            system_notification_error: None,
+        };
         let state = PatrolStateFile {
             notified_keys: vec!["a".into(), "b".into()],
             last_run_at: Some(Utc::now()),
-            recent_run: None,
+            recent_run: Some(run.clone()),
             notifications: vec![InAppNotification {
                 id: "n1".into(),
                 created_at: Utc::now(),
@@ -1219,7 +1258,7 @@ mod tests {
                 body: "b".into(),
                 read: false,
                 target: NavigationTarget::IndexIssue,
-                run: None,
+                run: Some(run),
             }],
         };
         save_patrol_state(&path, &state).unwrap();
@@ -1244,6 +1283,76 @@ mod tests {
             })
             .collect();
         assert_eq!(backups.len(), 1);
+    }
+
+    #[test]
+    fn legacy_notifications_without_run_are_pruned_and_persisted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PATROL_STATE_FILE_NAME);
+        let now = Utc::now();
+        let current_run = PatrolRun {
+            id: "run-current".into(),
+            started_at: now,
+            finished_at: now,
+            findings: Vec::new(),
+            new_findings: 0,
+            total_findings: 0,
+            summary: "巡检完成：未发现问题。".into(),
+            notified_system: false,
+            system_notification_error: None,
+        };
+        let current = InAppNotification {
+            id: "notice-current".into(),
+            created_at: now,
+            title: "巡检发现 0 个新问题".into(),
+            body: "巡检完成：共发现 1 个问题，均为已通知过的问题。".into(),
+            read: false,
+            target: NavigationTarget::BrokenLink,
+            run: Some(current_run.clone()),
+        };
+        let legacy = InAppNotification {
+            id: "notice-legacy".into(),
+            created_at: now,
+            title: "巡检发现 1 个新问题".into(),
+            body: "巡检完成：共发现 1 个问题，其中新增 1 个。".into(),
+            read: false,
+            target: NavigationTarget::BrokenLink,
+            run: None,
+        };
+        let state = PatrolStateFile {
+            notified_keys: vec!["k1".into()],
+            last_run_at: Some(now),
+            recent_run: Some(current_run),
+            notifications: vec![legacy, current.clone()],
+        };
+        save_patrol_state(&path, &state).unwrap();
+        // Persisted pre-snapshot notifications predate the optional field, so
+        // exercise the real legacy shape without a `run` key as well as `null`.
+        let mut raw = serde_json::to_value(&state).unwrap();
+        raw["notifications"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("run");
+        fs::write(&path, serde_json::to_vec_pretty(&raw).unwrap()).unwrap();
+
+        let (loaded, warnings) = load_patrol_state(dir.path());
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(loaded.notifications, vec![current]);
+        assert_eq!(loaded.notified_keys, vec!["k1".to_string()]);
+        assert_eq!(
+            loaded.recent_run.as_ref().map(|run| run.id.as_str()),
+            Some("run-current")
+        );
+
+        let persisted: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            persisted["notifications"].as_array().unwrap().len(),
+            1,
+            "legacy notification must be removed from disk, not only memory"
+        );
+        assert_eq!(persisted["notifications"][0]["id"], "notice-current");
+        assert!(persisted["notifications"][0].get("run").is_some());
     }
 
     #[test]

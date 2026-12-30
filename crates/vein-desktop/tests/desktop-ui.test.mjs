@@ -5132,3 +5132,120 @@ test("settings feedback stays toast-only and redundant helper copy remains remov
   assert.equal(aiAccess.images, 0);
   await assertNoRuntimeErrors();
 });
+
+test("a legacy patrol notification keeps its own details instead of borrowing the latest run", async () => {
+  const mockSource = await readFile(path.join(packageRoot, "tests", "desktop-ui-backend-mock.js"), "utf8");
+  const legacyRuntime = `(() => {
+    const originalInvoke = window.__TAURI_INTERNALS__.invoke;
+    let read = false;
+    const latestRun = {
+      id: "run-new",
+      started_at: "2026-12-30T07:55:43.064Z",
+      finished_at: "2026-12-30T07:55:43.072Z",
+      findings: [],
+      new_findings: 0,
+      total_findings: 0,
+      summary: "巡检完成：未发现问题。",
+      notified_system: false,
+      system_notification_error: null,
+    };
+    const legacyNotice = {
+      id: "notice-legacy",
+      group: "更早",
+      kind: "巡检",
+      time: "2026-12-26 15:07",
+      title: "巡检发现 1 个新问题",
+      body: "巡检完成：共发现 1 个问题，其中新增 1 个。",
+      action: "查看",
+      target: "patrol:link",
+      unread: true,
+    };
+    const runtimePatch = (base) => ({
+      ...base,
+      recentPatrol: { ...latestRun, findings: [] },
+      notifications: [{ ...legacyNotice, unread: !read }],
+    });
+    window.__uiLegacyPatrol = { legacyNotice, latestRun, readCalls: [] };
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === "workspace_bootstrap") {
+        const base = await originalInvoke(cmd, args);
+        return { ...base, runtime: runtimePatch(base.runtime) };
+      }
+      if (cmd === "runtime_snapshot") {
+        const base = await originalInvoke(cmd, args);
+        return runtimePatch(base);
+      }
+      if (cmd === "runtime_mark_notification_read") {
+        window.__uiLegacyPatrol.readCalls.push(args?.id ?? null);
+        read = true;
+        return runtimePatch(await originalInvoke("runtime_snapshot", {}));
+      }
+      return originalInvoke(cmd, args);
+    };
+  })();`;
+  const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", {
+    source: mockSource + "\n" + legacyRuntime,
+  });
+  try {
+    visit += 1;
+    const query = `?ui-test=${visit}`;
+    runtimeErrors = [];
+    await send("Page.navigate", { url: baseUrl + query });
+    await waitFor(
+      `location.search === ${JSON.stringify(query)} && Boolean(window.__backend) && Boolean(document.querySelector(".paper")) && Boolean(document.querySelector('.nav-item[data-view="notifications"]'))`,
+      { timeout: 15000, label: "native-mock app mount for legacy patrol notification" },
+    );
+    await sleep(180);
+    await evaluate(`document.querySelector('.nav-item[data-view="notifications"]').click()`);
+    await waitFor(`Boolean(document.getElementById("notificationsModal"))`, {
+      label: "notification center open",
+    });
+    await waitFor(
+      `Boolean(document.querySelector('#notificationsModal [data-notice-id="notice-legacy"] .quiet-link'))`,
+      { label: "legacy notification row" },
+    );
+    const row = await evaluate(`(() => {
+      const item = document.querySelector('#notificationsModal [data-notice-id="notice-legacy"]');
+      return {
+        title: item.querySelector("h2")?.textContent?.trim() ?? "",
+        meta: item.querySelector(".notice-meta")?.textContent?.replace(/\\s+/g, " ").trim() ?? "",
+        action: item.querySelector(".quiet-link")?.textContent?.trim() ?? "",
+      };
+    })()`);
+    assert.equal(row.title, "巡检发现 1 个新问题");
+    assert.match(row.meta, /巡检.*2026-12-26 15:07/);
+    assert.equal(row.action, "查看");
+
+    await evaluate(`document.querySelector('#notificationsModal [data-notice-id="notice-legacy"] .quiet-link').click()`);
+    await waitFor(`Boolean(document.getElementById("patrolDetailModal"))`, {
+      label: "legacy patrol detail open",
+    });
+    await sleep(160);
+    const detail = await evaluate(`(() => {
+      const modal = document.getElementById("patrolDetailModal");
+      const dialog = modal.querySelector(".patrol-detail-dialog");
+      return {
+        title: modal.querySelector("#patrolDetailTitle")?.textContent?.trim() ?? "",
+        metaParts: Array.from(modal.querySelectorAll(".patrol-run-meta > span:not(.dot)")).map((span) => span.textContent?.trim() ?? ""),
+        summary: modal.querySelector(".patrol-summary-band span")?.textContent?.trim() ?? "",
+        findings: modal.querySelectorAll(".patrol-finding").length,
+        empty: modal.querySelector(".patrol-empty")?.textContent?.trim() ?? "",
+        text: dialog.innerText,
+        readCalls: window.__uiLegacyPatrol.readCalls.slice(),
+      };
+    })()`);
+    assert.equal(detail.title, "巡检发现 1 个新问题");
+    assert.deepEqual(detail.metaParts, ["2026-12-26 15:07", "只读巡检", "历史通知"]);
+    assert.equal(detail.summary, "巡检完成：共发现 1 个问题，其中新增 1 个。");
+    assert.equal(detail.findings, 0);
+    assert.equal(detail.empty, "这条历史通知未保存逐项发现明细。");
+    assert.deepEqual(detail.readCalls, ["notice-legacy"]);
+    assert.equal(detail.text.includes("2026-12-30 15:55"), false, "must not borrow the latest run's timestamp");
+    assert.equal(detail.text.includes("共 0 项"), false, "must not borrow the latest run's zero count");
+    assert.equal(detail.text.includes("巡检完成：未发现问题。"), false, "must not borrow the latest run's summary");
+    assert.equal(detail.text.includes("本次巡检没有列出具体问题。"), false, "legacy detail must not claim the old run had no findings");
+    await assertNoRuntimeErrors();
+  } finally {
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  }
+});

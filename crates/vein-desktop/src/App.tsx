@@ -3793,7 +3793,11 @@ export default function App() {
           notice={patrolDetail}
           run={
             patrolDetail.run ??
-            runtimeInfo?.recentPatrol ??
+            // Demo notifications do not carry their own run snapshot. In the
+            // native app every new notification embeds the run that produced it;
+            // a persisted pre-snapshot notification has no run, and borrowing the
+            // latest recentPatrol would mix its old title/body with a newer
+            // run's time, counts and findings.
             (!backendEnabledRef.current ? DEMO_PATROL_RUN : null)
           }
           returnFocusTo={patrolTriggerRef.current}

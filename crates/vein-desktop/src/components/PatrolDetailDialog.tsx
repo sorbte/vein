@@ -164,6 +164,11 @@ export function PatrolDetailDialog({
   if (run) {
     metaParts.push(`共 ${run.total_findings} 项`);
     if (run.new_findings > 0) metaParts.push(`新增 ${run.new_findings} 项`);
+  } else {
+    // Notifications persisted before per-notification run snapshots existed
+    // have no findings detail. Keep their own title, body and time, and label
+    // them as historical instead of borrowing the latest run from elsewhere.
+    metaParts.push("历史通知");
   }
   const summary = run?.summary?.trim() || notice.body || "巡检已完成。";
   const stopBackdrop = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -221,7 +226,9 @@ export function PatrolDetailDialog({
               笔记筛选
             </button>
           </div>
-          {findings.length > 0 ? (
+          {!run ? (
+            <p className="patrol-empty">这条历史通知未保存逐项发现明细。</p>
+          ) : findings.length > 0 ? (
             findings.map((finding) => (
               <article className="patrol-finding" key={finding.key}>
                 <span className="patrol-finding-icon">

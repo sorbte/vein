@@ -9,6 +9,74 @@ use crate::config::{ReviewPolicy, VaultConfig};
 pub const NOTE_SCHEMA: u32 = 1;
 pub const REVISION_PREFIX: &str = "blake3:";
 
+/// Why the frontmatter `schema` of a Markdown file cannot be used by this build.
+///
+/// `schema` is the managed frontmatter format version. `ParsedDocument::schema_issue`
+/// exposes this value so service and store code can refuse rewrites without
+/// matching human-readable issue strings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoteSchemaIssue {
+    /// The mapping has no `schema` field. Such files are unmanaged, not v1.
+    Missing,
+    /// `schema` is present but is not a YAML integer.
+    InvalidType { found: String },
+    /// The field is an integer other than the supported version, including
+    /// future versions and the invalid legacy value 0.
+    UnsupportedVersion { found: String, supported: u32 },
+}
+
+impl NoteSchemaIssue {
+    pub const MISSING_CODE: &'static str = "MISSING_NOTE_SCHEMA";
+    pub const INVALID_CODE: &'static str = "INVALID_NOTE_SCHEMA";
+    pub const UNSUPPORTED_CODE: &'static str = "UNSUPPORTED_NOTE_SCHEMA";
+
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Missing => Self::MISSING_CODE,
+            Self::InvalidType { .. } => Self::INVALID_CODE,
+            Self::UnsupportedVersion { .. } => Self::UNSUPPORTED_CODE,
+        }
+    }
+
+    pub fn is_unsupported_version(&self) -> bool {
+        matches!(self, Self::UnsupportedVersion { .. })
+    }
+
+    /// Whether a file with this schema state must not be re-adopted or
+    /// rewritten. A missing schema is the ordinary unmanaged-file migration
+    /// case and may still be adopted; an unsupported or malformed declared
+    /// schema must not be silently folded into a new v1 note.
+    pub fn blocks_rewrite(&self) -> bool {
+        !matches!(self, Self::Missing)
+    }
+
+    pub fn to_core_error(&self) -> crate::CoreError {
+        crate::CoreError::invalid_input(self.to_string())
+    }
+}
+
+impl fmt::Display for NoteSchemaIssue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing => write!(
+                f,
+                "{}: frontmatter must declare schema: {NOTE_SCHEMA}",
+                Self::MISSING_CODE
+            ),
+            Self::InvalidType { found } => write!(
+                f,
+                "{}: frontmatter schema must be a YAML integer, got {found}; expected {NOTE_SCHEMA}",
+                Self::INVALID_CODE
+            ),
+            Self::UnsupportedVersion { found, supported } => write!(
+                f,
+                "{}: unsupported note schema {found}; expected {supported}",
+                Self::UNSUPPORTED_CODE
+            ),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum NoteKind {

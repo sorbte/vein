@@ -2,7 +2,7 @@ use serde_yaml_ng::{Mapping, Value};
 
 use crate::error::{CoreError, Result};
 use crate::folders::clean_folder_name;
-use crate::model::{NOTE_SCHEMA, NoteMetadata, normalize_list, normalize_tags};
+use crate::model::{NOTE_SCHEMA, NoteMetadata, NoteSchemaIssue, normalize_list, normalize_tags};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NewlineStyle {
@@ -44,6 +44,10 @@ pub struct ParsedDocument {
     pub newline: NewlineStyle,
     pub title_fallback: String,
     pub issues: Vec<String>,
+    /// Machine-readable schema/version failure; `issues` carries the same
+    /// code as human-readable text. `None` when `schema: 1` was accepted or
+    /// when there is no YAML mapping to inspect.
+    pub schema_issue: Option<NoteSchemaIssue>,
     pub raw: String,
 }
 
@@ -127,15 +131,215 @@ const KNOWN_FIELDS: &[&str] = &[
     "request_id",
 ];
 
+struct ManagedParseFailure {
+    issue: String,
+    schema_issue: Option<NoteSchemaIssue>,
+}
+
+impl ManagedParseFailure {
+    fn plain(issue: impl Into<String>) -> Self {
+        Self {
+            issue: issue.into(),
+            schema_issue: None,
+        }
+    }
+
+    fn schema(issue: NoteSchemaIssue) -> Self {
+        Self {
+            issue: issue.to_string(),
+            schema_issue: Some(issue),
+        }
+    }
+}
+
+fn invalid_schema_value_kind(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(_) => "a non-integer number",
+        Value::String(_) => "a string",
+        Value::Sequence(_) => "a sequence",
+        Value::Mapping(_) => "a mapping",
+        Value::Tagged(_) => "a tagged value",
+    }
+}
+
+/// Read `schema` before deserializing the remaining fields. A future schema
+/// may change field shapes or add required fields, so the version must be
+/// recognized even when the rest of the mapping would not deserialize as v1.
+fn declared_schema(mapping: &Mapping) -> std::result::Result<u32, NoteSchemaIssue> {
+    let Some(value) = mapping.get("schema") else {
+        return Err(NoteSchemaIssue::Missing);
+    };
+    match value {
+        Value::Number(number) => {
+            if let Some(version) = number.as_u64() {
+                if version == u64::from(NOTE_SCHEMA) {
+                    Ok(NOTE_SCHEMA)
+                } else {
+                    Err(NoteSchemaIssue::UnsupportedVersion {
+                        found: version.to_string(),
+                        supported: NOTE_SCHEMA,
+                    })
+                }
+            } else if let Some(version) = number.as_i64() {
+                Err(NoteSchemaIssue::UnsupportedVersion {
+                    found: version.to_string(),
+                    supported: NOTE_SCHEMA,
+                })
+            } else {
+                Err(NoteSchemaIssue::InvalidType {
+                    found: invalid_schema_value_kind(value).to_string(),
+                })
+            }
+        }
+        _ => Err(NoteSchemaIssue::InvalidType {
+            found: invalid_schema_value_kind(value).to_string(),
+        }),
+    }
+}
+
+enum RawSchemaValue {
+    Supported,
+    Unsupported(String),
+    Invalid(String),
+    Unknown,
+}
+
+/// Return the raw value after a top-level `schema:` key. Indented fields,
+/// comments and block-scalar content are not top-level keys and are skipped.
+fn top_level_schema_raw_value(line: &str) -> Option<&str> {
+    if line.trim_start().starts_with('#') {
+        return None;
+    }
+    let rest = line
+        .strip_prefix("schema")
+        .or_else(|| line.strip_prefix("\"schema\""))
+        .or_else(|| line.strip_prefix("'schema'"))?;
+    let rest = rest.trim_start_matches([' ', '\t']);
+    let rest = rest.strip_prefix(':')?;
+    if !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
+        return None;
+    }
+    Some(rest)
+}
+
+/// Strip an unquoted YAML comment (`#` at the start or after whitespace).
+fn strip_yaml_comment(value: &str) -> &str {
+    let mut quote = None;
+    let mut escaped = false;
+    let mut previous_was_whitespace = true;
+    for (index, ch) in value.char_indices() {
+        match quote {
+            Some('"') => {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    quote = None;
+                }
+            }
+            Some(_) => {
+                if ch == '\'' {
+                    quote = None;
+                }
+            }
+            None => {
+                if ch == '#' && (index == 0 || previous_was_whitespace) {
+                    return &value[..index];
+                }
+                if ch == '"' || ch == '\'' {
+                    quote = Some(ch);
+                    escaped = false;
+                }
+                previous_was_whitespace = ch.is_whitespace();
+            }
+        }
+    }
+    value
+}
+
+fn explicit_non_integer_kind(value: &str) -> Option<&'static str> {
+    match value.chars().next()? {
+        '"' | '\'' => Some("a string"),
+        '[' => Some("a sequence"),
+        '{' => Some("a mapping"),
+        '|' | '>' => Some("a block scalar"),
+        _ => None,
+    }
+}
+
+fn classify_raw_schema_value(raw: &str) -> RawSchemaValue {
+    let value = strip_yaml_comment(raw).trim();
+    if value.is_empty() {
+        return RawSchemaValue::Invalid("an empty value".into());
+    }
+    match serde_yaml_ng::from_str::<Value>(value) {
+        Ok(Value::Number(number)) => {
+            if let Some(version) = number.as_u64() {
+                if version == u64::from(NOTE_SCHEMA) {
+                    RawSchemaValue::Supported
+                } else {
+                    RawSchemaValue::Unsupported(version.to_string())
+                }
+            } else if let Some(version) = number.as_i64() {
+                RawSchemaValue::Unsupported(version.to_string())
+            } else {
+                RawSchemaValue::Invalid("a non-integer number".into())
+            }
+        }
+        // Tags or aliases may resolve to an integer; do not guess when the
+        // surrounding document is already syntactically broken.
+        Ok(Value::Tagged(_)) => RawSchemaValue::Unknown,
+        Ok(other) => RawSchemaValue::Invalid(invalid_schema_value_kind(&other).to_string()),
+        Err(_) => match explicit_non_integer_kind(value) {
+            Some(kind) => RawSchemaValue::Invalid(kind.to_string()),
+            None => RawSchemaValue::Unknown,
+        },
+    }
+}
+
+/// Conservative fallback for frontmatter whose full YAML is broken. Only an
+/// unambiguous single top-level `schema` line is classified; a supported v1
+/// declaration or anything we cannot read reliably yields no schema issue.
+fn raw_frontmatter_schema_issue(yaml: &str) -> Option<NoteSchemaIssue> {
+    let mut declarations = yaml
+        .lines()
+        .filter_map(top_level_schema_raw_value)
+        .map(classify_raw_schema_value);
+    let Some(first) = declarations.next() else {
+        return Some(NoteSchemaIssue::Missing);
+    };
+    if declarations.next().is_some() {
+        // Duplicate top-level declarations are malformed YAML; do not guess
+        // which one should win.
+        return None;
+    }
+    match first {
+        RawSchemaValue::Supported | RawSchemaValue::Unknown => None,
+        RawSchemaValue::Unsupported(found) => Some(NoteSchemaIssue::UnsupportedVersion {
+            found,
+            supported: NOTE_SCHEMA,
+        }),
+        RawSchemaValue::Invalid(found) => Some(NoteSchemaIssue::InvalidType { found }),
+    }
+}
+
 fn parse_managed_from_mapping(
     mapping: Mapping,
     _body: String,
-) -> std::result::Result<(NoteMetadata, Mapping), String> {
+) -> std::result::Result<(NoteMetadata, Mapping), ManagedParseFailure> {
+    if let Err(issue) = declared_schema(&mapping) {
+        return Err(ManagedParseFailure::schema(issue));
+    }
     let mut known = Mapping::new();
     let mut extra = Mapping::new();
     for (key, value) in mapping {
         let Some(name) = key.as_str() else {
-            return Err("frontmatter keys must be strings".into());
+            return Err(ManagedParseFailure::plain(
+                "frontmatter keys must be strings",
+            ));
         };
         if KNOWN_FIELDS.contains(&name) {
             known.insert(key, value);
@@ -144,18 +348,20 @@ fn parse_managed_from_mapping(
         }
     }
     let mut metadata: NoteMetadata = serde_yaml_ng::from_value(Value::Mapping(known))
-        .map_err(|err| format!("invalid frontmatter fields: {err}"))?;
+        .map_err(|err| ManagedParseFailure::plain(format!("invalid frontmatter fields: {err}")))?;
     if metadata.schema != NOTE_SCHEMA {
-        return Err(format!(
-            "unsupported note schema {}; expected {NOTE_SCHEMA}",
-            metadata.schema
+        return Err(ManagedParseFailure::schema(
+            NoteSchemaIssue::UnsupportedVersion {
+                found: metadata.schema.to_string(),
+                supported: NOTE_SCHEMA,
+            },
         ));
     }
     if metadata.id.parse::<ulid::Ulid>().is_err() {
-        return Err("id must be a valid ULID".into());
+        return Err(ManagedParseFailure::plain("id must be a valid ULID"));
     }
     if metadata.title.trim().is_empty() {
-        return Err("title must not be empty".into());
+        return Err(ManagedParseFailure::plain("title must not be empty"));
     }
     metadata.tags = normalize_tags(metadata.tags);
     // Read-side sanitizing: unsafe/oversized values from hand-edited files are
@@ -202,10 +408,14 @@ pub fn parse_document(raw: &str, fallback_stem: &str, raw_bytes: &[u8]) -> Parse
                             newline,
                             title_fallback,
                             issues: Vec::new(),
+                            schema_issue: None,
                             raw: raw.to_string(),
                         };
                     }
-                    Err(issue) => {
+                    Err(ManagedParseFailure {
+                        issue,
+                        schema_issue,
+                    }) => {
                         return ParsedDocument {
                             note: None,
                             body: raw.to_string(),
@@ -213,6 +423,7 @@ pub fn parse_document(raw: &str, fallback_stem: &str, raw_bytes: &[u8]) -> Parse
                             newline,
                             title_fallback,
                             issues: vec![issue],
+                            schema_issue,
                             raw: raw.to_string(),
                         };
                     }
@@ -226,17 +437,24 @@ pub fn parse_document(raw: &str, fallback_stem: &str, raw_bytes: &[u8]) -> Parse
                     newline,
                     title_fallback,
                     issues: vec!["frontmatter must be a YAML mapping".into()],
+                    schema_issue: None,
                     raw: raw.to_string(),
                 };
             }
             Err(err) => {
+                let schema_issue = raw_frontmatter_schema_issue(yaml);
+                let issue = match &schema_issue {
+                    Some(issue) => issue.to_string(),
+                    None => format!("invalid YAML frontmatter: {err}"),
+                };
                 return ParsedDocument {
                     note: None,
                     body: raw.to_string(),
                     body_start: 0,
                     newline,
                     title_fallback,
-                    issues: vec![format!("invalid YAML frontmatter: {err}")],
+                    issues: vec![issue],
+                    schema_issue,
                     raw: raw.to_string(),
                 };
             }
@@ -255,6 +473,7 @@ pub fn parse_document(raw: &str, fallback_stem: &str, raw_bytes: &[u8]) -> Parse
         newline,
         title_fallback,
         issues: vec![issue],
+        schema_issue: None,
         raw: raw.to_string(),
     }
 }
@@ -287,6 +506,13 @@ fn extract_first_h1(raw: &str) -> Option<String> {
 /// Serialize a managed note back to Markdown, keeping the body and unknown
 /// frontmatter fields while using the requested line-ending style.
 pub fn serialize_note(note: &Note, newline: NewlineStyle) -> Result<String> {
+    if note.metadata.schema != NOTE_SCHEMA {
+        return Err(NoteSchemaIssue::UnsupportedVersion {
+            found: note.metadata.schema.to_string(),
+            supported: NOTE_SCHEMA,
+        }
+        .to_core_error());
+    }
     let value = serde_yaml_ng::to_value(&note.metadata)
         .map_err(|err| CoreError::internal(format!("failed to encode metadata: {err}")))?;
     let mut mapping = match value {

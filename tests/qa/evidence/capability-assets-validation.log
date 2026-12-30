@@ -1,0 +1,9 @@
+capability_matrix: rows=27 columns=16 baseline_mode=reference_only baseline_is_gate=false ids_unique=true
+workflow_name: Capabilities QA
+workflow_triggers: ['pull_request', 'push', 'workflow_dispatch']
+workflow_permissions: {'contents': 'read'}
+workflow_matrix_os: ['ubuntu-latest', 'windows-latest', 'macos-latest']
+workflow_run_steps: 2
+run: cargo test -p vein-core -p vein-cli -p vein-mcp --all-targets --locked -- --test-threads=1
+run: cargo test -p vein-mcp --test qa_http_soak --locked -- --ignored --nocapture
+workflow_checks_ok=true

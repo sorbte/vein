@@ -68,3 +68,5 @@ ehthumbs.db
 !**/tests/fixtures/**
 !**/tests/testdata/**
 !**/fixtures/**
+# 能力/安全验收证据（脱敏日志）属于测试记录，保留入库
+!tests/qa/evidence/*.log

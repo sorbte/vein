@@ -1,0 +1,153 @@
+# date_utc=2026-12-30T19:02:10Z
+# command=cargo test -p vein-runtime --all-targets --locked -- --test-threads=1
+# note=final runtime package run; compilation path parentheses removed
+# transcript begins
+   Compiling vein-core v0.1.0
+   Compiling vein-mcp v0.1.0
+   Compiling vein-runtime v0.1.0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 16s
+     Running unittests src\lib.rs (target\debug\build\vein-runtime/0413ed9f9caac1b8\out\vein_runtime-0413ed9f9caac1b8.exe)
+
+running 64 tests
+test autostart::tests::linux_desktop_entry_includes_runtime_arguments_with_quoting ... ok
+test autostart::tests::linux_desktop_entry_is_valid_and_quoted ... ok
+test autostart::tests::macos_launch_agent_contains_executable_and_args ... ok
+test autostart::tests::macos_launch_agent_includes_runtime_arguments ... ok
+test autostart::tests::runtime_spec_contains_absolute_vault_cache_config_args ... ok
+test autostart::tests::runtime_spec_makes_relative_paths_absolute ... ok
+test autostart::tests::spec_uses_current_executable_and_hidden_flag ... ok
+test autostart::tests::system_autostart_builds_launcher_without_touching_login_items ... ok
+test autostart::tests::system_autostart_launcher_uses_runtime_vault_cache_config_args ... ok
+test autostart::tests::windows_run_command_quotes_executable ... ok
+test autostart::tests::windows_run_command_quotes_runtime_arguments_with_spaces ... ok
+test export::tests::escapes_raw_html_and_script_text ... ok
+test export::tests::links_and_images_are_rendered_safely ... ok
+test export::tests::markdown_blocks_render ... ok
+test export::tests::raw_html_blocks_are_escaped_not_interpreted ... ok
+test export::tests::safe_href_rejects_dangerous_schemes ... ok
+test export::tests::unclosed_code_fence_still_escapes_the_rest ... ok
+test http_host::tests::endpoints_may_be_enabled_independently ... ok
+test http_host::tests::http_config_maps_endpoint_fields_and_independent_permissions ... ok
+test http_host::tests::https_config_uses_independent_fields_and_pem_tls ... ok
+test http_host::tests::launch_spec_detects_changes_per_endpoint_and_ignores_disabled_fields ... ok
+test http_host::tests::new_host_status_is_stopped ... ok
+test http_host::tests::validation_rejects_bad_endpoints_without_leaking_secrets ... ok
+test notifier::tests::desktop_notifier_is_constructible_and_object_safe ... ok
+test notifier::tests::notification_payload_keeps_summary_body_and_appname ... ok
+test notifier::tests::windows_notification_uses_default_registered_aumid ... ok
+test patrol::tests::checked_in_schedule_is_due_after_manual_run_time ... ok
+test patrol::tests::daily_schedule_fires_at_wall_clock_and_catches_up_once ... ok
+test patrol::tests::findings_are_grouped_scoped_and_keyed_stably ... ok
+test patrol::tests::interval_schedule_baseline_and_catch_up ... ok
+test patrol::tests::legacy_notifications_without_run_are_pruned_and_persisted ... ok
+test patrol::tests::note_status_is_imported_for_metadata_construction ... ok
+test patrol::tests::scope_switches_drop_only_their_categories ... ok
+test patrol::tests::state_file_roundtrip_and_corrupt_quarantine ... ok
+test patrol::tests::summaries_contain_counts_only ... ok
+test patrol::tests::unavailable_cache_without_issue_still_reports_index_health ... ok
+test settings::tests::all_independent_permission_combinations_roundtrip_without_linking ... ok
+test settings::tests::cron_validation_and_next_occurrence ... ok
+test settings::tests::debug_output_redacts_bearer_tokens_and_private_key ... ok
+test settings::tests::defaults_and_new_schedule_contract ... ok
+test settings::tests::graph_max_nodes_contract_defaults_and_bounds ... ok
+test settings::tests::json_serialization_uses_independent_endpoint_shapes_and_normalizes_mirrors ... ok
+test settings::tests::legacy_config_without_note_style_loads_defaults ... ok
+test settings::tests::legacy_delete_is_dropped_outside_read_write_without_linking_permissions ... ok
+test settings::tests::legacy_delete_migration_and_independent_permissions_roundtrip ... ok
+test settings::tests::legacy_r27_http_config_migrates_to_split_endpoints_without_changing_behavior ... ok
+test settings::tests::legacy_r28_shared_config_migrates_to_independent_endpoints ... ok
+test settings::tests::legacy_ui_section_without_graph_max_nodes_loads_200_and_next_save_writes_it ... ok
+test settings::tests::legacy_write_mode_conflict_migrates_conservatively_and_saves_normalized_mirrors ... ok
+test settings::tests::new_structure_roundtrip_preserves_unknown_fields_and_splits_tables ... ok
+test settings::tests::note_style_defaults_and_validation_boundaries ... ok
+test settings::tests::note_style_save_writes_nested_table_and_roundtrips ... ok
+test settings::tests::note_style_validation_rejects_invalid_values ... ok
+test settings::tests::schedule_serialization_roundtrip_supports_cron_and_legacy ... ok
+test settings::tests::split_legacy_write_mirrors_migrate_conservatively_without_permissions ... ok
+test settings::tests::validation_never_leaks_token_and_corrupt_load_is_safe ... ok
+test settings::tests::validation_rules_for_independent_endpoints ... ok
+test tests::bearer_tokens_are_long_random_and_unique ... ok
+test tests::shutdown_is_idempotent_without_started_services ... ok
+test tests::validation_helper_matches_module_function ... ok
+test watcher::tests::dot_note_cache_and_temp_writes_are_ignored_by_worker ... ok
+test watcher::tests::ignore_rules_cover_known_paths ... ok
+test watcher::tests::worker_coalesces_burst_into_single_debounced_event ... ok
+test watcher::tests::write_inside_vault_emits_change ... ok
+
+test result: ok. 64 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.36s
+
+     Running tests\export_html.rs (target\debug\build\vein-runtime/7f9db535fb74c222\out\export_html-7f9db535fb74c222.exe)
+
+running 5 tests
+test export_allows_writing_into_vault_exports_dir_and_creates_parent ... ok
+test export_escapes_title_and_metadata_text ... ok
+test export_omits_secret_fences_instead_of_emitting_ciphertext_or_miswritten_plaintext ... ok
+test export_rejects_directories_and_unknown_ids ... ok
+test export_writes_self_contained_safe_html_with_provenance ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.86s
+
+     Running tests\http_hosting.rs (target\debug\build\vein-runtime/3d6b3dc505cfaa00\out\http_hosting-3d6b3dc505cfaa00.exe)
+
+running 8 tests
+test bad_tls_files_fail_without_leaking_token_or_leaving_listener ... ok
+test failed_restart_rolls_back_to_previous_running_server_and_settings ... ok
+test failed_start_when_previously_disabled_keeps_old_settings_and_reports_error ... ok
+test http_and_https_run_independently_with_own_tokens_modes_and_auto_self_signed_tls ... ok
+test http_delete_permission_is_independent_and_toggles_by_restarting_the_endpoint ... ok
+test http_permissions_are_independent_for_every_capability_combination ... ok
+test http_serves_readonly_then_create_only_then_write_then_releases_port_on_disable_and_shutdown ... ok
+test https_start_failure_stops_already_started_http_and_rolls_back ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.32s
+
+     Running tests\patrol_flow.rs (target\debug\build\vein-runtime/49fb48db52c9c5a4\out\patrol_flow-49fb48db52c9c5a4.exe)
+
+running 11 tests
+test clear_all_notifications_removes_read_and_unread_and_keeps_dedupe ... ok
+test index_health_scope_reports_unavailable_cache ... ok
+test interval_schedule_does_not_fire_immediately_on_enable ... ok
+test notification_policy_pause_titles_and_failure_handling ... ok
+test patrol_run_now_dedupes_recovers_renotifies_and_never_writes_vault ... ok
+test patrol_scope_switches_filter_findings_and_notifications ... ok
+test patrol_state_persists_recent_notifications_and_read_flags ... ok
+test request_patrol_now_coalesces_bursts_and_serializes_requests_during_a_run ... ok
+test request_patrol_now_is_nonblocking_and_runs_when_patrol_disabled ... ok
+test requested_patrol_does_not_hang_shutdown_and_no_events_follow_shutdown ... ok
+test scheduler_catches_up_missed_daily_run_once_with_real_thread ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.76s
+
+     Running tests\settings_runtime.rs (target\debug\build\vein-runtime/feeb9f92f0d77fb1\out\settings_runtime-feeb9f92f0d77fb1.exe)
+
+running 19 tests
+test autostart_failure_keeps_old_settings_and_reports_error ... ok
+test autostart_is_applied_only_on_value_change_and_persisted ... ok
+test autostart_spec_quotes_spaced_absolute_paths_and_never_contains_bearer_token ... ok
+test background_required_flag_follows_settings ... ok
+test graph_max_nodes_defaults_to_200_and_legacy_config_migrates_on_next_save ... ok
+test graph_max_nodes_out_of_range_is_rejected_without_changing_persisted_settings ... ok
+test graph_max_nodes_persists_and_reloads_at_min_and_max ... ok
+test independent_permissions_persist_through_runtime_updates_without_linking ... ok
+test invalid_settings_are_rejected_before_any_side_effect ... ok
+test legacy_shared_settings_never_enable_allow_delete ... ok
+test new_with_default_settings_starts_and_stops_without_registering_autostart ... ok
+test pause_toggle_persists_and_reloads ... ok
+test persisted_invalid_graph_max_nodes_loads_with_settings_diagnostic_and_can_be_repaired ... ok
+test real_autostart_backend_registers_absolute_runtime_paths_and_same_cache ... ok
+test settings_update_persists_token_only_in_config_dir_and_reloads ... ok
+test settings_write_failure_rolls_back_autostart_and_keeps_runtime_consistent ... ok
+test shutdown_stops_scheduler_watcher_and_is_idempotent ... ok
+test startup_with_autostart_enabled_reapplies_and_reports_failure_as_event ... ok
+test unknown_settings_fields_are_preserved_by_runtime_updates ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
+
+     Running tests\watcher_runtime.rs (target\debug\build\vein-runtime/c200bbaf02e09eeb\out\watcher_runtime-c200bbaf02e09eeb.exe)
+
+running 1 test
+test runtime_publishes_one_debounced_vault_changed_and_ignores_internal_writes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.76s
+
+

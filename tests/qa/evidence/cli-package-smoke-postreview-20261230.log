@@ -1,0 +1,11 @@
+# date_utc=2026-12-30T19:31:35Z
+# command=node scripts/smoke-cli.mjs --archive target/release-artifacts/vein-cli-0.2.0-preview.12-windows-x64.zip
+# note=post-review final packaged CLI smoke test; archive is generated under ignored target/ and is not committed
+# transcript begins
+Smoke testing vein-cli-0.2.0-preview.12-windows-x64.zip (version 0.2.0-preview.12, windows-x64)…
+CLI package smoke test passed:
+  archive: vein-cli-0.2.0-preview.12-windows-x64.zip (15652194 bytes)
+  version: vein 0.2.0-preview.12
+  verified files: binary, licenses, README, release.json, SHA256SUMS.txt (no desktop binaries/libs)
+  verified commands: --version, --help, secret --help, init, config get, create, list, index refresh, folders create/list, doctor, secret list, setup --print, setup --client claude-desktop
+

@@ -1,0 +1,8 @@
+[qa-evidence] command: cargo test -p vein-mcp --test qa_security -- --test-threads=1
+[qa-evidence] exit_code: 0
+[qa-evidence] note: faithful excerpt of cargo output (compile lines with local build paths removed)
+     Running tests\qa_security.rs (target\debug\build\vein-mcp/6d1fcd0dcf845685\out\qa_security-6d1fcd0dcf845685.exe)
+running 2 tests
+test agent_flow_denied_and_authorized_http_never_leak_secret_canaries ... ok
+test pem_multiline_update_rotate_backup_export_import_roundtrip ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.51s

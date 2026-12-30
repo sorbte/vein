@@ -1,0 +1,323 @@
+# frontend verification transcript (workdir crates/vein-desktop; final lead run)
+# date_utc=2026-12-30T19:09:17Z
+# commands=pnpm typecheck; node --test (16 pure .test.ts files); pnpm build; pnpm test:ui
+# result=pass; typecheck_exit=0; pure_tests=116/116 across 16 files; ui_tests=48/48; build_exit=0; ui_exit=0; total_tests=164; fail=0
+$ tsc --noEmit
+✔ graph contains only real notes plus unresolved targets — never synthetic demo nodes (4.4025ms)
+✔ id-bound wikilinks resolve in graph and review even when titles collide (0.7829ms)
+✔ archived real notes are included once, marked archived/non-openable, and resolve their backlinks (0.4787ms)
+✔ empty libraries have an empty real graph (no padding to a demo total) (0.5467ms)
+✔ raw HTML without wikilinks and plain task/table/code text never creates fake edges (0.3261ms)
+✔ heading and block anchors resolve to their target note and same-note anchors never create ghosts (0.2335ms)
+✔ showBroken and showIsolated filter real graph nodes and recalculate visible degrees (0.5408ms)
+✔ a real note whose only link is unresolved becomes isolated after hiding broken refs and is filtered/counted (0.2893ms)
+✔ real link extraction understands data-link, wikilink anchors and entities (0.3774ms)
+✔ search finds real titles, archived notes and unresolved targets, with exact and substring matches (0.3311ms)
+✔ sparse real graph projects all actual nodes, marks the current note and respects zoom/cap (6.0286ms)
+✔ larger real libraries use deterministic clustered world coordinates and the same capped renderer (11.4908ms)
+✔ a high-degree hub in a large real graph stays stable instead of collapsing the whole cloud (8.6191ms)
+✔ node limit constants and normalization cover defaults, boundaries and bad input (0.1826ms)
+✔ configured node limit changes the drawn set without changing the fixed free-chain coordinates (0.8115ms)
+✔ explicit selection survives limit 1 even when another note is the current-note focus (0.6615ms)
+✔ sparse free-chain solver produces a bounded centroid-zero cloud (6.954ms)
+✔ ray picking prefers the nearest real node inside radius + 6px (0.9058ms)
+✔ camera math: zoom 0.6–3.0, zoom steps, pitch clamp, pan bounds (0.3514ms)
+✔ 72 camera-relative dust motes stay inside their documented ranges and are not graph nodes (0.5244ms)
+✔ palette helpers stay opaque and theme-aware (0.475ms)
+✔ archived graph notes are explicitly labelled and summarized, active notes are unchanged (0.0936ms)
+ℹ tests 22
+ℹ suites 0
+ℹ pass 22
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 230.0466
+✔ overflow moves trailing tools first and clamps invalid counts (1.2358ms)
+✔ toolbar natural widths cover full, compact and worst-label layouts (0.2773ms)
+✔ overflow uses the measured 32px buttons so the trigger never overlaps the mode switch (0.9991ms)
+✔ toolbar calculations accept runtime metrics from computed style (0.1727ms)
+✔ rail budget uses final gutters and the compact/regular header measurements (0.1766ms)
+✔ rail widths clamp at both bounds and at the layout budget (0.1132ms)
+✔ outline marquee ignores tiny overflow and travels at 30px/s (0.1702ms)
+✔ overflow menu stays anchored to its trigger and capped inside the viewport (0.1673ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 111.8758
+✔ omitNoteStyleField clears only the requested local field (1.2427ms)
+✔ omitNoteStyleField removes the last local field without inventing defaults (0.1622ms)
+✔ cleared local field follows a changed global value while kept local fields win (0.1929ms)
+✔ omitNoteStyleField ignores non-finite values and malformed patches (0.1402ms)
+✔ normalization keeps the pure patch/complete shapes safe (0.1376ms)
+✔ backend note style defaults, validation and round-trip stay aligned (0.147ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 110.9466
+✔ existing notes open in read mode with the context rail closed (1.2181ms)
+✔ new notes open in edit mode with the context rail still closed (0.1042ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 101.9615
+✔ auto update checks are due once per 24 hours (0.6603ms)
+✔ update release size/date and error labels are concise (0.201ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 119.2272
+✔ patrol notification targets map to the matching library review category (1.0324ms)
+✔ inspection targets without a review subcategory use the complete review view (0.427ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 104.0619
+✔ each protocol uses only its own scheme, address and port (0.8016ms)
+✔ IPv6 bind addresses are bracketed in each protocol URL (0.1437ms)
+✔ each config is a placeholder-token Streamable HTTP entry for one protocol only (0.8034ms)
+✔ hints point at the endpoint URL of their own protocol (0.1122ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 106.7426
+✔ explicit folder wins over the legacy tag mapping (0.9018ms)
+✔ legacy tag mapping order matches the Rust core fallback (0.8825ms)
+✔ custom folder ids are encoded, reversible and safe for DOM ids (1.0328ms)
+✔ new notes inherit the folder's tag or custom label (0.1435ms)
+✔ foldersForMetadata lists built-ins in canonical order then custom folders (8.4401ms)
+✔ empty metadata still maps to a drafts group (0.1657ms)
+✔ folderInputProblem mirrors the core write-side limits (0.1862ms)
+✔ folderIdForLabel maps built-in labels to stable ids and custom labels to encoded ids (0.1388ms)
+✔ backend listing conversion keeps empty custom folders and core built-ins (0.9602ms)
+✔ foldersForVault merges derived folders with the backend listing (0.3758ms)
+✔ foldersForVault keeps persisted empty custom folders with no metadata (0.1361ms)
+✔ sortFolderDescriptors keeps canonical built-in order then custom by label (0.0996ms)
+✔ folderNameProblem rejects empty, invalid and duplicate names like the core contract (0.2532ms)
+✔ knownFolderNames always blocks every built-in label even when not visible (0.1354ms)
+✔ folderCreateErrorText maps backend error codes to modal messages (0.0891ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 15
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 146.9887
+✔ create, modify, delete and encrypt are independent when toggled (1.1237ms)
+✔ permission summaries describe the selected capabilities and read-only default (0.3332ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 115.4651
+✔ timing constants match the approved overlay scrollbar design (1.0647ms)
+✔ thumb size is proportional to the visible share of the content (0.1547ms)
+✔ thumb position maps the scroll ratio onto the available travel (0.4397ms)
+✔ thumb never shrinks below 28px, nor grows past the track (0.1211ms)
+✔ scroll position is clamped to the real scroll range (0.1295ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 118.0214
+✔ extractWikilinks reads wikilinks in any attribute order and decodes entities (2.1664ms)
+✔ deriveBacklinks builds incoming links with source, type, heading context and occurrences (1.3666ms)
+✔ deriveBacklinks ignores unresolved and ambiguous targets (0.2432ms)
+✔ self-links and block references remain available for in-place scrolling (0.1432ms)
+✔ wikilink targets split anchors/aliases and resolve by path, stem, title or alias like core (0.3645ms)
+✔ titles and aliases containing slashes still resolve, matching core (0.1374ms)
+✔ identity-bound wikilinks resolve only by note id and refuse ambiguity (0.3338ms)
+✔ deriveBacklinks resolves id-bound links and slash-containing target titles (0.2371ms)
+✔ heading anchors match core slug rules and refuse ambiguous duplicates (0.8106ms)
+✔ link identity comparison notices path or alias changes only (0.2123ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 126.4436
+✔ empty editable state ignores zero-width caret helpers (0.6689ms)
+✔ syncing after a programmatic link insertion clears the placeholder state (0.1583ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 120.6103
+✔ link target search excludes the current note and ranks title matches before tag/id (2.0389ms)
+✔ link target search caps results at six and reads missing metadata safely (6.4757ms)
+✔ displayLinkTarget resolves stable ids and keeps anchors visible (0.5644ms)
+✔ resolveEditedLinkTarget preserves untouched raw targets and writes stable ids (0.3038ms)
+✔ pendingLinkCandidate only commits a highlighted result after loading settles (0.1544ms)
+✔ resolveEditedLinkTarget keeps stable identity when a # or | title returns to its initial display (0.1653ms)
+✔ resolveEditedLinkTarget edits or clears anchors on # and | titles without losing stable identity (0.2111ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 132.1641
+✔ secret payload is unpadded base64url compact JSON with fixed keys (2.1854ms)
+✔ canonicalising payloads is idempotent and drops unknown JSON keys (0.2421ms)
+✔ malformed payloads are rejected instead of producing a broken token (0.4604ms)
+✔ display text escapes only backslashes and closing brackets, and round-trips (0.24ms)
+✔ labels fold controls and line separators to spaces and cap at 160 code points (0.8204ms)
+✔ inline secret Markdown round-trips through the token scanner (0.2719ms)
+✔ empty display text stays a valid encrypted field through build, scan and markup (0.3587ms)
+✔ labels containing token-shaped text are still one unambiguous field (0.2226ms)
+✔ malformed tokens degrade to plain label text and never become fields (0.2291ms)
+✔ non-token brackets, wikilinks and code-like text stay untouched (0.3407ms)
+✔ inline code spans follow core run-length, multiline, escape and unmatched rules (0.2962ms)
+✔ replaceInlineSecretTokens keeps multiline/multi-backtick examples literal and still replaces real fields (0.4751ms)
+✔ field markup escapes labels, keeps empty labels and refuses invalid payloads (0.1666ms)
+✔ field label extraction flattens breaks/markup and falls back to field text (0.3413ms)
+✔ odd trailing backslashes before a token are neutralised for shared Markdown parsing (0.5815ms)
+✔ export text masking removes tokens and payloads from headings, table cells and inline code (0.4538ms)
+✔ legacy vein-secret fences export only a ciphertext-free placeholder (0.1931ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 144.7637
+✔ deferred pruning skips while another note is dirty or nothing is pending (1.3803ms)
+✔ a successful prune retires the whole requested batch; returned ids are informational only (0.2571ms)
+✔ a prune failure keeps the pending set intact and reports the error instead of throwing (0.2447ms)
+✔ a successful empty or malformed returned list still retires the requested batch (0.2059ms)
+✔ ids added while the prune invoke is in flight survive the live-set merge (0.2287ms)
+✔ all ids returned by the backend are cleared (0.1419ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 113.0165
+✔ contentLoaded compatibility: missing/true stay loaded, false requires vein_read (0.8511ms)
+✔ metadata-only quick search uses the summary and never pretends a note is empty (1.0601ms)
+✔ backend graph backlinks preserve title/anchor occurrence and skip unresolved or standard links (6.8386ms)
+✔ mergeBacklinks keeps fresh local records for loaded sources and backend records for unloaded ones (0.2272ms)
+✔ review link category uses local derivation for loaded notes and backend ids for metadata-only notes (0.724ms)
+✔ graph dataset consumes the core link graph for edges/ghosts and keeps archived nodes visible (0.885ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 139.6138
+$ tsc --noEmit && vite build
+vite v8.4.5 building client environment for production...
+transforming...
+✓ 103 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                               0.65 kB │ gzip:   0.43 kB
+dist/assets/noto-serif-sc-x9vnFSRs.woff2  2,860.68 kB
+dist/assets/index-DaYA4xMc.css              218.70 kB │ gzip:  35.58 kB
+dist/assets/index-Cof7KBDe.js               821.30 kB │ gzip: 241.28 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1.03s
+$ node --test tests/desktop-ui.test.mjs
+✔ hover toolbar follows the pointer into the toolbar, copies Markdown and hides after leaving (2504.8593ms)
+✔ a native click places the caret inside link text and typing preserves the target through undo/redo (1262.9345ms)
+✔ link form ignores Enter while loading, commits the highlighted candidate on confirm, and undoes/redoes (1312.0288ms)
+✔ empty label validation, Esc layers and form-area pointer dismissal keep the form usable (1345.3875ms)
+✔ dismissing a no-match list exposes and saves a manual legacy target, while outside click cancels (2509.6414ms)
+✔ insert-link rejects a selection inside an existing link without nesting or rewriting it (1563.8227ms)
+✔ remove preserves the text and undoes/redoes, and a read-mode click opens the target note (1575.5121ms)
+✔ desktop control scale defaults to medium and keeps compact modules on small (1129.6469ms)
+✔ write-permission multi-select keeps every option label readable beside its hint (1709.2582ms)
+✔ toggling a write permission changes only that permission (2224.9146ms)
+✔ encrypted keys settings renders the demo card after AI 与 MCP and disables key operations (408.1168ms)
+✔ insert secret popup prefills the selection, restores it on Esc and reports demo-backend errors inline (2261.6697ms)
+✔ inline encrypted fields insert, edit/copy, update Markdown, edit outer text directly and unencrypt via hover actions (7002.0197ms)
+✔ secret field sanitising strips injected markup, protects cross-field selections and removes without immediate keystore calls (3396.3635ms)
+✔ pasting a secret Markdown token renders an editable field, while token-shaped code stays literal (1593.0322ms)
+✔ empty display labels load, survive sanitising/remount and stay empty Markdown fields (3924.1055ms)
+✔ Markdown serialization guards a field after odd trailing backslashes without leaking its payload (1028.8159ms)
+✔ desktop HTML export masks ciphertext in headings, table cells, inline code and code fences (792.2095ms)
+✔ multi-backtick and multiline code spans keep tokens literal while real fields still render (754.0273ms)
+✔ display labels enforce 160 code points and single-line controls in insert and direct edits (3241.6268ms)
+✔ the insert-secret lock follows the toolbar overflow and opens the anchored popup from the more menu (1168.5784ms)
+✔ unreadable key status keeps import recovery reachable and only refreshes after a valid import (465.9471ms)
+✔ native autosave retries deferred secret cleanup only after the note is durable (3139.5525ms)
+✔ metadata-only bootstrap keeps the editor unmounted until vein_read and saves the loaded body (1132.1382ms)
+✔ a successful prune retires still-referenced ids from the pending queue without repeating scans (3500.9423ms)
+✔ insert-link uses the shared remote-search portal, loading state and keyboard selection (2829.9785ms)
+✔ insert-link caret draft stays live, cancels cleanly and confirms the selected target (2380.4848ms)
+✔ edit-link form mirrors text and target live, cancels back, and has no clear or cancel controls (1513.7933ms)
+✔ wikilinks and inline encryption use the token colors, no underline, and tail typing stays outside (3161.1819ms)
+✔ Chinese IME composition at wikilink and encrypted field tails stays outside the labels (5607.2364ms)
+✔ delayed Chinese IME composition records one edit and undo keeps the direct input before it (1951.1582ms)
+✔ Enter inside a task wikilink keeps the link in the original item and leaves the next item empty (924.4234ms)
+✔ note-info selects portal to body, right-align the check, and settings match the design (2207.431ms)
+✔ archive management preserves source folder grouping/order and uses the design delete copy (935.8889ms)
+✔ notification inspection action matches the design wording (398.7805ms)
+✔ onboarding footer follows the design baseline without a top divider (1.4636ms)
+✔ slow launch copy activates when native bootstrap takes longer than the threshold (291.8306ms)
+✔ About dialog contains only product facts and the GitHub link (724.717ms)
+✔ editor toolbar overflow never reaches under the edit/read actions (2855.3061ms)
+✔ narrow library rail hides its title so all four tools stay visible (846.6973ms)
+✔ appearance theme applies immediately without a pending loading stage (1240.1307ms)
+✔ persisted setting switches show an in-thumb spinner until their write settles (734.275ms)
+✔ auto-update switch stays pending until its native write resolves (97.6209ms)
+✔ settings feedback stays toast-only and redundant helper copy remains removed (2119.1694ms)
+✔ notification bulk actions are text-only and mark all notices read (267.1907ms)
+✔ delete-all removes both read and unread notifications and shows the all-clear empty state (263.9204ms)
+✔ a legacy patrol notification keeps its own details instead of borrowing the latest run (469.4867ms)
+✔ wide editor keeps equal paper gutters while the floating drag handle stays inside the page (4658.1973ms)
+ℹ tests 48
+ℹ suites 0
+ℹ pass 48
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 88959.3816

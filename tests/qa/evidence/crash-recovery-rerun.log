@@ -1,0 +1,13 @@
+[qa-evidence] command: cargo test -p vein-cli --test crash_recovery -- --test-threads=1
+[qa-evidence] exit_code: 0
+[qa-evidence] note: faithful excerpt of cargo output (compile lines with local build paths removed)
+     Running tests\crash_recovery.rs (target\debug\build\vein-cli/245a4653731343d0\out\crash_recovery-245a4653731343d0.exe)
+running 7 tests
+test crash_after_replace_commits_new_source_and_reconciles_stale_index ... ok
+test crash_during_delete_recovers_from_pending_and_after_unlink_states ... ok
+test crash_during_index_generation_switch_and_incremental_commit_recovers ... ok
+test crash_during_markdown_atomic_write_preserves_last_committed_source_and_cleans_orphans ... ok
+test crash_during_move_is_idempotent_on_retry_and_leaves_stale_links_for_doctor ... ok
+test lease_invalidation_double_failure_returns_warning_and_old_token_still_recoverable ... ok
+test simulated_lost_replace_after_power_loss_reconciles_index_back_to_source ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.95s

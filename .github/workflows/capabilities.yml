@@ -1,0 +1,58 @@
+name: Capabilities QA
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: capabilities-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  capabilities:
+    name: Capabilities (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      # Single-line cross-platform commands only: GitHub's default shell differs
+      # by runner (bash on Linux/macOS, pwsh on Windows). This runs the new
+      # qa_security tests, existing secret/HTTP tests, and compiles (but does
+      # not run) the ignored 8h soak entrypoint.
+      - name: Run capability, security and secret/HTTP tests
+        run: cargo test -p vein-core -p vein-cli -p vein-mcp --all-targets --locked -- --test-threads=1
+
+      # Explicit short smoke of the ignored HTTP soak entrypoint. Never run the
+      # 8h soak here: that is a manual final-pre-release check only.
+      - name: Short HTTP soak smoke (10s, ignored entrypoint)
+        env:
+          VEIN_SOAK_SECONDS: "10"
+          VEIN_SOAK_CONCURRENCY: "2"
+          VEIN_SOAK_INTERVAL_MS: "25"
+        run: cargo test -p vein-mcp --test qa_http_soak --locked -- --ignored --nocapture

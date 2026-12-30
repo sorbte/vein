@@ -1,0 +1,11 @@
+# Vein diagnostics verification transcript (post-review final build)
+date_utc=2026-12-30T19:31:54Z
+environment=Windows 11 x64; debug target/debug/vein.exe; release target/release/vein.exe (preview 0.2.0-preview.12 built after review fix)
+scope=temporary vaults/cache outside the repository; synthetic note title and canary; raw JSONL kept outside the repository and not committed; no real user vault or credentials used
+debug_file_mode: init/create/list/search exit codes=0/0/0/0; jsonl_lines=8; valid_json=8; events: cli.command=4, core.create=1, core.pending=1, core.search=1, core.write_sync=1
+debug_file_mode_event_fields: actor, applied, changed, command, created, deferred, elapsed_ms, event, hits, idempotent_replay, ok, omitted_expired, omitted_inactive, omitted_untrusted, pid, read_files, rebuilt, remaining, stale_snapshot, ts
+debug_file_mode_privacy: contains_canary=False; contains_note_title=False; contains_vault_or_cache_path=False; schema_keys_ts_pid_event_present=True
+debug_stderr_mode: list --json exit=0; stderr_json_lines=1; stderr_events=cli.command=1; stdout_event_lines=0
+release_file_mode: init/create/list/search exit codes=0/0/0/0; file_created=False
+release_stderr_mode: search exit=0; stderr_lines=0; stdout_event_lines=0; file_created=False
+result=passed

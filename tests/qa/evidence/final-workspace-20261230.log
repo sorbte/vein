@@ -1,0 +1,430 @@
+# date_utc=2026-12-30T18:45:15Z
+# command=cargo test --workspace --all-targets --locked -- --test-threads=1
+# note=full-workspace run stopped at desktop lib due pre-existing Windows symlink-privilege test (OS 1314); 278 passed/1 failed/1 ignored in targets reached; later targets covered by separate runs; compilation path parentheses removed
+# transcript begins
+   Compiling vein-core v0.1.0
+   Compiling vein-desktop v0.1.0
+   Compiling vein-mcp v0.1.0
+   Compiling vein-runtime v0.1.0
+   Compiling vein-cli v0.1.0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 31m 43s
+     Running unittests src\main.rs (target\debug\build\vein-cli/61fce19dd3f1c8d1\out\vein-61fce19dd3f1c8d1.exe)
+
+running 6 tests
+test setup::tests::codex_toml_snippet_escapes_windows_paths ... ok
+test setup::tests::default_paths_match_each_client_layout ... ok
+test setup::tests::merge_creates_new_config_with_private_permissions ... ok
+test setup::tests::merge_preserves_unknown_config_and_other_servers_and_updates_idempotently ... ok
+test setup::tests::merge_refuses_invalid_or_mismatched_shapes_without_touching_the_file ... ok
+test setup::tests::permissions_parse_read_only_and_explicit_subsets_in_canonical_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests\cli_and_mcp.rs (target\debug\build\vein-cli/da7fe5000d1f8250\out\cli_and_mcp-da7fe5000d1f8250.exe)
+
+running 8 tests
+test cli_workflow_covers_config_note_operations_graph_doctor_and_exit_codes ... ok
+test stdio_create_and_modify_without_delete_permission_deny_delete_tools ... ok
+test stdio_mcp_external_edit_invalidates_trust_and_retrust_restores_default_search ... ok
+test stdio_mcp_full_session_works_without_desktop_app_and_stdout_is_pure_jsonrpc ... ok
+test stdio_mcp_read_only_mode_and_malformed_input_are_handled_cleanly ... ok
+test stdio_mcp_search_refresh_reconciles_external_edits_and_rejects_invalid_type ... ok
+test stdio_permission_combinations_are_independent ... ok
+test two_cli_processes_conflict_on_the_same_expected_revision ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.71s
+
+     Running tests\cli_commands.rs (target\debug\build\vein-cli/235e85634001b77f\out\cli_commands-235e85634001b77f.exe)
+
+running 3 tests
+test folders_list_create_delete_limits_and_error_codes ... ok
+test index_refresh_and_search_refresh_reconcile_external_edits ... ok
+test list_filters_archived_scope_limits_and_output_formats ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.92s
+
+     Running tests\cli_secret_backup.rs (target\debug\build\vein-cli/2ef44261f6942d0f\out\cli_secret_backup-2ef44261f6942d0f.exe)
+
+running 2 tests
+test secret_export_and_import_round_trip_without_leaking_credentials ... ok
+test secret_import_restores_into_a_fresh_config_directory ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.86s
+
+     Running tests\cli_setup.rs (target\debug\build\vein-cli/1a2d8dc3bfb622df\out\cli_setup-1a2d8dc3bfb622df.exe)
+
+running 8 tests
+test cli_version_matches_package_or_injected_release_version ... ok
+test help_lists_setup_list_folders_and_backup_commands ... ok
+test setup_codex_write_is_refused_but_print_emits_a_toml_snippet ... ok
+test setup_generated_config_launches_stdio_mcp_with_explicit_permissions ... ok
+test setup_merges_preserves_unknown_and_is_idempotent_with_private_backup ... ok
+test setup_print_emits_generic_json_writes_nothing_and_works_non_interactively ... ok
+test setup_refuses_corrupt_or_mismatched_config_and_leaves_vault_unchanged ... ok
+test setup_vscode_and_claude_code_write_their_documented_shapes ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.18s
+
+     Running tests\crash_recovery.rs (target\debug\build\vein-cli/205987c7dec3d0f0\out\crash_recovery-205987c7dec3d0f0.exe)
+
+running 7 tests
+test crash_after_replace_commits_new_source_and_reconciles_stale_index ... ok
+test crash_during_delete_recovers_from_pending_and_after_unlink_states ... ok
+test crash_during_index_generation_switch_and_incremental_commit_recovers ... ok
+test crash_during_markdown_atomic_write_preserves_last_committed_source_and_cleans_orphans ... ok
+test crash_during_move_is_idempotent_on_retry_and_leaves_stale_links_for_doctor ... ok
+test lease_invalidation_double_failure_returns_warning_and_old_token_still_recoverable ... ok
+test simulated_lost_replace_after_power_loss_reconciles_index_back_to_source ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.77s
+
+     Running tests\qa_security.rs (target\debug\build\vein-cli/dff56d550f1573a3\out\qa_security-dff56d550f1573a3.exe)
+
+running 5 tests
+test cli_secret_kinds_never_leak_to_markdown_index_commands_or_errors ... ok
+test stdio_mcp_agent_flow_never_leaks_and_denies_without_encrypt ... ok
+test stdio_mcp_basic_auth_preencoded_secret_login_redacts_reflection ... ok
+test stdio_mcp_basic_auth_username_password_login_redacts_reflection ... ok
+test stdio_mcp_pem_and_header_injection_errors_do_not_leak ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.34s
+
+     Running tests\secret_cli.rs (target\debug\build\vein-cli/a7792feeee15cc85\out\secret_cli-a7792feeee15cc85.exe)
+
+running 3 tests
+test cli_accepts_legacy_label_alias_for_display_text ... ok
+test cli_encrypts_into_inline_markdown_and_keeps_keys_out_of_vault ... ok
+test cli_rejects_multiline_display_without_writing_and_allows_empty_display ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.53s
+
+     Running unittests src\lib.rs (target\debug\build\vein-core/a048974b677fe402\out\vein_core-a048974b677fe402.exe)
+
+running 35 tests
+test browse::tests::default_view_hides_untrusted_expired_inactive_but_review_view_shows_them ... ok
+test browse::tests::filters_by_tags_kind_status_freshness_and_sorts ... ok
+test browse::tests::list_and_search_use_real_core_services ... ok
+test browse::tests::review_view_collects_all_doctor_categories_from_real_vault ... ok
+test browse::tests::search_notes_preserves_read_by_path_warning_semantics ... ok
+test browse::tests::search_notes_projects_active_lease_summary_without_rereading_notes ... ok
+test config::tests::encrypt_permission_defaults_off_for_old_configs_and_serializes_last ... ok
+test config::tests::independent_permissions_roundtrip_for_every_combination ... ok
+test config::tests::legacy_stdio_modes_migrate_to_explicit_permissions_without_widening ... ok
+test config::tests::loading_normalizes_stale_stdio_delete_permission_without_bricking_the_vault ... ok
+test config::tests::read_write_with_allow_delete_survives_load_and_save ... ok
+test diagnostics::tests::debug_diagnostics_are_opt_in_structured_and_do_not_log_secret_text ... ok
+test folders::tests::explicit_folder_wins_and_legacy_tags_remain_supported ... ok
+test folders::tests::folders_result_keeps_legacy_shape_when_there_are_no_warnings ... ok
+test folders::tests::folders_result_lists_standard_folders_and_non_archived_counts ... ok
+test folders::tests::normalize_folder_name_trims_and_rejects_unsafe_names ... ok
+test folders::tests::persisted_folders_are_parsed_sanitized_and_merged_as_empty_custom_folders ... ok
+test id_cache::tests::added_duplicate_ids_are_surfaced_and_removed_duplicates_expire ... ok
+test id_cache::tests::external_rename_and_delete_are_reflected ... ok
+test id_cache::tests::stale_cached_candidate_is_verified_against_the_file ... ok
+test id_cache::tests::unchanged_refresh_reuses_snapshot_and_changed_refresh_rebuilds ... ok
+test lock::tests::process_gate_wakes_waiters_in_fifo_order ... ok
+test lock::tests::timed_out_waiter_does_not_block_the_next_in_line ... ok
+test secret::block::tests::extracts_inline_and_legacy_blocks_in_order ... ok
+test secret::block::tests::inline_code_spans_are_ignored_and_preserved ... ok
+test secret::block::tests::inline_display_escapes_roundtrip_and_mask_to_visible_text ... ok
+test secret::block::tests::invalid_inline_payloads_are_hidden_and_valid_neighbors_survive ... ok
+test secret::block::tests::legacy_fence_render_extract_and_mask_still_work ... ok
+test secret::block::tests::masking_ignores_other_fences_and_masks_unclosed_secret_fence ... ok
+test secret::block::tests::multiline_and_multi_backtick_code_spans_are_ignored ... ok
+test secret::block::tests::render_inline_secret_defensively_folds_line_breaks_and_controls ... ok
+test secret::block::tests::replace_inline_secret_preserves_display_and_rejects_ambiguous_or_missing_ids ... ok
+test secret::block::tests::replace_legacy_fence_is_supported ... ok
+test secret::block::tests::secret_block_input_accepts_object_inline_field_and_link_target ... ok
+test secret::keystore::tests::prune_holds_vault_lock_across_scan_and_delete_blocking_new_references ... ok
+
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.56s
+
+     Running tests\folders.rs (target\debug\build\vein-core/eb140b9434ca83d8\out\folders-eb140b9434ca83d8.exe)
+
+running 11 tests
+test archived_notes_do_not_keep_or_count_custom_folders ... ok
+test corrupt_persisted_file_degrades_listing_with_a_warning_and_strict_calls_refuse_to_overwrite ... ok
+test created_empty_folder_persists_without_a_disk_directory_and_survives_reopen ... ok
+test creating_folder_validates_names_and_rejects_duplicates_before_writing ... ok
+test deleting_persisted_folder_only_removes_the_record_and_leaves_notes_untouched ... ok
+test empty_vault_lists_only_builtin_folders ... ok
+test explicit_folder_is_trimmed_stored_read_and_listed ... ok
+test hand_edited_invalid_folder_values_are_ignored_on_read_and_listing ... ok
+test hand_edited_persisted_file_skips_invalid_and_duplicate_entries ... ok
+test invalid_folder_names_are_rejected_without_writing ... ok
+test legacy_tags_still_select_folders_when_folder_is_absent ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.43s
+
+     Running tests\frontmatter_format.rs (target\debug\build\vein-core/0d59036fac2a0364\out\frontmatter_format-0d59036fac2a0364.exe)
+
+running 12 tests
+test broken_yaml_still_recognizes_a_future_schema_as_unsupported ... ok
+test broken_yaml_still_recognizes_a_non_integer_schema_as_invalid ... ok
+test broken_yaml_with_schema_one_remains_a_plain_yaml_failure ... ok
+test broken_yaml_without_a_top_level_schema_is_missing_but_remains_adoptable ... ok
+test extra_schema_cannot_override_the_supported_metadata_schema ... ok
+test future_schema_is_unmanaged_with_a_recognizable_code_before_v1_field_parsing ... ok
+test invalid_schema_types_and_zero_are_rejected_as_unmanaged ... ok
+test missing_schema_is_unmanaged_instead_of_being_read_as_v1 ... ok
+test new_notes_write_schema_as_the_integer_one ... ok
+test raw_schema_scan_ignores_inline_comments_but_not_quoted_hashes ... ok
+test schema_one_roundtrip_preserves_unknown_fields_crlf_and_body ... ok
+test serializer_refuses_hand_constructed_non_current_schemas ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\incremental_index.rs (target\debug\build\vein-core/b4b64f4f0f097dba\out\incremental_index-b4b64f4f0f097dba.exe)
+
+running 4 tests
+test cross_process_search_compensates_deferred_write_and_idempotency_replays ... ok
+test external_edit_needs_refresh_and_same_size_same_mtime_needs_strict_hash ... ok
+test service_writes_apply_only_changed_paths_and_search_graph_agree ... ok
+test stale_pending_record_is_not_applied_and_does_not_corrupt_index ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.37s
+
+     Running tests\links_graph.rs (target\debug\build\vein-core/6b1b9f49665a8fde\out\links_graph-6b1b9f49665a8fde.exe)
+
+running 11 tests
+test extract_links_skips_code_and_tracks_exact_target_spans ... ok
+test graph_re_resolves_when_targets_are_added_changed_or_removed ... ok
+test graph_resolves_all_link_kinds_and_reports_each_failure ... ok
+test identity_bound_wikilinks_follow_the_ulid_not_the_title_or_path ... ok
+test identity_bound_wikilinks_refuse_duplicate_ids_and_never_fall_back_to_a_title ... ok
+test identity_links_choose_the_right_note_among_duplicate_titles ... ok
+test invalid_ulids_never_alias_onto_the_zero_ulid ... ok
+test legacy_targets_with_slashes_still_match_titles_and_aliases ... ok
+test move_keeps_identity_bound_links_verbatim_and_rewrites_legacy_links ... ok
+test move_replacements_rewrite_inbound_links_and_preserve_anchors_aliases_and_code ... ok
+test wikilink_replacement_forms_and_replacement_validation ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests\markdown_and_model.rs (target\debug\build\vein-core/db2b6f5d0d36fc64\out\markdown_and_model-db2b6f5d0d36fc64.exe)
+
+running 7 tests
+test freshness_boundaries_and_priority_are_exact ... ok
+test frontmatter_parser_handles_bom_and_rejects_bad_documents_as_unmanaged ... ok
+test frontmatter_roundtrip_preserves_unknown_fields_body_and_crlf ... ok
+test patch_and_input_defaults_deserialize_as_documented ... ok
+test today_uses_the_configured_iana_timezone_at_utc_day_boundaries ... ok
+test trust_digest_binding_and_review_policies ... ok
+test yaml_frontmatter_detection_requires_a_mapping_block ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+     Running tests\move_delete_lease.rs (target\debug\build\vein-core/4baa3b4c4f3ceb96\out\move_delete_lease-4baa3b4c4f3ceb96.exe)
+
+running 11 tests
+test delete_honors_task_leases_but_human_delete_can_invalidate_them ... ok
+test direct_delete_is_durable_idempotent_and_never_creates_trash_or_recovery ... ok
+test doctor_reports_relative_attachments_invalidated_by_move_and_ignores_non_local_refs ... ok
+test human_write_uses_fail_closed_revocation_marker_when_lease_file_is_locked ... ok
+test identity_bound_backlinks_survive_retitle_and_move_without_rewriting_the_source ... ok
+test lease_lifecycle_ttl_fencing_takeover_and_human_writes_are_enforced ... ok
+test move_rewrites_inbound_links_preserves_target_bytes_and_reports_failures_via_doctor ... ok
+test partial_backlink_failure_is_reported_without_rolling_back_the_move ... ok
+test pending_delete_recovery_rechecks_lease_and_callers_revision ... ok
+test retitle_does_not_add_an_alias_that_is_already_claimed_elsewhere ... ok
+test retitle_preserves_legacy_title_links_as_aliases_and_move_still_rewrites_them ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.09s
+
+     Running tests\origin_trust.rs (target\debug\build\vein-core/6c741e222bdab45f\out\origin_trust-6c741e222bdab45f.exe)
+
+running 5 tests
+test ai_created_notes_default_untrusted_and_ai_promotion_still_requires_basis ... ok
+test ai_writer_cannot_claim_human_origin_and_adoption_is_imported ... ok
+test human_created_notes_are_trusted_by_origin_and_keep_trust_across_edits ... ok
+test imported_and_scanned_notes_default_untrusted_and_promote_without_text_then_invalidate_on_body_edit ... ok
+test legacy_notes_without_origin_keep_conservative_digest_bound_trust ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.20s
+
+     Running tests\search_cache.rs (target\debug\build\vein-core/c6497881a9ef7c74\out\search_cache-c6497881a9ef7c74.exe)
+
+running 10 tests
+test busy_index_returns_committed_snapshot_with_warning_instead_of_queueing ... ok
+test cache_deletion_and_corruption_rebuild_without_touching_markdown ... ok
+test capped_search_matches_full_ranking_for_every_limit ... ok
+test chinese_code_and_untrusted_syntax_queries_are_safe_and_searchable ... ok
+test concurrent_writers_with_the_same_revision_allow_exactly_one_update ... ok
+test early_stop_bounds_index_drift_warnings_to_examined_candidates ... ok
+test external_edits_duplicate_ids_unmanaged_files_and_strict_hash_checks ... ok
+test index_update_failure_commits_markdown_and_recovers_on_next_reconcile ... ok
+test metadata_only_update_keeps_graph_cache_and_title_change_rebuilds_it ... ok
+test omitted_counts_are_computed_per_dimension_with_other_filters_preserved ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.27s
+
+     Running tests\secrets.rs (target\debug\build\vein-core/7fd83126dd637f1d\out\secrets-7fd83126dd637f1d.exe)
+
+running 14 tests
+test backup_export_import_roundtrip_and_rejections_leave_old_keystore_unchanged ... ok
+test backup_passphrase_requires_twelve_unicode_characters ... ok
+test editing_a_policy_flag_in_the_keystore_json_is_still_detected ... ok
+test inline_secret_roundtrips_escaped_display_and_empty_display_stores_safely ... ok
+test keystore_is_generated_outside_vault_and_roundtrips_ciphertext_only ... ok
+test prune_empty_ids_is_noop_without_lock_or_keystore ... ok
+test prune_rejects_corrupt_keystore_without_modifying_files ... ok
+test prune_removes_only_unreferenced_requested_ids_across_inline_and_legacy_fences ... ok
+test prune_without_keystore_returns_only_unreferenced_ids_and_never_creates_one ... ok
+test request_url_validation_has_no_whitelist_but_keeps_scheme_and_structure_guards ... ok
+test rotating_master_key_rewraps_data_keys_without_rewriting_markdown ... ok
+test search_index_projection_excludes_inline_and_legacy_secret_ciphertext ... ok
+test tampered_ciphertext_or_keystore_fails_to_decrypt_or_open ... ok
+test update_secret_reencrypts_with_new_nonce_and_existing_data_key ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.49s
+
+     Running tests\service_notes.rs (target\debug\build\vein-core/a637868eaacbe1a4\out\service_notes-a637868eaacbe1a4.exe)
+
+running 8 tests
+test create_idempotency_slug_collisions_and_path_validation ... ok
+test new_notes_are_unverified_and_untrusted_then_trust_review_and_body_edits_interact ... ok
+test read_by_id_is_not_blocked_by_the_vault_write_lock ... ok
+test review_policy_and_expiry_verify_rules_are_enforced ... ok
+test superseded_replacement_validation_inactive_views_and_archive_are_not_delete ... ok
+test unmanaged_files_can_be_adopted_in_place_without_losing_original_text_then_reviewed ... ok
+test update_checks_revision_preserves_unknown_fields_and_crlf_and_appends_at_block_boundary ... ok
+test write_commits_while_index_lock_is_held_and_defers_only_the_cache ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.89s
+
+     Running tests\storage_and_lock.rs (target\debug\build\vein-core/c9ca94b1dd350aad\out\storage_and_lock-c9ca94b1dd350aad.exe)
+
+running 10 tests
+test atomic_move_does_not_overwrite_and_durable_delete_removes ... ok
+test atomic_replace_creates_replaces_and_leaves_no_temp_files ... ok
+test atomic_replace_tolerates_a_reader_holding_the_target_open ... ok
+test child_lock_holder ... ok
+test lock_contention_across_processes_returns_busy_then_recovers ... ok
+test lock_times_out_for_a_second_thread_in_the_same_process ... ok
+test note_creation_and_reading_reject_linked_vault_directories ... ok
+test note_paths_are_portable_and_confined_to_the_vault ... ok
+test try_acquire_index_is_nonblocking_and_never_steals_the_lock ... ok
+test vault_lock_and_index_lock_are_independent ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.56s
+
+     Running unittests src\lib.rs (target\debug\build\vein-desktop/98eae01ce6676082\out\vein_desktop-98eae01ce6676082.exe)
+
+running 100 tests
+test args::tests::defaults_to_env_vault_then_current_dir ... ok
+test args::tests::desktop_default_vault_requires_no_explicit_flag_or_env ... ok
+test args::tests::help_and_errors ... ok
+test args::tests::parses_all_flags_in_both_forms ... ok
+test desktop_backend::tests::runtime_notification_keeps_its_own_patrol_run_snapshot ... ok
+test desktop_backend::tests::runtime_patrol_targets_use_secondary_detail_prefix ... ok
+test desktop_backend::tests::secret_backup_roundtrip_validates_before_replacing_the_keystore ... ok
+test desktop_backend::tests::secret_key_status_initializes_and_rotation_rewraps_without_losing_blocks ... ok
+test desktop_backend::tests::secret_prune_keeps_referenced_inline_and_fenced_blocks_and_removes_orphans ... ok
+test desktop_backend::tests::secret_prune_refuses_corrupt_keystore_and_leaves_it_untouched ... ok
+test desktop_backend::tests::secret_prune_waits_for_a_held_vault_lock_and_respects_a_new_reference ... ok
+test desktop_backend::tests::secret_prune_without_a_keystore_returns_cleared_ids_without_creating_one ... ok
+test desktop_backend::tests::secret_update_and_remove_keep_the_keystore_in_sync ... ok
+test diff::tests::diff_reports_changed_lines ... ok
+test diff::tests::identical_texts_have_no_changes ... ok
+test editor::tests::block_edits_survive_switch_to_source_and_back ... ok
+test editor::tests::dirty_tracking_and_revert ... ok
+test editor::tests::mark_saved_resets_block_edit_flags ... ok
+test editor::tests::mode_from_setting_defaults_to_wysiwyg ... ok
+test editor::tests::mode_switching_preserves_content_and_roundtrips ... ok
+test embed::tests::detects_embed_cycles_and_depth_limits ... ok
+test embed::tests::expands_whole_note_block_and_heading ... ok
+test embed::tests::heading_extraction_matches_core_rules ... ok
+test embed::tests::missing_and_ambiguous_targets_are_reported ... ok
+test embed::tests::parses_embed_targets ... ok
+test graph::tests::graph_filter_from_settings_parses_ui_settings_fields ... ok
+test graph::tests::graph_view_filters_isolated_broken_and_tags ... ok
+test graph::tests::layout_preferences_and_positions ... ok
+test graph::tests::neighborhood_shows_focus_and_direct_neighbors_only ... ok
+test markdown_blocks::tests::block_id_extraction_handles_trailing_and_standalone_ids ... ok
+test markdown_blocks::tests::classifies_block_kinds ... ok
+test markdown_blocks::tests::code_fence_and_quote_edits_serialize ... ok
+test markdown_blocks::tests::code_fence_info_conflicts_switch_fence_character_and_stay_parseable ... ok
+test markdown_blocks::tests::crlf_edited_block_uses_crlf_newlines ... ok
+test markdown_blocks::tests::edit_single_heading_then_reparse_stays_stable ... ok
+test markdown_blocks::tests::edited_code_fence_with_conflicting_info_and_embedded_fences_roundtrips_crlf ... ok
+test markdown_blocks::tests::edited_code_fence_with_embedded_triple_and_quad_fences_is_not_split ... ok
+test markdown_blocks::tests::four_backtick_fence_keeps_length_when_triple_runs_are_inside ... ok
+test markdown_blocks::tests::inline_links_and_embeds_tokenize ... ok
+test markdown_blocks::tests::raw_html_is_never_executed_and_plain_text_keeps_it_literal ... ok
+test markdown_blocks::tests::raw_roundtrip_preserves_every_byte_for_mixed_markdown ... ok
+test markdown_blocks::tests::revert_block_restores_original_text ... ok
+test markdown_blocks::tests::table_parse_and_serialize_preserves_alignment ... ok
+test markdown_blocks::tests::task_toggle_serializes_canonical_markers ... ok
+test markdown_blocks::tests::untouched_blocks_keep_raw_and_edited_block_is_reserialized ... ok
+test metadata_form::tests::ai_verification_and_ai_trust_are_never_labelled_human ... ok
+test metadata_form::tests::build_update_only_includes_changed_fields ... ok
+test metadata_form::tests::lease_banner_mentions_ai_and_expiry ... ok
+test metadata_form::tests::list_fields_normalize_and_dates_validate ... ok
+test metadata_form::tests::trust_input_allows_one_click_promotion_without_basis ... ok
+test metadata_form::tests::verify_form_validation_and_patches ... ok
+test runtime_glue::tests::background_form_roundtrips_schedules_and_rejects_invalid_values ... ok
+test runtime_glue::tests::endpoint_forms_replace_only_their_own_section ... ok
+test runtime_glue::tests::http_form_debug_redacts_bearer_token ... ok
+test runtime_glue::tests::http_form_uses_independent_permissions_and_rejects_bad_ports ... ok
+test runtime_glue::tests::http_status_text_covers_stopped_running_and_error ... ok
+test runtime_glue::tests::https_form_uses_independent_permissions_and_roundtrips_tls_fields ... ok
+test runtime_glue::tests::settings_update_applies_and_rolls_back_on_failure ... ok
+test runtime_glue::tests::stdio_snippet_uses_command_vein_and_absolute_vault ... ok
+test runtime_glue::tests::ui_settings_roundtrip_and_export_writes_safe_html_into_exports ... ok
+test security::tests::export_filename_is_sanitized_and_bounded ... ok
+test security::tests::external_target_detection ... ok
+test security::tests::external_url_validation_only_allows_http_and_https ... ok
+test session::tests::archive_move_and_delete_flow ... ok
+test session::tests::body_and_metadata_save_together_and_verification_records_human ... ok
+test session::tests::clean_external_change_auto_reloads_while_dirty_change_keeps_buffer ... ok
+test session::tests::delete_conflict_does_not_delete_disk_version ... ok
+test session::tests::external_move_keeps_revision_and_session_follows_the_new_path ... ok
+test session::tests::invalid_metadata_draft_date_blocks_copy_and_keeps_conflict_and_draft ... ok
+test session::tests::keep_mine_as_copy_creates_new_note_and_leaves_original_intact ... ok
+test session::tests::keep_mine_as_copy_preserves_body_and_metadata_draft_together ... ok
+test session::tests::keep_mine_as_copy_uses_latest_edits_made_after_the_conflict_was_shown ... ok
+test session::tests::keep_mine_as_copy_uses_metadata_only_draft_and_local_body ... ok
+test session::tests::lease_is_visible_and_human_save_or_takeover_invalidates_it ... ok
+test session::tests::metadata_save_sends_only_changed_fields_and_preserves_body ... ok
+test session::tests::same_revision_refresh_updates_all_derived_fields_without_touching_dirty_buffer ... ok
+test session::tests::save_conflict_is_never_silent_and_reload_choice_discards_local ... ok
+test session::tests::saved_copy_reload_failure_is_reported_and_conflict_is_kept ... ok
+test session::tests::saved_copy_reports_incomplete_metadata_when_draft_superseded_by_is_invalid ... ok
+test session::tests::verifying_an_expired_note_requires_new_expiry_or_clear ... ok
+test tests::hidden_autostart_stays_in_tray_unless_a_launch_requested_it ... ok
+test tests::normal_launch_always_shows_the_window_after_setup ... ok
+test updater::tests::auto_update_setting_and_verified_pending_state_persist ... ok
+test updater::tests::cancelling_download_cleans_partial_file_and_returns_to_available ... ok
+test updater::tests::check_download_and_sha256_verification_run_end_to_end ... ok
+test updater::tests::check_failure_is_reported_and_older_previews_are_never_offered ... ok
+test updater::tests::checksum_manifest_requires_matching_entry_and_valid_hash ... ok
+test updater::tests::checksum_mismatch_is_reported_and_leaves_no_installer ... ok
+test updater::tests::extracts_notes_from_what_changed_section_and_formats_date ... ok
+test updater::tests::live_github_preview_check_and_verified_download ... ignored, requires network access to GitHub Releases
+test updater::tests::pending_installer_is_discarded_once_current_version_catches_up ... ok
+test updater::tests::release_info_requires_current_platform_asset_and_official_urls ... ok
+test updater::tests::selects_highest_preview_release_and_ignores_drafts_and_stable ... ok
+test updater::tests::semver_orders_preview_numbers_and_stable_releases ... ok
+test vault_location::tests::absolute_input_rejects_relative_and_empty ... ok
+test vault_location::tests::copy_tree_copies_notes_attachments_config_and_skips_locks ... ok
+test vault_location::tests::copy_tree_refuses_non_empty_and_nested_targets ... ok
+test vault_location::tests::failed_copy_removes_partial_target_and_leaves_source ... FAILED
+test vault_location::tests::probes_new_empty_existing_and_non_empty ... ok
+test vault_location::tests::saved_location_roundtrips_and_display_path_has_no_verbatim_prefix ... ok
+
+failures:
+
+---- vault_location::tests::failed_copy_removes_partial_target_and_leaves_source stdout ----
+
+thread 'vault_location::tests::failed_copy_removes_partial_target_and_leaves_source' (35172) panicked at crates\vein-desktop\src-tauri\src\vault_location.rs:498:88:
+called `Result::unwrap()` on an `Err` value: Os { code: 1314, kind: Uncategorized, message: "客户端没有所需的特权。" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    vault_location::tests::failed_copy_removes_partial_target_and_leaves_source
+
+test result: FAILED. 98 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 8.76s
+
+error: test failed, to rerun pass `-p vein-desktop --lib`
+

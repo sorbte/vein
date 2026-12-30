@@ -1,0 +1,11 @@
+[qa-evidence] command: cargo test -p vein-cli --test qa_security -- --test-threads=1
+[qa-evidence] exit_code: 0
+[qa-evidence] note: faithful excerpt of cargo output (compile lines with local build paths removed)
+     Running tests\qa_security.rs (target\debug\build\vein-cli/9dedb8fe863829e9\out\qa_security-9dedb8fe863829e9.exe)
+running 5 tests
+test cli_secret_kinds_never_leak_to_markdown_index_commands_or_errors ... ok
+test stdio_mcp_agent_flow_never_leaks_and_denies_without_encrypt ... ok
+test stdio_mcp_basic_auth_preencoded_secret_login_redacts_reflection ... ok
+test stdio_mcp_basic_auth_username_password_login_redacts_reflection ... ok
+test stdio_mcp_pem_and_header_injection_errors_do_not_leak ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.33s

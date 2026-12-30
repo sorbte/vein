@@ -1,0 +1,14 @@
+[qa-evidence] command: cargo test -p vein-runtime --test http_hosting -- --test-threads=1
+[qa-evidence] exit_code: 0
+[qa-evidence] note: faithful excerpt of cargo output (compile lines with local build paths removed)
+     Running tests\http_hosting.rs (target\debug\build\vein-runtime/3d6b3dc505cfaa00\out\http_hosting-3d6b3dc505cfaa00.exe)
+running 8 tests
+test bad_tls_files_fail_without_leaking_token_or_leaving_listener ... ok
+test failed_restart_rolls_back_to_previous_running_server_and_settings ... ok
+test failed_start_when_previously_disabled_keeps_old_settings_and_reports_error ... ok
+test http_and_https_run_independently_with_own_tokens_modes_and_auto_self_signed_tls ... ok
+test http_delete_permission_is_independent_and_toggles_by_restarting_the_endpoint ... ok
+test http_permissions_are_independent_for_every_capability_combination ... ok
+test http_serves_readonly_then_create_only_then_write_then_releases_port_on_disable_and_shutdown ... ok
+test https_start_failure_stops_already_started_http_and_rolls_back ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.59s

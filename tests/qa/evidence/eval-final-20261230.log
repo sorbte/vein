@@ -1,0 +1,32 @@
+# date_utc=2026-12-30T19:11:01Z
+# command=node scripts/eval-retrieval.mjs --bin target/release/vein.exe --run-name final-20261230 --compare-baseline tests/retrieval-eval/results/baseline-summary.json
+# note=final release CLI evaluation against frozen 50-question corpus; baseline comparison is reference only, not a gate; absolute repository prefix stripped from output paths; binary is preview 0.2.0-preview.12 built from working tree on 54df01d-dirty
+# transcript begins
+Vein binary: vein.exe
+Version: vein 0.2.0-preview.12; sha256: aca8a6d0ecff1f21f5d72df4cce22c10abdd323d6a2ad0ce98e5d5800886a7ef
+search --json flag: supported=false; create --json flag: supported=false
+Labels: 50 questions, sha256 e4401ebcd829277656e877b2dea98633fdcc840ecf856fd15bd67bb41a25a470 (frozen 2026-12-30T16:26:53.991Z)
+Imported 37 notes into temporary vault; verifying default-trust search visibility...
+Visibility checks passed: 37/37
+
+Wrote tests\retrieval-eval\results\final-20261230-questions.csv
+Wrote tests\retrieval-eval\results\final-20261230-summary.json
+
+Retrieval metrics (acceptable targets; primary variants also recorded in summary):
+category                  n     Top1    Hit@3      MRR
+rag_retrieval             8   1.0000   1.0000   1.0000
+crypto_tls_keys           7   0.8571   1.0000   0.9286
+auth_access               5   1.0000   1.0000   1.0000
+backup_recovery           4   0.7500   0.7500   0.7500
+cache_index_db            8   1.0000   1.0000   1.0000
+agent_security            6   0.8333   1.0000   0.9167
+project_vein             12   1.0000   1.0000   1.0000
+OVERALL                  50   0.9400   0.9800   0.9600
+Counts: Top1 47/50, Hit@3 49/50, MRR 0.9600 (sum 48/50); primary target only: Top1 47/50, Hit@3 49/50, MRR 0.9600.
+
+Baseline comparison (reference only, no threshold): labels identical=true; improved=0, regressed=0, unchanged=50, missing=0.
+Aggregate delta: Top1 +0, Hit@3 +0, MRR +0.
+Comparison details: see comparison_to_baseline in the summary JSON.
+
+Exit code is 0: evaluation completed; metrics are reference values, not pass/fail gates.
+

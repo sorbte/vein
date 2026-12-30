@@ -1,0 +1,174 @@
+# date_utc=2026-12-30T19:30:13Z
+# command=cargo test -p vein-desktop --all-targets --locked -- --test-threads=1 --skip failed_copy_removes_partial_target_and_leaves_source
+# note=final desktop crate run after review fix; pre-existing Windows symlink privilege test filtered (OS 1314, environment), not claimed passed; compilation path parentheses removed
+# transcript begins
+   Compiling vein-core v0.1.0
+   Compiling vein-mcp v0.1.0
+   Compiling vein-runtime v0.1.0
+   Compiling vein-desktop v0.1.0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 00s
+     Running unittests src\lib.rs (target\debug\build\vein-desktop/278cee44be8606cd\out\vein_desktop-278cee44be8606cd.exe)
+
+running 99 tests
+test args::tests::defaults_to_env_vault_then_current_dir ... ok
+test args::tests::desktop_default_vault_requires_no_explicit_flag_or_env ... ok
+test args::tests::help_and_errors ... ok
+test args::tests::parses_all_flags_in_both_forms ... ok
+test desktop_backend::tests::runtime_notification_keeps_its_own_patrol_run_snapshot ... ok
+test desktop_backend::tests::runtime_patrol_targets_use_secondary_detail_prefix ... ok
+test desktop_backend::tests::secret_backup_roundtrip_validates_before_replacing_the_keystore ... ok
+test desktop_backend::tests::secret_key_status_initializes_and_rotation_rewraps_without_losing_blocks ... ok
+test desktop_backend::tests::secret_prune_keeps_referenced_inline_and_fenced_blocks_and_removes_orphans ... ok
+test desktop_backend::tests::secret_prune_refuses_corrupt_keystore_and_leaves_it_untouched ... ok
+test desktop_backend::tests::secret_prune_waits_for_a_held_vault_lock_and_respects_a_new_reference ... ok
+test desktop_backend::tests::secret_prune_without_a_keystore_returns_cleared_ids_without_creating_one ... ok
+test desktop_backend::tests::secret_update_and_remove_keep_the_keystore_in_sync ... ok
+test diff::tests::diff_reports_changed_lines ... ok
+test diff::tests::identical_texts_have_no_changes ... ok
+test editor::tests::block_edits_survive_switch_to_source_and_back ... ok
+test editor::tests::dirty_tracking_and_revert ... ok
+test editor::tests::mark_saved_resets_block_edit_flags ... ok
+test editor::tests::mode_from_setting_defaults_to_wysiwyg ... ok
+test editor::tests::mode_switching_preserves_content_and_roundtrips ... ok
+test embed::tests::detects_embed_cycles_and_depth_limits ... ok
+test embed::tests::expands_whole_note_block_and_heading ... ok
+test embed::tests::heading_extraction_matches_core_rules ... ok
+test embed::tests::missing_and_ambiguous_targets_are_reported ... ok
+test embed::tests::parses_embed_targets ... ok
+test graph::tests::graph_filter_from_settings_parses_ui_settings_fields ... ok
+test graph::tests::graph_view_filters_isolated_broken_and_tags ... ok
+test graph::tests::layout_preferences_and_positions ... ok
+test graph::tests::neighborhood_shows_focus_and_direct_neighbors_only ... ok
+test markdown_blocks::tests::block_id_extraction_handles_trailing_and_standalone_ids ... ok
+test markdown_blocks::tests::classifies_block_kinds ... ok
+test markdown_blocks::tests::code_fence_and_quote_edits_serialize ... ok
+test markdown_blocks::tests::code_fence_info_conflicts_switch_fence_character_and_stay_parseable ... ok
+test markdown_blocks::tests::crlf_edited_block_uses_crlf_newlines ... ok
+test markdown_blocks::tests::edit_single_heading_then_reparse_stays_stable ... ok
+test markdown_blocks::tests::edited_code_fence_with_conflicting_info_and_embedded_fences_roundtrips_crlf ... ok
+test markdown_blocks::tests::edited_code_fence_with_embedded_triple_and_quad_fences_is_not_split ... ok
+test markdown_blocks::tests::four_backtick_fence_keeps_length_when_triple_runs_are_inside ... ok
+test markdown_blocks::tests::inline_links_and_embeds_tokenize ... ok
+test markdown_blocks::tests::raw_html_is_never_executed_and_plain_text_keeps_it_literal ... ok
+test markdown_blocks::tests::raw_roundtrip_preserves_every_byte_for_mixed_markdown ... ok
+test markdown_blocks::tests::revert_block_restores_original_text ... ok
+test markdown_blocks::tests::table_parse_and_serialize_preserves_alignment ... ok
+test markdown_blocks::tests::task_toggle_serializes_canonical_markers ... ok
+test markdown_blocks::tests::untouched_blocks_keep_raw_and_edited_block_is_reserialized ... ok
+test metadata_form::tests::ai_verification_and_ai_trust_are_never_labelled_human ... ok
+test metadata_form::tests::build_update_only_includes_changed_fields ... ok
+test metadata_form::tests::lease_banner_mentions_ai_and_expiry ... ok
+test metadata_form::tests::list_fields_normalize_and_dates_validate ... ok
+test metadata_form::tests::trust_input_allows_one_click_promotion_without_basis ... ok
+test metadata_form::tests::verify_form_validation_and_patches ... ok
+test runtime_glue::tests::background_form_roundtrips_schedules_and_rejects_invalid_values ... ok
+test runtime_glue::tests::endpoint_forms_replace_only_their_own_section ... ok
+test runtime_glue::tests::http_form_debug_redacts_bearer_token ... ok
+test runtime_glue::tests::http_form_uses_independent_permissions_and_rejects_bad_ports ... ok
+test runtime_glue::tests::http_status_text_covers_stopped_running_and_error ... ok
+test runtime_glue::tests::https_form_uses_independent_permissions_and_roundtrips_tls_fields ... ok
+test runtime_glue::tests::settings_update_applies_and_rolls_back_on_failure ... ok
+test runtime_glue::tests::stdio_snippet_uses_command_vein_and_absolute_vault ... ok
+test runtime_glue::tests::ui_settings_roundtrip_and_export_writes_safe_html_into_exports ... ok
+test security::tests::export_filename_is_sanitized_and_bounded ... ok
+test security::tests::external_target_detection ... ok
+test security::tests::external_url_validation_only_allows_http_and_https ... ok
+test session::tests::archive_move_and_delete_flow ... ok
+test session::tests::body_and_metadata_save_together_and_verification_records_human ... ok
+test session::tests::clean_external_change_auto_reloads_while_dirty_change_keeps_buffer ... ok
+test session::tests::delete_conflict_does_not_delete_disk_version ... ok
+test session::tests::external_move_keeps_revision_and_session_follows_the_new_path ... ok
+test session::tests::invalid_metadata_draft_date_blocks_copy_and_keeps_conflict_and_draft ... ok
+test session::tests::keep_mine_as_copy_creates_new_note_and_leaves_original_intact ... ok
+test session::tests::keep_mine_as_copy_preserves_body_and_metadata_draft_together ... ok
+test session::tests::keep_mine_as_copy_uses_latest_edits_made_after_the_conflict_was_shown ... ok
+test session::tests::keep_mine_as_copy_uses_metadata_only_draft_and_local_body ... ok
+test session::tests::lease_is_visible_and_human_save_or_takeover_invalidates_it ... ok
+test session::tests::metadata_save_sends_only_changed_fields_and_preserves_body ... ok
+test session::tests::same_revision_refresh_updates_all_derived_fields_without_touching_dirty_buffer ... ok
+test session::tests::save_conflict_is_never_silent_and_reload_choice_discards_local ... ok
+test session::tests::saved_copy_reload_failure_is_reported_and_conflict_is_kept ... ok
+test session::tests::saved_copy_reports_incomplete_metadata_when_draft_superseded_by_is_invalid ... ok
+test session::tests::verifying_an_expired_note_requires_new_expiry_or_clear ... ok
+test tests::hidden_autostart_stays_in_tray_unless_a_launch_requested_it ... ok
+test tests::normal_launch_always_shows_the_window_after_setup ... ok
+test updater::tests::auto_update_setting_and_verified_pending_state_persist ... ok
+test updater::tests::cancelling_download_cleans_partial_file_and_returns_to_available ... ok
+test updater::tests::check_download_and_sha256_verification_run_end_to_end ... ok
+test updater::tests::check_failure_is_reported_and_older_previews_are_never_offered ... ok
+test updater::tests::checksum_manifest_requires_matching_entry_and_valid_hash ... ok
+test updater::tests::checksum_mismatch_is_reported_and_leaves_no_installer ... ok
+test updater::tests::extracts_notes_from_what_changed_section_and_formats_date ... ok
+test updater::tests::live_github_preview_check_and_verified_download ... ignored, requires network access to GitHub Releases
+test updater::tests::pending_installer_is_discarded_once_current_version_catches_up ... ok
+test updater::tests::release_info_requires_current_platform_asset_and_official_urls ... ok
+test updater::tests::selects_highest_preview_release_and_ignores_drafts_and_stable ... ok
+test updater::tests::semver_orders_preview_numbers_and_stable_releases ... ok
+test vault_location::tests::absolute_input_rejects_relative_and_empty ... ok
+test vault_location::tests::copy_tree_copies_notes_attachments_config_and_skips_locks ... ok
+test vault_location::tests::copy_tree_refuses_non_empty_and_nested_targets ... ok
+test vault_location::tests::probes_new_empty_existing_and_non_empty ... ok
+test vault_location::tests::saved_location_roundtrips_and_display_path_has_no_verbatim_prefix ... ok
+
+test result: ok. 98 passed; 0 failed; 1 ignored; 0 measured; 1 filtered out; finished in 8.68s
+
+     Running unittests src\main.rs (target\debug\build\vein-desktop/a0307985128d9573\out\vein_desktop-a0307985128d9573.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\desktop_logic.rs (target\debug\build\vein-desktop/e36d2b0d3ff896d1\out\desktop_logic-e36d2b0d3ff896d1.exe)
+
+running 6 tests
+test editor_blocks_preserve_untouched_source_raw_html_and_roundtrip_modes ... ok
+test list_search_review_and_graph_respect_trust_scope_and_preferences ... ok
+test raw_html_and_remote_images_are_literal_and_external_links_are_validated ... ok
+test session_conflict_external_change_and_copy_flows ... ok
+test session_metadata_verify_trust_lease_move_delete_with_real_vault ... ok
+test settings_http_stdio_patrol_notifications_and_export_with_runtime ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.88s
+
+     Running tests\shell_contract.rs (target\debug\build\vein-desktop/6299fd590d0e9bde\out\shell_contract-6299fd590d0e9bde.exe)
+
+running 6 tests
+test app_info_matches_shell_identity ... ok
+test egui_removed_from_the_desktop_manifest_and_workspace ... ok
+test manifest_configures_a_frameless_desktop_window ... ok
+test react_frontend_uses_design_styles_and_typed_components ... ok
+test repeated_launch_is_guarded_before_window_and_tray_setup ... ok
+test toast_feedback_uses_the_design_visible_state ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\workspace_backend.rs (target\debug\build\vein-desktop/ee2e28b923e75e87\out\workspace_backend-ee2e28b923e75e87.exe)
+
+running 17 tests
+test archived_origin_restores_deprecated_and_delete_clears_it ... ok
+test autosave_title_change_keeps_markdown_filename_in_sync ... ok
+test bootstrap_head_reader_accepts_bom_and_crlf_frontmatter_without_reading_body ... ok
+test bootstrap_is_metadata_only_and_reads_full_body_and_revision_on_demand ... ok
+test digest_bound_trust_is_provisional_at_bootstrap_and_exact_after_body_load ... ok
+test existing_initialized_empty_vault_is_not_given_a_welcome_note ... ok
+test explicit_folder_roundtrips_and_omitted_metadata_preserves_it ... ok
+test folder_commands_persist_empty_custom_folders_and_track_note_moves ... ok
+test fresh_folder_with_unmanaged_markdown_is_not_treated_as_empty_for_welcome ... ok
+test fresh_vault_bootstrap_seeds_welcome_note_once_and_never_reseeds_after_delete ... ok
+test link_graph_and_full_text_search_work_without_frontend_body_cache ... ok
+test runtime_http_endpoints_serialize_snapshot_and_persist_split_toml ... ok
+test runtime_http_patrol_index_stdio_and_config_are_real ... ok
+test save_reload_conflict_verify_trust_rename_archive_delete_are_real ... ok
+test seed_workspace_is_one_time_and_keeps_archived_notes ... ok
+test stdio_permissions_are_independent_serialized_and_migrated_fail_closed ... ok
+test trusted_seed_without_basis_is_allowed_and_save_cannot_escalate_trust ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.19s
+
+     Running unittests examples\bootstrap_bench.rs (target\debug\build\vein-desktop/1c248fb541f72bbe\out\bootstrap_bench-1c248fb541f72bbe.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+

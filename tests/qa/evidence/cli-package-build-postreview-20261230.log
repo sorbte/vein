@@ -1,0 +1,22 @@
+# date_utc=2026-12-30T19:31:33Z
+# command=node scripts/package-cli.mjs preview --output-dir target/release-artifacts --checksums
+# note=post-review final preview CLI package build; compilation path parentheses removed; archive/checksum artifacts are generated under ignored target/ and are not committed
+# transcript begins
+渠道：preview（Preview）
+版本：0.2.0-preview.12  ← release/preview.json
+平台：windows-x64（Windows x64）
+产物：target/release-artifacts/vein-cli-0.2.0-preview.12-windows-x64.zip
+[1/4] 构建 Vein CLI 0.2.0-preview.12（Windows x64）…
+   Compiling vein-cli v0.1.0
+    Finished `release` profile [optimized] target(s) in 7.76s
+Verified binary version：vein 0.2.0-preview.12
+[2/4] 整理 CLI 便携包与版本信息…
+[3/4] 压缩 CLI 渠道包…
+[4/4] 输出与可选校验和…
+
+完成：target/package/cli/preview/vein-cli-0.2.0-preview.12-windows-x64\
+归档：target/release-artifacts/vein-cli-0.2.0-preview.12-windows-x64.zip（15652194 字节，11 秒）
+归档 SHA-256：c8ff3da7aab08a8f3c8bcfed06d5b37c57f03e02736a11f7bd3678f18bc3ac84
+校验和：target/release-artifacts/vein-cli-0.2.0-preview.12-windows-x64.zip.sha256
+二进制 SHA-256：c050ec9be0b469fe7d13fc9679d5d9c252b03436804c00a06b0d041fc8c34c8e
+

@@ -1,0 +1,11 @@
+[qa-evidence] command: cargo test -p vein-runtime --test export_html -- --test-threads=1
+[qa-evidence] exit_code: 0
+[qa-evidence] note: faithful excerpt of cargo output (compile lines with local build paths removed)
+     Running tests\export_html.rs (target\debug\build\vein-runtime/7f9db535fb74c222\out\export_html-7f9db535fb74c222.exe)
+running 5 tests
+test export_allows_writing_into_vault_exports_dir_and_creates_parent ... ok
+test export_escapes_title_and_metadata_text ... ok
+test export_omits_secret_fences_instead_of_emitting_ciphertext_or_miswritten_plaintext ... ok
+test export_rejects_directories_and_unknown_ids ... ok
+test export_writes_self_contained_safe_html_with_provenance ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.11s

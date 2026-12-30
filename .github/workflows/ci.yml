@@ -90,6 +90,57 @@ jobs:
       - name: Run workspace tests
         run: cargo test --workspace --all-targets -- --test-threads=1
 
+  cli-package:
+    name: CLI lightweight package (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+          - os: ubuntu-22.04
+            platform: linux-x64
+          - os: macos-latest
+            platform: macos-universal
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install macOS universal targets
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: cli-package-${{ matrix.platform }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Build lightweight CLI package
+        run: node scripts/package-cli.mjs --output-dir target/release-artifacts --checksums
+
+      - name: Smoke test packaged CLI
+        run: node scripts/smoke-cli.mjs
+
+      - name: Upload CLI package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-package-${{ matrix.platform }}
+          path: target/release-artifacts/vein-cli-*
+          if-no-files-found: error
+          retention-days: 7
+
   frontend:
     name: Frontend (typecheck, tests, build)
     runs-on: ubuntu-latest
@@ -138,6 +189,7 @@ jobs:
           node --test src/lib/linkEditing.test.ts
           node --test src/editor/secretMarkdown.test.ts
           node --test src/lib/secretPrune.test.ts
+          node --test src/lib/lazyDesktop.test.ts
 
       - name: Frontend build
         working-directory: crates/vein-desktop

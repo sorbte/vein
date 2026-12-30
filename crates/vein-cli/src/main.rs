@@ -2,11 +2,20 @@ use std::io::{IsTerminal as _, Read as _, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
+use std::time::Instant;
+
+mod fsutil;
+mod listing;
+mod secret_backup;
+mod setup;
 
 use chrono::NaiveDate;
 use clap::{ArgAction, Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 use vein_core::config::{McpPermission, McpPermissions, McpWriteMode, ReviewPolicy};
+use vein_core::diagnostics::{
+    DiagValue, enabled as diagnostics_enabled, record as record_diagnostic,
+};
 use vein_core::doctor::run_doctor;
 use vein_core::model::{
     Actor, CreateInput, MoveInput, NoteKind, NoteOrigin, NoteStatus, Patch, TrustInput,
@@ -19,10 +28,19 @@ use vein_core::secret::{
 };
 use vein_core::{CoreError, ErrorCode, NoteService};
 
+use setup::SetupClient;
+
+/// Release packages inject the preview version at build time so `vein --version`
+/// matches the package metadata; plain source builds keep using the crate version.
+const CLI_VERSION: &str = match option_env!("VEIN_CLI_RELEASE_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 #[derive(Parser)]
 #[command(
     name = "vein",
-    version,
+    version = CLI_VERSION,
     about = "Vein personal knowledge base (CLI + stdio MCP)"
 )]
 struct Cli {
@@ -47,7 +65,7 @@ enum Command {
         #[arg(long)]
         timezone: Option<String>,
     },
-    /// Search the knowledge base (reconciles the cache first).
+    /// Search the knowledge base from the committed index; pass --refresh to reconcile external Markdown edits first.
     Search {
         query: String,
         #[arg(long, value_delimiter = ',')]
@@ -62,6 +80,9 @@ enum Command {
         include_untrusted: bool,
         #[arg(long, default_value_t = 8)]
         limit: usize,
+        /// Reconcile direct Markdown edits into the index before querying (same as `vein index refresh`).
+        #[arg(long)]
+        refresh: bool,
     },
     /// Read a note by stable id or vault-relative .md path.
     Read {
@@ -69,6 +90,33 @@ enum Command {
         id: Option<String>,
         #[arg(long)]
         path: Option<String>,
+    },
+    /// List notes with optional folder, kind, tag, status and archive filters (read-only).
+    List {
+        /// Only notes assigned to this library folder (explicit folder or legacy tag mapping, default 草稿).
+        #[arg(long)]
+        folder: Option<String>,
+        /// Filter by note kind: knowledge, project or log.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Require this tag; repeat the flag or separate with commas. All given tags must be present.
+        #[arg(long = "tag", value_delimiter = ',')]
+        tags: Vec<String>,
+        /// Filter by frontmatter status: any, active, deprecated or archived.
+        #[arg(long, default_value = "any")]
+        status: String,
+        /// Include archived notes (already implied by --status archived).
+        #[arg(long)]
+        archived: bool,
+        /// Maximum number of notes to print; 0 means no limit.
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        /// Sort order: updated (newest first), created (newest first) or title (A-Z).
+        #[arg(long, default_value = "updated")]
+        sort: String,
+        /// Print machine-readable JSON instead of the tab-separated table.
+        #[arg(long)]
+        json: bool,
     },
     /// Create a new note.
     Create {
@@ -216,6 +264,11 @@ enum Command {
         #[command(subcommand)]
         command: ConfigCommand,
     },
+    /// List, create or delete library folders (display groupings, not disk directories).
+    Folders {
+        #[command(subcommand)]
+        command: Option<FoldersCommand>,
+    },
     /// Inspect note, link, trust, lease and cache health (read-only on Markdown).
     Doctor {
         /// Strictly hash every Markdown file instead of trusting stat fast-path.
@@ -243,6 +296,21 @@ enum Command {
     Secret {
         #[command(subcommand)]
         command: SecretCommand,
+    },
+    /// Generate or safely merge a local stdio MCP client configuration and enable stdio for this vault.
+    Setup {
+        /// Target AI client: claude-desktop (default), cursor, claude-code, vscode or codex (manual TOML only).
+        #[arg(long, value_enum, default_value = "claude-desktop")]
+        client: SetupClient,
+        /// Write to this config file path instead of the client default (JSON clients only).
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+        /// Explicit stdio permissions: read-only, or a comma-separated subset of create,modify,delete,encrypt. Omit to preserve existing stdio permissions.
+        #[arg(long, value_name = "PERMISSIONS")]
+        permissions: Option<String>,
+        /// Preview the generated configuration on stdout without writing any files.
+        #[arg(long)]
+        print: bool,
     },
 }
 
@@ -289,6 +357,22 @@ enum ConfigCommand {
 }
 
 #[derive(Subcommand)]
+enum FoldersCommand {
+    /// List folders with their non-archived note counts (default when no subcommand is given).
+    List,
+    /// Persist a new empty custom library folder.
+    Create {
+        /// Folder display name (up to 60 characters; no path separators or control characters).
+        name: String,
+    },
+    /// Remove a persisted custom folder record; notes keep their assigned folder and built-in folders cannot be deleted.
+    Delete {
+        /// Custom folder name previously created with `vein folders create`.
+        name: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum SecretCommand {
     /// Initialize the per-vault keystore (system-random master key) or show its status.
     Init,
@@ -309,21 +393,81 @@ enum SecretCommand {
     },
     /// Human-only: find a secret block by id in the vault, decrypt it, and print plaintext.
     Show { id: String },
+    /// Human-only: export an encrypted .veinkey recovery backup; the passphrase is read from stdin or a hidden terminal prompt.
+    Export {
+        /// Destination file (a .veinkey suffix is conventional); existing files are not overwritten unless --force is passed.
+        output: PathBuf,
+        /// Overwrite an existing backup file at the destination.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Human-only: validate and import a .veinkey recovery backup, replacing this vault's local keystore without touching notes; the passphrase is read from stdin or a hidden terminal prompt.
+    Import {
+        /// Existing .veinkey recovery backup file to read.
+        input: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
 enum IndexCommand {
     /// Show current cache generation and document counts.
     Status,
+    /// Reconcile external Markdown edits into the committed index without a full rebuild.
+    Refresh,
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(cli) {
+    let command = cli.diag_command();
+    let started = Instant::now();
+    let result = run(cli);
+    if diagnostics_enabled() {
+        record_diagnostic(
+            "cli.command",
+            &[
+                ("command", DiagValue::Code(command)),
+                (
+                    "elapsed_ms",
+                    DiagValue::Millis(started.elapsed().as_secs_f64() * 1000.0),
+                ),
+                ("ok", DiagValue::Boolean(result.is_ok())),
+            ],
+        );
+    }
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             let _ = writeln!(std::io::stderr(), "error: {err}");
             ExitCode::from(exit_code(err.code))
+        }
+    }
+}
+
+impl Cli {
+    fn diag_command(&self) -> &'static str {
+        match &self.command {
+            Command::Init { .. } => "init",
+            Command::Search { .. } => "search",
+            Command::Read { .. } => "read",
+            Command::List { .. } => "list",
+            Command::Create { .. } => "create",
+            Command::Update { .. } => "update",
+            Command::Verify { .. } => "verify",
+            Command::Trust { .. } => "trust",
+            Command::Move { .. } => "move",
+            Command::Delete { .. } => "delete",
+            Command::Adopt { .. } => "adopt",
+            Command::Lease { .. } => "lease",
+            Command::Config { .. } => "config",
+            Command::Folders { .. } => "folders",
+            Command::Doctor { .. } => "doctor",
+            Command::Reindex => "reindex",
+            Command::Index { .. } => "index",
+            Command::Graph => "graph",
+            Command::Backlinks { .. } => "backlinks",
+            Command::Mcp => "mcp",
+            Command::Secret { .. } => "secret",
+            Command::Setup { .. } => "setup",
         }
     }
 }
@@ -375,7 +519,7 @@ fn read_secret_from_stdin() -> Result<String, CoreError> {
     Ok(text)
 }
 
-fn print_json<T: Serialize>(value: &T) -> Result<(), CoreError> {
+pub(crate) fn print_json<T: Serialize>(value: &T) -> Result<(), CoreError> {
     let text = serde_json::to_string_pretty(value)
         .map_err(|_| CoreError::internal("failed to encode result as JSON"))?;
     let mut stdout = std::io::stdout().lock();
@@ -587,6 +731,14 @@ fn run_secret(
             }
             Ok(())
         }
+        SecretCommand::Export { output, force } => {
+            let summary = secret_backup::run_export(&note, &keystore_path, &output, force)?;
+            print_json(&summary)
+        }
+        SecretCommand::Import { input } => {
+            let summary = secret_backup::run_import(&note, &keystore_path, &input)?;
+            print_json(&summary)
+        }
     }
 }
 
@@ -594,6 +746,8 @@ fn run(cli: Cli) -> Result<(), CoreError> {
     let vault = vault_path(&cli);
     let cache_override = cli.cache_dir.clone();
     let config_dir = config_dir_path(&cli)?;
+    let explicit_cache_dir = cli.cache_dir.clone();
+    let explicit_config_dir = cli.config_dir.clone();
     match cli.command {
         Command::Init { timezone } => {
             let result = NoteService::init(&vault, timezone, cache_override)?;
@@ -607,6 +761,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
             include_inactive,
             include_untrusted,
             limit,
+            refresh,
         } => {
             let note = NoteService::open_system(&vault, cache_override)?;
             let input = SearchInput {
@@ -623,6 +778,9 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                 include_untrusted,
                 limit,
             };
+            if refresh {
+                note.refresh_index()?;
+            }
             let output = note.search(&input)?;
             print_json(&output)
         }
@@ -643,6 +801,33 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                 }
             };
             print_json(&result)
+        }
+        Command::List {
+            folder,
+            kind,
+            tags,
+            status,
+            archived,
+            limit,
+            sort,
+            json,
+        } => {
+            let note = NoteService::open_system(&vault, cache_override)?;
+            let options = listing::ListOptions {
+                folder,
+                kind: match kind {
+                    Some(value) => {
+                        Some(NoteKind::from_str(&value).map_err(CoreError::invalid_input)?)
+                    }
+                    None => None,
+                },
+                tags,
+                status: listing::parse_status_filter(&status)?,
+                include_archived: archived,
+                limit,
+                sort: listing::parse_sort_key(&sort)?,
+            };
+            listing::run_list(&note, &options, json)
         }
         Command::Create {
             title,
@@ -883,6 +1068,36 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                 print_json(&config)
             }
         },
+        Command::Folders { command } => {
+            let note = NoteService::open_system(&vault, cache_override)?;
+            match command.unwrap_or(FoldersCommand::List) {
+                FoldersCommand::List => print_json(&note.folders()?),
+                FoldersCommand::Create { name } => print_json(&note.create_folder(&name)?),
+                FoldersCommand::Delete { name } => {
+                    let normalized = vein_core::folders::normalize_folder_name(&name)?
+                        .ok_or_else(|| CoreError::invalid_input("folder name must not be empty"))?;
+                    note.delete_folder(&name)?;
+                    let folders = note.folders()?;
+                    let still_present = folders
+                        .folders
+                        .iter()
+                        .find(|folder| folder.name == normalized);
+                    let mut result = serde_json::json!({
+                        "deleted": true,
+                        "name": normalized,
+                        "still_present": still_present.is_some(),
+                        "note_count": still_present.map(|folder| folder.note_count),
+                    });
+                    if let Some(folder) = still_present {
+                        result["warning"] = serde_json::Value::String(format!(
+                            "folder `{}` is still listed because {} note(s) are assigned to it; the persisted custom folder entry was removed and notes were not changed",
+                            normalized, folder.note_count
+                        ));
+                    }
+                    print_json(&result)
+                }
+            }
+        }
         Command::Doctor { check } => {
             let note = NoteService::open_system(&vault, cache_override)?;
             let report = run_doctor(&note, check)?;
@@ -892,11 +1107,24 @@ fn run(cli: Cli) -> Result<(), CoreError> {
             let note = NoteService::open_system(&vault, cache_override)?;
             print_json(&note.reindex()?)
         }
-        Command::Index {
-            command: IndexCommand::Status,
-        } => {
+        Command::Index { command } => {
             let note = NoteService::open_system(&vault, cache_override)?;
-            print_json(&note.index_status()?)
+            match command {
+                IndexCommand::Status => print_json(&note.index_status()?),
+                IndexCommand::Refresh => {
+                    let outcome = note.refresh_index()?;
+                    print_json(&serde_json::json!({
+                        "changed": outcome.changed,
+                        "rebuilt": outcome.rebuilt,
+                        "strict_hash": outcome.strict_hash,
+                        "generation": outcome.generation,
+                        "read_files": outcome.read_files,
+                        "skipped_reads": outcome.skipped_reads,
+                        "upserts": outcome.upserts,
+                        "deletes": outcome.deletes,
+                    }))
+                }
+            }
         }
         Command::Graph => {
             let note = NoteService::open_system(&vault, cache_override)?;
@@ -907,6 +1135,27 @@ fn run(cli: Cli) -> Result<(), CoreError> {
             print_json(&note.backlinks(&id, block.as_deref())?)
         }
         Command::Secret { command } => run_secret(command, &vault, cache_override, &config_dir),
+        Command::Setup {
+            client,
+            config,
+            permissions,
+            print,
+        } => {
+            let summary = setup::run_setup(setup::SetupOptions {
+                client,
+                print,
+                config: config.as_deref(),
+                permissions: permissions.as_deref(),
+                vault: &vault,
+                cache_override,
+                explicit_cache_dir: explicit_cache_dir.as_deref(),
+                explicit_config_dir: explicit_config_dir.as_deref(),
+            })?;
+            match summary {
+                Some(summary) => print_json(&summary),
+                None => Ok(()),
+            }
+        }
         Command::Mcp => {
             let note = NoteService::open_system(&vault, cache_override)?;
             if !note.config.mcp.stdio.enabled {

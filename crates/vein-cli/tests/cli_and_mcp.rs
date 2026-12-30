@@ -770,7 +770,7 @@ fn stdio_mcp_full_session_works_without_desktop_app_and_stdout_is_pure_jsonrpc()
     let ping = mcp.request("ping", json!({}));
     assert_eq!(ping["result"], json!({}));
     let list = mcp.request("tools/list", json!({}));
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 16);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 18);
 
     // 1. New note default is unverified + untrusted, so default search omits it.
     let created = mcp.call(
@@ -1202,6 +1202,18 @@ fn stdio_mcp_external_edit_invalidates_trust_and_retrust_restores_default_search
     assert!(raw.contains("original"));
     std::fs::write(&note_path, raw.replace("original", "externallychanged")).unwrap();
 
+    // Search is write/refresh driven now: external edits become visible only
+    // after an explicit refresh. The CLI refresh entry point reconciles the
+    // source change into the committed index before MCP search observes it.
+    let refreshed = env.run_json(&["index", "refresh"]);
+    assert_eq!(refreshed["changed"], true, "{refreshed}");
+    assert!(
+        refreshed["read_files"].as_u64().unwrap() >= 1,
+        "{refreshed}"
+    );
+    assert!(refreshed["upserts"].as_u64().unwrap() >= 1, "{refreshed}");
+    assert_eq!(refreshed["deletes"], 0, "{refreshed}");
+
     let hidden = mcp.call("vein_search", json!({"query": "EADDRINUSE"}));
     let hidden = expect_ok(&hidden);
     assert_eq!(hidden["results"].as_array().unwrap().len(), 0);
@@ -1268,6 +1280,111 @@ fn stdio_mcp_external_edit_invalidates_trust_and_retrust_restores_default_search
             .iter()
             .any(|warn| warn.as_str().unwrap().contains("VERIFIED BY AI"))
     );
+
+    let (status, extra_stdout, stderr) = mcp.finish();
+    assert!(status.success(), "status={status:?} stderr={stderr}");
+    assert!(extra_stdout.trim().is_empty());
+    assert!(stderr.trim().is_empty());
+}
+
+#[test]
+fn stdio_mcp_search_refresh_reconciles_external_edits_and_rejects_invalid_type() {
+    let env = CliEnv::new();
+    env.enable_stdio_with_permissions(true, true, false);
+    let created = env.run_json(&[
+        "create",
+        "MCP refresh note",
+        "--body",
+        "mcprefreshalphaone",
+        "--verified",
+        "--verification-basis",
+        "初始实测",
+    ]);
+    let id = created["id"].as_str().unwrap().to_string();
+    let note_path = env.vault.join(created["path"].as_str().unwrap());
+    let mut mcp = McpProcess::spawn(&env);
+    let init = mcp.request(
+        "initialize",
+        json!({
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": { "name": "mcp-refresh-e2e", "version": "0.1" }
+        }),
+    );
+    assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+    mcp.notify("notifications/initialized", json!({}));
+
+    let found = mcp.call("vein_search", json!({"query": "mcprefreshalphaone"}));
+    let found = expect_ok(&found);
+    assert_eq!(found["results"].as_array().unwrap().len(), 1);
+    assert_eq!(found["results"][0]["id"], id);
+
+    let replace_body = |from: &str, to: &str| {
+        let raw = std::fs::read_to_string(&note_path).unwrap();
+        assert!(raw.contains(from), "note body should contain {from}");
+        std::fs::write(&note_path, raw.replace(from, to)).unwrap();
+    };
+
+    // Without refresh, search does not scan the vault and cannot match a new
+    // token introduced by a direct Markdown edit.
+    replace_body("mcprefreshalphaone", "mcprefreshbetaone");
+    let stale = mcp.call("vein_search", json!({"query": "mcprefreshbetaone"}));
+    let stale = expect_ok(&stale);
+    assert_eq!(stale["results"].as_array().unwrap().len(), 0, "{stale}");
+
+    // A non-boolean refresh value is rejected with field=refresh.
+    let invalid = mcp.call(
+        "vein_search",
+        json!({"query": "mcprefreshbetaone", "refresh": "yes"}),
+    );
+    let error = expect_error(&invalid, "INVALID_INPUT");
+    assert_eq!(error["field"], "refresh", "{error}");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("refresh must be a boolean"),
+        "{error}"
+    );
+    assert_eq!(error["retryable"], false, "{error}");
+
+    let refreshed = mcp.call(
+        "vein_search",
+        json!({"query": "mcprefreshbetaone", "refresh": true}),
+    );
+    let refreshed = expect_ok(&refreshed);
+    assert_eq!(
+        refreshed["results"].as_array().unwrap().len(),
+        1,
+        "{refreshed}"
+    );
+    assert_eq!(refreshed["results"][0]["id"], id);
+    assert_eq!(refreshed["results"][0]["trust"]["effective"], "trusted");
+
+    // Explicit refresh=false does not scan; refresh=true reconciles a second
+    // external edit in the same long-lived stdio session.
+    replace_body("mcprefreshbetaone", "mcprefreshgammaone");
+    let not_refreshed = mcp.call(
+        "vein_search",
+        json!({"query": "mcprefreshgammaone", "refresh": false}),
+    );
+    let not_refreshed = expect_ok(&not_refreshed);
+    assert_eq!(
+        not_refreshed["results"].as_array().unwrap().len(),
+        0,
+        "{not_refreshed}"
+    );
+    let refreshed_again = mcp.call(
+        "vein_search",
+        json!({"query": "mcprefreshgammaone", "refresh": true}),
+    );
+    let refreshed_again = expect_ok(&refreshed_again);
+    assert_eq!(
+        refreshed_again["results"].as_array().unwrap().len(),
+        1,
+        "{refreshed_again}"
+    );
+    assert_eq!(refreshed_again["results"][0]["id"], id);
 
     let (status, extra_stdout, stderr) = mcp.finish();
     assert!(status.success(), "status={status:?} stderr={stderr}");

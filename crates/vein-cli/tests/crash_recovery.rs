@@ -343,8 +343,18 @@ fn simulated_lost_replace_after_power_loss_reconciles_index_back_to_source() {
     // ordering without physical power loss.
     fs::write(&note_path, &old_source_bytes).unwrap();
 
-    // Source Markdown is authoritative: a fresh process reconciles the cache
-    // back to v0, including the still-valid trust metadata in those bytes.
+    // Search is write/refresh driven: a direct Markdown change is not
+    // discovered implicitly, so the fresh process must explicitly refresh the
+    // index. Source Markdown remains authoritative and the refresh reconciles
+    // the cache back to v0, including the still-valid trust metadata in those
+    // bytes.
+    let refreshed = env.run_json(&["index", "refresh"]);
+    assert_eq!(refreshed["changed"], true, "{refreshed}");
+    assert!(
+        refreshed["read_files"].as_u64().unwrap() >= 1,
+        "{refreshed}"
+    );
+    assert!(refreshed["upserts"].as_u64().unwrap() >= 1, "{refreshed}");
     let old_default = env.run_json(&["search", "ambercomet"]);
     assert_eq!(old_default["results"].as_array().unwrap().len(), 1);
     assert_eq!(old_default["results"][0]["id"], id);
@@ -507,7 +517,9 @@ fn crash_during_index_generation_switch_and_incremental_commit_recovers() {
         2,
         "rebuild crash should leave the old current plus an unreferenced generation"
     );
-    let recovered = env.run_json(&["search", "quasarplume"]);
+    // Recovery of the orphan generation is triggered by the explicit refresh
+    // entry point; an unrefreshed search reads the committed snapshot only.
+    let recovered = env.run_json(&["search", "quasarplume", "--refresh"]);
     assert_eq!(recovered["results"].as_array().unwrap().len(), 1);
     let dirs = generation_dirs(&cache_dir);
     assert_eq!(dirs, vec![original_current.trim().to_string()]);
@@ -523,7 +535,7 @@ fn crash_during_index_generation_switch_and_incremental_commit_recovers() {
     let manifest_path = generation_dir.join("manifest.json");
     let manifest_before = fs::read(&manifest_path).unwrap();
     let output = env.run_with_fault(
-        &["search", "zephyrlark", "--include-untrusted"],
+        &["search", "zephyrlark", "--include-untrusted", "--refresh"],
         Some("abort:index:after_commit_before_manifest|gen-"),
     );
     env.assert_crashed(&output, "index:after_commit_before_manifest");
@@ -533,6 +545,12 @@ fn crash_during_index_generation_switch_and_incremental_commit_recovers() {
         "manifest must still be the old one after crash between commit and manifest write"
     );
     assert_eq!(env.temp_file_count(), 0);
+    // The crashed refresh left the committed index ahead of manifest.json.
+    // A second explicit refresh finishes the idempotent upsert and repairs the
+    // manifest before the unrefreshed assertions below observe trust state.
+    let repaired = env.run_json(&["search", "zephyrlark", "--refresh"]);
+    assert_eq!(repaired["results"].as_array().unwrap().len(), 0);
+    assert_eq!(repaired["omitted_untrusted"], 1);
     let default = env.run_json(&["search", "zephyrlark"]);
     assert_eq!(default["results"].as_array().unwrap().len(), 0);
     assert_eq!(default["omitted_untrusted"], 1);

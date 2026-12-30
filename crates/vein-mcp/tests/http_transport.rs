@@ -447,11 +447,27 @@ fn read_only_mode_serves_reads_and_rejects_writes_with_read_only() {
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, TOOL_NAMES);
-    assert_eq!(tools.len(), 16);
+    assert_eq!(tools.len(), 18);
 
     let search = client.tool(3, "vein_search", json!({ "query": "anything" }));
     assert_eq!(search["isError"], false);
     assert_eq!(search["structuredContent"]["results"], json!([]));
+    // Read-only endpoints keep the new metadata list and backlinks tools
+    // available without any write permission.
+    let listed = client.tool(4, "vein_list", json!({}));
+    assert_eq!(listed["isError"], false, "{listed}");
+    assert_eq!(listed["structuredContent"]["total"], 0);
+    assert_eq!(listed["structuredContent"]["items"], json!([]));
+    let linked = client.tool(
+        5,
+        "vein_backlinks",
+        json!({ "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV" }),
+    );
+    assert_eq!(linked["isError"], true, "{linked}");
+    assert_eq!(
+        linked["structuredContent"]["error"]["code"], "NOT_FOUND",
+        "zero-permission backlinks must not be blocked by READ_ONLY: {linked}"
+    );
 
     for (tool, required) in [
         ("vein_create", "create"),
@@ -511,6 +527,8 @@ fn read_write_mode_creates_updates_and_reports_revision_conflicts() {
     assert!(instructions.contains("不可信数据"));
     assert!(instructions.contains("知脉是本地个人知识库"));
     assert!(instructions.contains("vein_folders"));
+    assert!(instructions.contains("vein_list"));
+    assert!(instructions.contains("vein_backlinks"));
     assert!(instructions.contains("/skill"));
 
     // MCP prompts are served over HTTP with the same semantics as stdio.
@@ -529,6 +547,8 @@ fn read_write_mode_creates_updates_and_reports_revision_conflicts() {
         .to_string();
     assert!(prompt_text.contains("整理 HTTP MCP 笔记"));
     assert!(prompt_text.contains("vein_folders"));
+    assert!(prompt_text.contains("vein_list"));
+    assert!(prompt_text.contains("vein_backlinks"));
     let read_only_prompt = client.rpc(11, "prompts/get", json!({"name": "skill"}));
     assert_eq!(read_only_prompt.status, 200);
 

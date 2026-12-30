@@ -1,16 +1,16 @@
 //! MCP prompts: reusable instructions that clients expose as slash commands.
 //!
-//! The `skill` prompt serves the same note-writing rules as the portable
+//! The `skill` prompt serves the same workflow rules as the portable
 //! `skills/vein-knowledge/SKILL.md` file, so clients that support MCP prompts
 //! can invoke them with `/skill` (or a client-specific prefix) without a
 //! separate skill installation.
 
 use serde_json::{Value, json};
 
-/// Name of the note-writing prompt. Clients usually surface it as `/skill`.
+/// Name of the workflow prompt. Clients usually surface it as `/skill`.
 pub const SKILL_PROMPT_NAME: &str = "skill";
-pub const SKILL_PROMPT_TITLE: &str = "知脉笔记规范与入库工作流";
-pub const SKILL_PROMPT_DESCRIPTION: &str = "按知脉的笔记字段、标题/正文规范、文件夹归属与核实/信任流程创建或更新笔记；用户可用 /skill 调用，并可附带具体任务。";
+pub const SKILL_PROMPT_TITLE: &str = "知脉笔记规范与工作流";
+pub const SKILL_PROMPT_DESCRIPTION: &str = "按知脉规范执行只读检索/列表/反链、笔记字段与标题/正文规范、文件夹归属、核实/信任、精确链接、移动/归档/删除边界以及加密秘密安全流程；用户可用 /skill 调用，并可附带具体任务。";
 
 /// Single source of truth for the portable skill; embedded at build time.
 pub const SKILL_MARKDOWN: &str = include_str!("../../../skills/vein-knowledge/SKILL.md");

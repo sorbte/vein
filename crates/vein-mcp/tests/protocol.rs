@@ -2,12 +2,16 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use chrono::NaiveDate;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use vein_core::NoteService;
 use vein_core::clock::{Clock, SystemClock};
 use vein_core::config::McpPermissions;
 use vein_core::lock::VaultLock;
+use vein_core::model::{
+    Actor, CreateInput, NoteKind, NoteOrigin, NoteStatus, UpdateInput, WriteContext,
+};
 use vein_mcp::McpAccess;
 use vein_mcp::server::handle_message as raw_handle_message;
 use vein_mcp::tools::{TOOL_NAMES, call_tool as raw_call_tool, tool_definitions};
@@ -114,6 +118,9 @@ fn initialize_negotiates_supported_versions_and_advertises_instructions() {
         assert!(instructions.contains("vein_delete"));
         assert!(instructions.contains("vein_lease"));
         assert!(instructions.contains("vein_folders"));
+        assert!(instructions.contains("vein_list"));
+        assert!(instructions.contains("vein_backlinks"));
+        assert!(instructions.contains("18 个工具"));
         assert!(instructions.contains("知脉是本地个人知识库"));
         assert!(instructions.contains("写入知脉"));
         assert!(instructions.contains("知脉无法验证对话中的同意"));
@@ -190,7 +197,7 @@ fn tools_list_exposes_the_documented_tools_with_titles_annotations_and_schemas()
     let env = setup();
     let response = request(&env.note, 1, "tools/list", json!({}));
     let tools = response["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 16);
+    assert_eq!(tools.len(), 18);
     let names: Vec<&str> = tools
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
@@ -324,6 +331,90 @@ fn tools_list_exposes_the_documented_tools_with_titles_annotations_and_schemas()
         .unwrap();
     assert!(folders["description"].as_str().unwrap().contains("文件夹"));
     assert_eq!(folders["inputSchema"]["type"], "object");
+    for name in ["vein_list", "vein_backlinks"] {
+        let tool = definitions
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("missing tool definition: {name}"));
+        assert_eq!(tool["annotations"]["readOnlyHint"], true, "{name}");
+        assert_eq!(tool["annotations"]["destructiveHint"], false, "{name}");
+        assert_eq!(tool["annotations"]["idempotentHint"], true, "{name}");
+        assert_eq!(tool["annotations"]["openWorldHint"], false, "{name}");
+        assert!(
+            tool["title"]
+                .as_str()
+                .is_some_and(|title| !title.is_empty()),
+            "{name}"
+        );
+    }
+    let list = definitions
+        .iter()
+        .find(|tool| tool["name"] == "vein_list")
+        .unwrap();
+    let list_schema = &list["inputSchema"];
+    for property in [
+        "query",
+        "folder",
+        "tags",
+        "kind",
+        "status",
+        "freshness",
+        "include_untrusted",
+        "include_expired",
+        "include_inactive",
+        "sort",
+        "limit",
+        "offset",
+    ] {
+        assert!(
+            list_schema["properties"].get(property).is_some(),
+            "vein_list schema missing {property}"
+        );
+    }
+    assert_eq!(list_schema["properties"]["limit"]["default"], 20);
+    assert_eq!(list_schema["properties"]["limit"]["minimum"], 1);
+    assert_eq!(list_schema["properties"]["limit"]["maximum"], 100);
+    assert_eq!(list_schema["properties"]["offset"]["default"], 0);
+    assert_eq!(list_schema["properties"]["sort"]["default"], "updated_desc");
+    assert_eq!(
+        list_schema["properties"]["status"]["enum"],
+        json!(["active", "deprecated", "archived"])
+    );
+    assert_eq!(
+        list_schema["properties"]["freshness"]["enum"],
+        json!(["fresh", "review_due", "unverified", "expired", "inactive"])
+    );
+    assert!(
+        list_schema.get("required").is_none()
+            || list_schema["required"] == json!([])
+            || list_schema["required"].is_null()
+    );
+    let list_description = list["description"].as_str().unwrap();
+    assert!(list_description.contains("只读"));
+    assert!(list_description.contains("不需要任何写权限"));
+    assert!(list_description.contains("不返回正文"));
+    assert!(list_description.contains("密文"));
+    assert!(list_description.contains("folder"));
+    assert!(list_description.contains("include_untrusted"));
+    assert!(list_description.contains("limit"));
+    let backlinks = definitions
+        .iter()
+        .find(|tool| tool["name"] == "vein_backlinks")
+        .unwrap();
+    let backlinks_schema = &backlinks["inputSchema"];
+    assert_eq!(backlinks_schema["required"], json!(["id"]));
+    assert!(backlinks_schema["properties"].get("id").is_some());
+    assert!(backlinks_schema["properties"].get("block").is_some());
+    assert_eq!(backlinks_schema["properties"]["limit"]["default"], 20);
+    assert_eq!(backlinks_schema["properties"]["limit"]["maximum"], 100);
+    assert_eq!(backlinks_schema["properties"]["offset"]["default"], 0);
+    let backlinks_description = backlinks["description"].as_str().unwrap();
+    assert!(backlinks_description.contains("只读"));
+    assert!(backlinks_description.contains("遮罩"));
+    assert!(backlinks_description.contains("明文"));
+    assert!(backlinks_description.contains("密文"));
+    assert!(backlinks_description.contains("NOT_FOUND"));
+    assert!(backlinks_description.contains("AMBIGUOUS_ID"));
     assert!(create["inputSchema"]["properties"].get("folder").is_some());
     assert!(update["inputSchema"]["properties"].get("folder").is_some());
     let create_description = create["description"].as_str().unwrap();
@@ -1007,6 +1098,7 @@ fn prompts_advertise_and_serve_the_skill_workflow_in_any_write_mode() {
     let prompts = list["result"]["prompts"].as_array().unwrap();
     assert_eq!(prompts.len(), 1);
     assert_eq!(prompts[0]["name"], "skill");
+    assert_eq!(prompts[0]["title"], "知脉笔记规范与工作流");
     assert!(
         prompts[0]["description"]
             .as_str()
@@ -1029,6 +1121,11 @@ fn prompts_advertise_and_serve_the_skill_workflow_in_any_write_mode() {
     assert!(text.contains("## 本次任务"));
     assert!(text.contains("## 工作流"));
     assert!(text.contains("vein_folders"));
+    assert!(text.contains("vein_list"));
+    assert!(text.contains("vein_backlinks"));
+    assert!(text.contains("READ_ONLY"));
+    assert!(text.contains("vein_secret_encrypt"));
+    assert!(text.contains("vein_secret_reveal"));
     assert!(text.contains("一级标题"));
     // The YAML frontmatter that configures client-side skill discovery is not
     // part of the prompt body.
@@ -2212,4 +2309,753 @@ fn busy_retries_are_bounded_and_return_the_retryable_error() {
         elapsed < Duration::from_secs(2),
         "retries did not terminate: {elapsed:?}"
     );
+}
+
+fn create_human_note(
+    note: &NoteService,
+    title: &str,
+    folder: Option<&str>,
+    tags: &[&str],
+    kind: NoteKind,
+    body: &str,
+) -> String {
+    note.create(
+        CreateInput {
+            title: title.to_string(),
+            body: body.to_string(),
+            folder: folder.map(str::to_string),
+            tags: tags.iter().map(|tag| tag.to_string()).collect(),
+            kind: Some(kind),
+            verified: true,
+            verification_basis: Some("test fixture".to_string()),
+            ..CreateInput::default()
+        },
+        Actor::Human,
+    )
+    .unwrap()
+    .note
+    .id
+}
+
+fn archive_note(note: &NoteService, id: &str) {
+    let read = note.read_by_id(id).unwrap();
+    note.update(
+        id,
+        &read.revision,
+        UpdateInput {
+            status: Some(NoteStatus::Archived),
+            ..UpdateInput::default()
+        },
+        &WriteContext::human(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn list_returns_metadata_only_with_default_filters_and_explicit_review_opt_ins() {
+    let env = setup();
+    let note = &env.note;
+    let alpha = create_human_note(
+        note,
+        "List Alpha",
+        Some("项目"),
+        &["rust", "async"],
+        NoteKind::Project,
+        "## 正文\n\nBODY-ALPHA-ONLY\n",
+    );
+    let beta = create_human_note(
+        note,
+        "List Beta",
+        Some("读书笔记"),
+        &["rust"],
+        NoteKind::Knowledge,
+        "## 正文\n\nbeta body\n",
+    );
+    let _gamma = create_human_note(
+        note,
+        "List Gamma",
+        None,
+        &["other"],
+        NoteKind::Log,
+        "## 正文\n\ngamma body\n",
+    );
+    let draft = note
+        .create(
+            CreateInput {
+                title: "List Draft Untrusted".to_string(),
+                body: "## 正文\n\ndraft body\n".to_string(),
+                folder: Some("项目".to_string()),
+                tags: vec!["rust".to_string()],
+                verified: true,
+                origin: Some(NoteOrigin::Imported),
+                ..CreateInput::default()
+            },
+            Actor::Human,
+        )
+        .unwrap()
+        .note
+        .id;
+    let archived = create_human_note(
+        note,
+        "List Archived",
+        Some("项目"),
+        &["rust"],
+        NoteKind::Knowledge,
+        "## 正文\n\narchived body\n",
+    );
+    archive_note(note, &archived);
+    let expired = note
+        .create(
+            CreateInput {
+                title: "List Expired".to_string(),
+                body: "## 正文\n\nexpired body\n".to_string(),
+                folder: Some("项目".to_string()),
+                verified: true,
+                expires_at: Some(NaiveDate::from_ymd_opt(2020, 1, 1).unwrap()),
+                ..CreateInput::default()
+            },
+            Actor::Human,
+        )
+        .unwrap()
+        .note
+        .id;
+
+    // Read-only with zero permissions: metadata list is available and follows
+    // the desktop browse default (trusted, non-expired, non-inactive only).
+    let default = tool_call_result(
+        &call(note, 1, READ_ONLY, "vein_list", json!({})),
+        "vein_list",
+    );
+    assert_eq!(default["total"], 3);
+    assert_eq!(default["returned"], 3);
+    assert_eq!(default["offset"], 0);
+    assert_eq!(default["limit"], 20);
+    assert_eq!(default["has_more"], false);
+    assert!(default["next_offset"].is_null());
+    assert_eq!(
+        default["omitted"],
+        json!({"expired": 1, "inactive": 1, "untrusted": 1})
+    );
+    let items = default["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    for item in items {
+        assert!(item.get("body").is_none());
+        assert!(item.get("raw").is_none());
+        assert!(item.get("snippet").is_none());
+    }
+    let serialized = default.to_string();
+    assert!(!serialized.contains("BODY-ALPHA-ONLY"));
+    assert!(!serialized.contains(&draft));
+    assert!(!serialized.contains(&archived));
+    assert!(!serialized.contains(&expired));
+    let alpha_item = items.iter().find(|item| item["id"] == alpha).unwrap();
+    assert_eq!(alpha_item["title"], "List Alpha");
+    assert_eq!(alpha_item["folder"], "项目");
+    assert_eq!(alpha_item["kind"], "project");
+    assert_eq!(alpha_item["status"], "active");
+    assert_eq!(alpha_item["freshness"], "fresh");
+    assert_eq!(alpha_item["trust"]["effective"], "trusted");
+    assert_eq!(alpha_item["unmanaged"], false);
+    assert!(
+        alpha_item["revision"]
+            .as_str()
+            .unwrap()
+            .starts_with("blake3:")
+    );
+    assert!(
+        alpha_item["tags"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("rust"))
+    );
+    let default_text = tool_result(&call(note, 1, READ_ONLY, "vein_list", json!({})))["content"][0]
+        ["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(default_text.contains("以下是书库笔记元数据"));
+    assert!(default_text.contains("List Alpha"));
+    assert!(!default_text.contains("BODY-ALPHA-ONLY"));
+
+    // Folder/kind/tag filters.
+    let folder = tool_call_result(
+        &call(note, 2, READ_ONLY, "vein_list", json!({"folder": "项目"})),
+        "vein_list",
+    );
+    assert_eq!(folder["total"], 1);
+    assert_eq!(folder["items"][0]["id"], alpha);
+    let unknown_folder = tool_call_result(
+        &call(
+            note,
+            3,
+            READ_ONLY,
+            "vein_list",
+            json!({"folder": "不存在的文件夹"}),
+        ),
+        "vein_list",
+    );
+    assert_eq!(unknown_folder["total"], 0);
+    assert_eq!(unknown_folder["items"], json!([]));
+    let by_tags = tool_call_result(
+        &call(note, 4, READ_ONLY, "vein_list", json!({"tags": ["rust"]})),
+        "vein_list",
+    );
+    assert_eq!(by_tags["total"], 2);
+    assert!(
+        by_tags["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == beta)
+    );
+    let by_kind = tool_call_result(
+        &call(note, 5, READ_ONLY, "vein_list", json!({"kind": "project"})),
+        "vein_list",
+    );
+    assert_eq!(by_kind["total"], 1);
+    assert_eq!(by_kind["items"][0]["id"], alpha);
+
+    // Explicit status/freshness selections include that category even though
+    // the default view hides inactive/expired notes, and they carry a warning.
+    let archived_only = tool_call_result(
+        &call(
+            note,
+            6,
+            READ_ONLY,
+            "vein_list",
+            json!({"status": "archived"}),
+        ),
+        "vein_list",
+    );
+    assert_eq!(archived_only["total"], 1);
+    assert_eq!(archived_only["items"][0]["id"], archived);
+    assert_eq!(archived_only["items"][0]["status"], "archived");
+    assert_eq!(archived_only["items"][0]["freshness"], "inactive");
+    assert_eq!(archived_only["omitted"]["inactive"], 0);
+    assert!(!archived_only["warnings"].as_array().unwrap().is_empty());
+    let expired_only = tool_call_result(
+        &call(
+            note,
+            7,
+            READ_ONLY,
+            "vein_list",
+            json!({"freshness": "expired"}),
+        ),
+        "vein_list",
+    );
+    assert_eq!(expired_only["total"], 1);
+    assert_eq!(expired_only["items"][0]["id"], expired);
+    assert_eq!(expired_only["omitted"]["expired"], 0);
+    assert!(!expired_only["warnings"].as_array().unwrap().is_empty());
+
+    let with_inactive = tool_call_result(
+        &call(
+            note,
+            8,
+            READ_ONLY,
+            "vein_list",
+            json!({"folder": "项目", "include_inactive": true}),
+        ),
+        "vein_list",
+    );
+    assert_eq!(with_inactive["total"], 2);
+    assert_eq!(with_inactive["omitted"]["inactive"], 0);
+    assert_eq!(with_inactive["omitted"]["untrusted"], 1);
+    assert_eq!(with_inactive["omitted"]["expired"], 1);
+    assert!(!with_inactive["warnings"].as_array().unwrap().is_empty());
+    let with_untrusted = tool_call_result(
+        &call(
+            note,
+            9,
+            READ_ONLY,
+            "vein_list",
+            json!({"include_untrusted": true}),
+        ),
+        "vein_list",
+    );
+    assert_eq!(with_untrusted["total"], 4);
+    assert!(
+        with_untrusted["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == draft)
+    );
+    assert_eq!(with_untrusted["omitted"]["untrusted"], 0);
+    assert_eq!(with_untrusted["omitted"]["expired"], 1);
+    assert_eq!(with_untrusted["omitted"]["inactive"], 1);
+    let with_expired = tool_call_result(
+        &call(
+            note,
+            10,
+            READ_ONLY,
+            "vein_list",
+            json!({"include_expired": true}),
+        ),
+        "vein_list",
+    );
+    assert_eq!(with_expired["total"], 4);
+    assert!(
+        with_expired["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == expired)
+    );
+    assert_eq!(with_expired["omitted"]["expired"], 0);
+    assert_eq!(with_expired["omitted"]["untrusted"], 1);
+    assert_eq!(with_expired["omitted"]["inactive"], 1);
+}
+
+#[test]
+fn list_pagination_limit_bounds_and_invalid_arguments_are_stable() {
+    let env = setup();
+    let note = &env.note;
+    for index in 0..25 {
+        create_human_note(
+            note,
+            &format!("Page Note {index:02}"),
+            None,
+            &[],
+            NoteKind::Knowledge,
+            &format!("## 正文\n\npage body {index}\n"),
+        );
+    }
+
+    let first = tool_call_result(
+        &call(note, 1, READ_ONLY, "vein_list", json!({})),
+        "vein_list",
+    );
+    assert_eq!(first["total"], 25);
+    assert_eq!(first["returned"], 20);
+    assert_eq!(first["limit"], 20);
+    assert_eq!(first["has_more"], true);
+    assert_eq!(first["next_offset"], 20);
+    let first_ids: Vec<&str> = first["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+
+    let second = tool_call_result(
+        &call(note, 2, READ_ONLY, "vein_list", json!({"offset": 20})),
+        "vein_list",
+    );
+    assert_eq!(second["total"], 25);
+    assert_eq!(second["returned"], 5);
+    assert_eq!(second["offset"], 20);
+    assert_eq!(second["has_more"], false);
+    assert!(second["next_offset"].is_null());
+    for item in second["items"].as_array().unwrap() {
+        assert!(!first_ids.contains(&item["id"].as_str().unwrap()));
+    }
+
+    let max_page = tool_call_result(
+        &call(note, 3, READ_ONLY, "vein_list", json!({"limit": 100})),
+        "vein_list",
+    );
+    assert_eq!(max_page["total"], 25);
+    assert_eq!(max_page["returned"], 25);
+    assert_eq!(max_page["limit"], 100);
+    assert_eq!(max_page["has_more"], false);
+
+    let beyond = tool_call_result(
+        &call(note, 4, READ_ONLY, "vein_list", json!({"offset": 999})),
+        "vein_list",
+    );
+    assert_eq!(beyond["total"], 25);
+    assert_eq!(beyond["returned"], 0);
+    assert_eq!(beyond["has_more"], false);
+    assert_eq!(beyond["items"], json!([]));
+
+    for (request_id, arguments) in [(5, json!({"limit": 0})), (6, json!({"limit": 101}))] {
+        let rejected = call(note, request_id, READ_ONLY, "vein_list", arguments);
+        let result = tool_result(&rejected);
+        assert_eq!(result["isError"], true);
+        let error = &result["structuredContent"]["error"];
+        assert_eq!(error["code"], "INVALID_INPUT");
+        assert_eq!(error["field"], "limit");
+        assert_eq!(error["retryable"], false);
+    }
+    let invalid_type = call(note, 7, READ_ONLY, "vein_list", json!({"limit": "three"}));
+    assert_eq!(
+        tool_result(&invalid_type)["structuredContent"]["error"]["code"],
+        "INVALID_INPUT"
+    );
+    let unknown = call(
+        note,
+        8,
+        READ_ONLY,
+        "vein_list",
+        json!({"limit": 5, "titel": "typo"}),
+    );
+    let error = &tool_result(&unknown)["structuredContent"]["error"];
+    assert_eq!(error["code"], "INVALID_INPUT");
+    assert_eq!(error["field"], "titel");
+    assert_eq!(error["details"]["unknown_arguments"], json!(["titel"]));
+
+    let bad_folder = call(
+        note,
+        9,
+        READ_ONLY,
+        "vein_list",
+        json!({"folder": "bad/name"}),
+    );
+    let error = &tool_result(&bad_folder)["structuredContent"]["error"];
+    assert_eq!(error["code"], "INVALID_INPUT");
+    assert_eq!(error["field"], "folder");
+    assert_eq!(error["retryable"], false);
+
+    let bad_status = call(
+        note,
+        10,
+        READ_ONLY,
+        "vein_list",
+        json!({"status": "deleted"}),
+    );
+    assert_eq!(
+        tool_result(&bad_status)["structuredContent"]["error"]["code"],
+        "INVALID_INPUT"
+    );
+    let bad_query = call(note, 11, READ_ONLY, "vein_list", json!({"query": "!!!"}));
+    let error = &tool_result(&bad_query)["structuredContent"]["error"];
+    assert_eq!(error["code"], "INVALID_INPUT");
+    assert_eq!(error["retryable"], false);
+}
+
+#[test]
+fn list_query_reuses_search_semantics_and_never_returns_body_or_snippet() {
+    let env = setup();
+    let note = &env.note;
+    let alpha = create_human_note(
+        note,
+        "Rust Ownership",
+        Some("项目"),
+        &["rust"],
+        NoteKind::Knowledge,
+        "## 正文\n\nOWNERSHIP-BODY-TOKEN\n",
+    );
+    let beta = create_human_note(
+        note,
+        "Rust Async",
+        Some("项目"),
+        &["rust", "async"],
+        NoteKind::Knowledge,
+        "## 正文\n\nasync body\n",
+    );
+    let draft = note
+        .create(
+            CreateInput {
+                title: "Ownership Draft".to_string(),
+                body: "## 正文\n\nownership draft body\n".to_string(),
+                tags: vec!["rust".to_string()],
+                verified: true,
+                origin: Some(NoteOrigin::Imported),
+                ..CreateInput::default()
+            },
+            Actor::Human,
+        )
+        .unwrap()
+        .note
+        .id;
+
+    let default = tool_call_result(
+        &call(
+            note,
+            1,
+            READ_ONLY,
+            "vein_list",
+            json!({"query": "ownership"}),
+        ),
+        "vein_list",
+    );
+    assert_eq!(default["total"], 1);
+    assert_eq!(default["items"][0]["id"], alpha);
+    assert_eq!(default["omitted"]["untrusted"], 1);
+    assert!(default["items"][0].get("snippet").is_none());
+    assert!(!default.to_string().contains("OWNERSHIP-BODY-TOKEN"));
+
+    let with_draft = tool_call_result(
+        &call(
+            note,
+            2,
+            READ_ONLY,
+            "vein_list",
+            json!({"query": "ownership", "include_untrusted": true}),
+        ),
+        "vein_list",
+    );
+    assert_eq!(with_draft["total"], 2);
+    assert_eq!(with_draft["omitted"]["untrusted"], 0);
+    assert!(
+        with_draft["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == draft)
+    );
+    assert!(!with_draft["warnings"].as_array().unwrap().is_empty());
+
+    // Tags stay AND filters when combined with a full-text query.
+    let tagged = tool_call_result(
+        &call(
+            note,
+            3,
+            READ_ONLY,
+            "vein_list",
+            json!({"query": "rust", "tags": ["async"]}),
+        ),
+        "vein_list",
+    );
+    assert_eq!(tagged["total"], 1);
+    assert_eq!(tagged["items"][0]["id"], beta);
+
+    // Folder/status filters are applied after search, and pagination counts
+    // reflect the final filtered set.
+    let folder_miss = tool_call_result(
+        &call(
+            note,
+            4,
+            READ_ONLY,
+            "vein_list",
+            json!({"query": "rust", "folder": "读书笔记"}),
+        ),
+        "vein_list",
+    );
+    assert_eq!(folder_miss["total"], 0);
+    assert_eq!(folder_miss["items"], json!([]));
+
+    let sorted = tool_call_result(
+        &call(
+            note,
+            5,
+            READ_ONLY,
+            "vein_list",
+            json!({"query": "rust", "sort": "title_asc", "limit": 1}),
+        ),
+        "vein_list",
+    );
+    assert_eq!(sorted["total"], 2);
+    assert_eq!(sorted["returned"], 1);
+    assert_eq!(sorted["has_more"], true);
+    assert_eq!(sorted["next_offset"], 1);
+    assert_eq!(sorted["items"][0]["title"], "Rust Async");
+}
+
+#[test]
+fn backlinks_return_targeted_masked_entries_with_pagination_and_stable_errors() {
+    let env = setup();
+    let note = &env.note;
+    let target = create_human_note(
+        note,
+        "Backlink Target",
+        Some("项目"),
+        &[],
+        NoteKind::Knowledge,
+        "## 目标\n\n目标段落内容 ^blk1\n\n其他段落\n",
+    );
+    let _source_one = create_human_note(
+        note,
+        "Backlink Source One",
+        None,
+        &[],
+        NoteKind::Knowledge,
+        "## 正文\n\n参见 [[Backlink Target]] 与 [[Backlink Target#^blk1]]\n",
+    );
+    let _source_two = create_human_note(
+        note,
+        "Backlink Source Two",
+        None,
+        &[],
+        NoteKind::Knowledge,
+        "## 正文\n\n另见 [[Backlink Target|目标别名]]\n",
+    );
+
+    let all = tool_call_result(
+        &call(note, 1, READ_ONLY, "vein_backlinks", json!({"id": target})),
+        "vein_backlinks",
+    );
+    assert_eq!(all["target_id"], target);
+    assert_eq!(all["target_path"], "notes/backlink-target.md");
+    assert!(all["target_block"].is_null());
+    assert_eq!(all["total"], 3);
+    assert_eq!(all["returned"], 3);
+    assert_eq!(all["limit"], 20);
+    assert_eq!(all["has_more"], false);
+    let backlinks = all["backlinks"].as_array().unwrap();
+    assert_eq!(backlinks.len(), 3);
+    let block_ref = backlinks
+        .iter()
+        .find(|link| link["kind"] == "block_ref")
+        .expect("block reference backlink");
+    assert_eq!(block_ref["target_block"], "blk1");
+    assert_eq!(block_ref["status"], "resolved");
+    assert_eq!(block_ref["resolved"], true);
+    assert!(
+        block_ref["context"]
+            .as_str()
+            .unwrap()
+            .contains("Backlink Target")
+    );
+    let text = tool_result(&call(
+        note,
+        1,
+        READ_ONLY,
+        "vein_backlinks",
+        json!({"id": target}),
+    ))["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(text.contains("以下是笔记反向链接"));
+    assert!(text.contains("Backlink Source"));
+
+    let block_only = tool_call_result(
+        &call(
+            note,
+            2,
+            READ_ONLY,
+            "vein_backlinks",
+            json!({"id": target, "block": "blk1"}),
+        ),
+        "vein_backlinks",
+    );
+    assert_eq!(block_only["target_block"], "blk1");
+    assert_eq!(block_only["total"], 1);
+    assert_eq!(block_only["backlinks"][0]["target_block"], "blk1");
+    let block_caret = tool_call_result(
+        &call(
+            note,
+            3,
+            READ_ONLY,
+            "vein_backlinks",
+            json!({"id": target, "block": "^blk1"}),
+        ),
+        "vein_backlinks",
+    );
+    assert_eq!(block_caret["total"], 1);
+    let missing_block = tool_call_result(
+        &call(
+            note,
+            4,
+            READ_ONLY,
+            "vein_backlinks",
+            json!({"id": target, "block": "nope"}),
+        ),
+        "vein_backlinks",
+    );
+    assert_eq!(missing_block["total"], 0);
+    assert_eq!(missing_block["backlinks"], json!([]));
+
+    let first_page = tool_call_result(
+        &call(
+            note,
+            5,
+            READ_ONLY,
+            "vein_backlinks",
+            json!({"id": target, "limit": 2}),
+        ),
+        "vein_backlinks",
+    );
+    assert_eq!(first_page["total"], 3);
+    assert_eq!(first_page["returned"], 2);
+    assert_eq!(first_page["has_more"], true);
+    assert_eq!(first_page["next_offset"], 2);
+    let second_page = tool_call_result(
+        &call(
+            note,
+            6,
+            READ_ONLY,
+            "vein_backlinks",
+            json!({"id": target, "limit": 2, "offset": 2}),
+        ),
+        "vein_backlinks",
+    );
+    assert_eq!(second_page["total"], 3);
+    assert_eq!(second_page["returned"], 1);
+    assert_eq!(second_page["has_more"], false);
+    assert!(second_page["next_offset"].is_null());
+
+    for (request_id, arguments) in [
+        (7, json!({"id": target, "limit": 0})),
+        (8, json!({"id": target, "limit": 101})),
+    ] {
+        let rejected = call(note, request_id, READ_ONLY, "vein_backlinks", arguments);
+        let error = &tool_result(&rejected)["structuredContent"]["error"];
+        assert_eq!(error["code"], "INVALID_INPUT");
+        assert_eq!(error["field"], "limit");
+        assert_eq!(error["retryable"], false);
+    }
+    let empty_id = call(note, 9, READ_ONLY, "vein_backlinks", json!({"id": "   "}));
+    let error = &tool_result(&empty_id)["structuredContent"]["error"];
+    assert_eq!(error["code"], "INVALID_INPUT");
+    assert_eq!(error["field"], "id");
+    let missing_id = call(note, 10, READ_ONLY, "vein_backlinks", json!({}));
+    let error = &tool_result(&missing_id)["structuredContent"]["error"];
+    assert_eq!(error["code"], "INVALID_INPUT");
+    assert_eq!(error["field"], "id");
+    let bad_block = call(
+        note,
+        11,
+        READ_ONLY,
+        "vein_backlinks",
+        json!({"id": target, "block": "bad block!"}),
+    );
+    let error = &tool_result(&bad_block)["structuredContent"]["error"];
+    assert_eq!(error["code"], "INVALID_INPUT");
+    assert_eq!(error["field"], "block");
+    let unknown = call(
+        note,
+        12,
+        READ_ONLY,
+        "vein_backlinks",
+        json!({"id": target, "idd": target}),
+    );
+    let error = &tool_result(&unknown)["structuredContent"]["error"];
+    assert_eq!(error["code"], "INVALID_INPUT");
+    assert_eq!(error["field"], "idd");
+    assert_eq!(error["details"]["unknown_arguments"], json!(["idd"]));
+    let not_found = call(
+        note,
+        13,
+        READ_ONLY,
+        "vein_backlinks",
+        json!({"id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"}),
+    );
+    let result = tool_result(&not_found);
+    assert_eq!(result["isError"], true);
+    let error = &result["structuredContent"]["error"];
+    assert_eq!(error["code"], "NOT_FOUND");
+    assert_eq!(error["retryable"], false);
+    assert!(error["hint"].as_str().unwrap().contains("vein_search"));
+}
+
+#[test]
+fn zero_permission_access_still_allows_list_and_backlinks() {
+    let env = setup();
+    let note = &env.note;
+    let target = create_human_note(
+        note,
+        "Readonly Target",
+        None,
+        &[],
+        NoteKind::Knowledge,
+        "## 正文\n\n目标段落 ^blk1\n",
+    );
+    let _source = create_human_note(
+        note,
+        "Readonly Source",
+        None,
+        &[],
+        NoteKind::Knowledge,
+        "## 正文\n\n链接 [[Readonly Target]]\n",
+    );
+    let access = McpAccess::read_only();
+    let listed = call_with_access(note, access.clone(), 1, "vein_list", json!({}));
+    assert_eq!(tool_result(&listed)["isError"], false);
+    assert_eq!(tool_result(&listed)["structuredContent"]["total"], 2);
+    let linked = call_with_access(note, access, 2, "vein_backlinks", json!({"id": target}));
+    assert_eq!(tool_result(&linked)["isError"], false);
+    assert_eq!(tool_result(&linked)["structuredContent"]["total"], 1);
 }

@@ -948,3 +948,188 @@ fn secret_update_ignores_inline_code_example_with_same_id() {
     assert_eq!(revealed["isError"], false, "{revealed}");
     assert_eq!(revealed["structuredContent"]["plaintext"], plaintext2);
 }
+
+#[test]
+fn list_and_backlinks_mask_secret_fields_and_never_return_plaintext_or_ciphertext() {
+    let env = setup_with_secret("BACKLINK-LEAK-PLAINTEXT-9271");
+    let base = &env.base;
+    let plaintext = "BACKLINK-LEAK-PLAINTEXT-9271";
+    let payload = env
+        .field
+        .split_once("vein-secret:")
+        .expect("inline field carries a secret payload")
+        .1
+        .trim_end_matches(')')
+        .to_string();
+    assert!(!payload.is_empty());
+
+    let target = call_tool(
+        &base.note,
+        base.access(WRITE_ALL),
+        "vein_create",
+        json!({
+            "title": "Secret Backlink Target",
+            "body": "## 目标\n\n目标段落内容 ^blk1\n"
+        }),
+    );
+    assert_eq!(target["isError"], false, "{target}");
+    let target_id = target["structuredContent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Put the link before the field: core link contexts are truncated to 240
+    // characters before masking, so this keeps the link in the bounded context
+    // while the field's ciphertext is partially cut off and must still be
+    // masked (the display text precedes the payload and remains visible).
+    let source_body = format!(
+        "关联 [[Secret Backlink Target]] 敏感行 {}\n\n另见 [[Secret Backlink Target#^blk1]]\n\nBODY-LEAK-TOKEN-9271",
+        env.field
+    );
+    let source = call_tool(
+        &base.note,
+        base.access(WRITE_ALL),
+        "vein_create",
+        json!({
+            "title": "Secret Backlink Source",
+            "summary": format!("摘要 {}", env.field),
+            "body": source_body
+        }),
+    );
+    assert_eq!(source["isError"], false, "{source}");
+    let source_id = source["structuredContent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Metadata listing must not return the note body, the encrypted payload, or
+    // the plaintext; inline fields that appear in metadata are masked the same
+    // way as search snippets.
+    let listed = call_tool(
+        &base.note,
+        McpAccess::read_only(),
+        "vein_list",
+        json!({ "include_untrusted": true }),
+    );
+    assert_eq!(listed["isError"], false, "{listed}");
+    let listed_json = listed.to_string();
+    assert!(
+        !listed_json.contains(plaintext),
+        "list leaked plaintext: {listed}"
+    );
+    assert!(
+        !listed_json.contains("vein-secret:"),
+        "list leaked ciphertext reference: {listed}"
+    );
+    assert!(
+        !listed_json.contains(&payload),
+        "list leaked secret payload: {listed}"
+    );
+    assert!(
+        !listed_json.contains("BODY-LEAK-TOKEN-9271"),
+        "list leaked body: {listed}"
+    );
+    let source_item = listed["structuredContent"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == source_id)
+        .expect("source note is listed");
+    let summary = source_item["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("测试访问令牌"),
+        "display text should remain: {summary}"
+    );
+    assert!(!summary.contains(&payload));
+
+    // Backlink context comes from a raw source line that also holds the inline
+    // secret field. It must be masked with the search/export masking rule
+    // before the backlink is returned in structured or text form.
+    let linked = call_tool(
+        &base.note,
+        McpAccess::read_only(),
+        "vein_backlinks",
+        json!({ "id": &target_id }),
+    );
+    assert_eq!(linked["isError"], false, "{linked}");
+    assert_eq!(linked["structuredContent"]["total"], 2);
+    let linked_json = linked.to_string();
+    assert!(
+        !linked_json.contains(plaintext),
+        "backlinks leaked plaintext: {linked}"
+    );
+    assert!(
+        !linked_json.contains("vein-secret:"),
+        "backlinks leaked ciphertext reference: {linked}"
+    );
+    assert!(
+        !linked_json.contains(&payload),
+        "backlinks leaked payload: {linked}"
+    );
+    assert!(
+        !linked_json.contains("BODY-LEAK-TOKEN-9271"),
+        "backlinks leaked body: {linked}"
+    );
+    let source_link = linked["structuredContent"]["backlinks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|link| link["source_id"] == source_id && link["kind"] == "wikilink")
+        .expect("wikilink backlink from the secret-bearing source line");
+    let context = source_link["context"].as_str().unwrap();
+    assert!(
+        context.contains("测试访问令牌"),
+        "masked display text expected: {context}"
+    );
+    assert!(
+        context.contains("Secret Backlink Target"),
+        "link context expected: {context}; response: {linked}"
+    );
+    assert!(!context.contains(&payload));
+    let payload_prefix: String = payload.chars().take(16).collect();
+    assert!(
+        !linked_json.contains(&payload_prefix),
+        "backlinks leaked truncated ciphertext prefix: {linked}"
+    );
+
+    let block_linked = call_tool(
+        &base.note,
+        McpAccess::read_only(),
+        "vein_backlinks",
+        json!({ "id": &target_id, "block": "blk1" }),
+    );
+    assert_eq!(block_linked["isError"], false, "{block_linked}");
+    assert_eq!(block_linked["structuredContent"]["total"], 1);
+    assert!(
+        !block_linked.to_string().contains(plaintext),
+        "block backlinks leaked plaintext"
+    );
+    assert!(
+        !block_linked.to_string().contains(&payload),
+        "block backlinks leaked payload"
+    );
+    let payload_prefix: String = payload.chars().take(16).collect();
+
+    // A secret-bearing value accidentally passed in the wrong argument must
+    // not be echoed back by argument-validation or not-found errors.
+    for (tool, arguments) in [
+        ("vein_list", json!({ "limit": env.field })),
+        ("vein_backlinks", json!({ "id": env.field })),
+    ] {
+        let rejected = call_tool(&base.note, McpAccess::read_only(), tool, arguments);
+        assert_eq!(rejected["isError"], true, "{tool}: {rejected}");
+        let rejected_json = rejected.to_string();
+        assert!(
+            !rejected_json.contains(plaintext),
+            "{tool} error leaked plaintext: {rejected}"
+        );
+        assert!(
+            !rejected_json.contains("vein-secret:"),
+            "{tool} error leaked ciphertext reference: {rejected}"
+        );
+        assert!(
+            !rejected_json.contains(&payload_prefix),
+            "{tool} error leaked ciphertext prefix: {rejected}"
+        );
+    }
+}

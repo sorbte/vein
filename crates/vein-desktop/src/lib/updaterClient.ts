@@ -29,13 +29,13 @@ export const nativeUpdaterApi: UpdaterApi = {
 /* Browser-only preview backend. The packaged desktop app always uses the
    native Rust updater above; this keeps the static frontend demo interactive
    without ever contacting the network or touching files. */
-const DEMO_VERSION = "0.2.0-preview.7";
-const DEMO_NEXT_VERSION = "0.2.0-preview.8";
+const DEMO_VERSION = "0.2.0-preview.8";
+const DEMO_NEXT_VERSION = "0.2.0-preview.9";
 const DEMO_TOTAL_BYTES = 60_817_408;
 const DEMO_RELEASE_NOTES = [
-  "修复旧版巡检通知点击后与最新巡检记录错配的问题：旧通知缺少逐次巡检快照时不再借用最新一轮的时间、计数与摘要。",
-  "巡检状态加载时会直接清理缺少快照的旧通知并写回状态文件，保留当前巡检记录与新通知自己的快照。",
-  "历史兼容路径只展示通知自身的时间与正文；正常新通知的发现列表、笔记筛选与只读说明保持不变。",
+  "超宽模式的正文保持左右留白对称并居中；块拖动柄浮在左侧留白内，不再紧贴纸面最左缘。",
+  "超宽页面在较窄窗口下同样完整显示浮动拖动柄，不再被滚动容器裁切；标宽模式仍保持原有阅读宽度。",
+  "本次仅调整布局样式与回归测试，不改变笔记格式、巡检、MCP 或加密行为。",
 ];
 
 function demoInitialState(): UpdateStateDto {
@@ -88,7 +88,7 @@ const demoUpdaterApi: UpdaterApi = {
       tag: `v${DEMO_NEXT_VERSION}`,
       publishedAt: "2026-12-30",
       notes: [...DEMO_RELEASE_NOTES],
-      assetName: "vein-0.2.0-preview.8-windows-x64-setup.exe",
+      assetName: "vein-0.2.0-preview.9-windows-x64-setup.exe",
       assetSize: DEMO_TOTAL_BYTES,
     };
     return demoSnapshot();

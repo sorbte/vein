@@ -2,9 +2,25 @@
 
 本文件记录面向用户公开发布的版本和本地体验预览构建，并在顶部单列尚未公开发布的版本。项目仍在开发调试阶段，**只发布 preview 预览版，不发布生产版或任何正式版本**；Release 标题与资产命名使用英文。此前未公开发布的内部迭代与内部会话记录不再逐条列出，也不随公开仓库发布。实际发布日期、下载文件与校验值以 [GitHub Releases](https://github.com/sorbte/vein/releases) 为准。
 
+## 0.2.0-preview.8 — Preview（本地体验构建，2026-12-30；尚未公开发布）
+
+> 当前唯一版本源 `release/preview.json` 已升为 `0.2.0-preview.8`；该版本用于本地体验安装，但尚未打 tag、推送到 GitHub Release 或公开发布。最新公开发布仍是 `0.1.0-preview.12`，其产物不包含以下改动。
+
+### 修复
+
+- **超宽模式的块拖动柄过度靠左，窄窗口下还会被裁切**：超宽纸面原先只把 `.sheet` 的宽度铺到纸面左右 32px 安全区，没有为位于正文左侧 32px 的块拖动柄预留空间。在 1440×900、右侧栏展开时，拖动柄外沿紧贴纸面最左缘；在 1100px 宽时，拖动柄有一部分落到 `.doc-scroller` 左边界之外并被横向裁切。
+- **左右同时预留等宽内槽，正文保持居中**：`crates/vein-desktop/src/styles/app.css` 的超宽 `.sheet` 现在使用 `padding-inline: var(--editor-gutter-x)`（32px）。超宽正文在两侧各保留 32px 内槽，仍以纸面中线居中，不再因拖动柄而只向右偏移。纸面左右外边距在 1440/1280/1200/1101px 宽且右栏打开时各为 32px，因此正文左右留白各 64px；1100px 及以下回退到 24px 纸面边距，左右各 56px；980px 及以下为 18px 纸面边距，左右各 50px。各断点两侧留白相等。
+- **拖动柄是左侧留白内的浮层，不参与正文占位**：24px 的六点拖动柄浮在左侧 32px 内槽中，与正文保持原有 8px 间距，不再贴住纸面边缘。它只是叠在留白内的辅助控件，不单独参与占位，也不会挤偏或使正文左右留白失衡；在 1100px 及更窄的响应式布局中仍完整位于滚动容器内且可悬停操作。标宽模式的 `.sheet` 左右 padding 仍为 0，阅读宽度与既有布局不变。
+
+### 测试与文档
+
+- **桌面端验证**：`pnpm typecheck` 与 `pnpm build` 通过。`crates/vein-desktop/tests/desktop-ui.test.mjs` 新增真实 Chrome 回归 `wide editor keeps equal paper gutters while the floating drag handle stays inside the page`，在 1440×900、1280×800、1100×640 下验证 `.sheet` 左右 padding 均为 32px、正文相对纸面左右空白相等且符合各断点预期、拖动柄 24px 位于左侧内槽且未被滚动容器裁切、无横向溢出，并验证悬停后可见与可操作、切回标宽后 padding 恢复为 0 且布局不变。`pnpm test:ui` 由 41 项增至 42 项、**42/42 全部通过**；15 个前端纯逻辑 `.test.ts` 文件仍为 110/110 通过。本轮仅修改桌面前端 CSS 与 UI 回归测试，无 Rust 源码改动。
+- **范围与影响**：只修复超宽模式的纸面留白与浮动拖动柄定位；不改变正文宽度模式的定义、标宽布局、Markdown 渲染、编辑数据、Rust 后端接口、巡检、MCP 权限或加密行为。
+- **设计与文档**：正式设计稿 `design/vein-editor/app.css` 同步同一超宽 `padding-inline` 规则，保持与桌面前端一致；`release/preview.json`、`CHANGELOG.md`、`README.md`、`README.zh.md`、`SECURITY.md`、`docs/ARCHITECTURE.md`、`docs/DEVELOPMENT.md`、`docs/RELEASE.md`、`docs/USER_GUIDE.md`、`release/notes/preview.md` 与浏览器演示更新器同步到 `0.2.0-preview.8`（下一演示版本 `0.2.0-preview.9`）。`0.2.0-preview.8` 尚未发布到 GitHub Releases。
+
 ## 0.2.0-preview.7 — Preview（本地体验构建，2026-12-30；尚未公开发布）
 
-> 当前唯一版本源 `release/preview.json` 已升为 `0.2.0-preview.7`；该版本用于本地体验安装，但尚未打 tag、推送到 GitHub Release 或公开发布。最新公开发布仍是 `0.1.0-preview.12`，其产物不包含以下改动。
+> 交付 `0.2.0-preview.7` 时唯一版本源为 `release/preview.json` 的 `0.2.0-preview.7`；该版本用于本地体验安装，但尚未打 tag、推送到 GitHub Release 或公开发布。最新公开发布仍是 `0.1.0-preview.12`，其产物不包含以下改动。
 
 ### 修复
 

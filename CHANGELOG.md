@@ -2,9 +2,25 @@
 
 本文件记录面向用户公开发布的版本和本地体验预览构建，并在顶部单列尚未公开发布的版本。项目仍在开发调试阶段，**只发布 preview 预览版，不发布生产版或任何正式版本**；Release 标题与资产命名使用英文。此前未公开发布的内部迭代与内部会话记录不再逐条列出，也不随公开仓库发布。实际发布日期、下载文件与校验值以 [GitHub Releases](https://github.com/sorbte/vein/releases) 为准。
 
+## 0.2.0-preview.7 — Preview（本地体验构建，2026-12-30；尚未公开发布）
+
+> 当前唯一版本源 `release/preview.json` 已升为 `0.2.0-preview.7`；该版本用于本地体验安装，但尚未打 tag、推送到 GitHub Release 或公开发布。最新公开发布仍是 `0.1.0-preview.12`，其产物不包含以下改动。
+
+### 修复
+
+- **旧版巡检通知详情与最新巡检记录错配**：持久化在旧版格式中的巡检通知没有随通知保存当次巡检快照。点击这类旧通知时，弹窗标题和正文来自旧通知，而原前端在缺少通知快照时错误回退到全局最新的 `recentPatrol`，导致标题显示「巡检发现 1 个新问题」，详情却显示最新一轮的时间、「共 0 项」「巡检完成：未发现问题。」与空的发现列表。实际是两次不同巡检的数据被拼在一起，并非巡检误报。
+- **运行时清理旧通知**：`vein-runtime` 在加载 `patrol-state.json` 时识别 `notifications` 中缺少 `run` 快照的旧通知（旧文件没有该字段，反序列化为 `None`），将这些旧通知移除并以原子方式写回状态文件；`notified_keys`、`recent_run`、`last_run_at`、现有有效通知及其各自快照保持不变。若清理结果写回失败，本次启动仍在内存中排除旧通知、记录一条 warning 供下次启动重试，不阻塞启动。新产生的通知继续保存各自当次 `PatrolRun` 快照。
+- **前端防错回退**：巡检详情不再用 `runtimeInfo.recentPatrol` 补充没有快照的运行时通知，仅浏览器演示模式使用演示快照。若运行数据意外仍到达无快照的历史通知，防御路径只展示该通知自己的标题、时间与正文，元信息标记「历史通知」，发现区显示「这条历史通知未保存逐项发现明细。」，不再混入最新巡检的计数、时间、摘要或发现列表；新通知与清理后的正常数据不会进入该历史态。
+
+### 测试与文档
+
+- **测试**：`cargo test -p vein-runtime -- --test-threads=1` 全量 **107 passed / 0 failed**；`vein-runtime/src/patrol.rs` 新增 `legacy_notifications_without_run_are_pruned_and_persisted`，覆盖无 `run` 键的旧文件反序列化、旧通知过滤与磁盘写回、有效通知与去重集合/最近巡检保留；原状态文件往返与损坏隔离测试继续通过。`cargo fmt --all -- --check` 通过。
+- **前端验证**：`pnpm typecheck`、`pnpm build` 通过；15 个前端纯逻辑 `.test.ts` 文件 **110/110** 通过；`pnpm test:ui` 由 40 项增至 **41 项**全部通过，新增 native mock 回归验证旧通知无 `patrolRun` 且最新巡检为 0 项时，弹窗标题/摘要/时间均取自旧通知，元信息含「历史通知」且不含「共 0 项」，明细区提示历史通知未保存逐项明细，不出现最新巡检的摘要或发现列表。
+- **文档**：`release/preview.json`、`CHANGELOG.md`、`README.md`、`README.zh.md`、`SECURITY.md`、`docs/ARCHITECTURE.md`、`docs/DEVELOPMENT.md`、`docs/RELEASE.md`、`docs/USER_GUIDE.md`、`release/notes/preview.md` 与浏览器演示更新器同步到 `0.2.0-preview.7`（下一演示版本 `0.2.0-preview.8`）。本次为旧数据兼容和前端防错修复，不改巡检判定规则、通知触发策略、Rust 后端对外接口、密钥库或 Markdown/vault 数据格式；正式设计正常通知的视觉与交互无变化。`0.2.0-preview.7` 尚未发布到 GitHub Releases。
+
 ## 0.2.0-preview.6 — Preview（本地体验构建，2026-12-30；尚未公开发布）
 
-> 当前唯一版本源 `release/preview.json` 已升为 `0.2.0-preview.6`；该版本用于本地体验安装，但尚未打 tag、推送到 GitHub Release 或公开发布。最新公开发布仍是 `0.1.0-preview.12`，其产物不包含以下改动。
+> 交付 `0.2.0-preview.6` 时唯一版本源为 `release/preview.json` 的 `0.2.0-preview.6`；该版本用于本地体验安装，但尚未打 tag、推送到 GitHub Release 或公开发布。最新公开发布仍是 `0.1.0-preview.12`，其产物不包含以下改动。
 
 ### 改进
 

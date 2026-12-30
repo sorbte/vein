@@ -27,6 +27,8 @@ export interface BackendVerification {
   reviewBasis: string;
   bodyChanged: boolean;
   staleReason: string;
+  /** True while a metadata-only bootstrap entry's body digest is unchecked. */
+  provisional?: boolean;
 }
 
 export type McpWriteMode = "read-only" | "create-only" | "read-write";
@@ -39,6 +41,12 @@ export interface WireNote {
   title: string;
   /** Optional for older mock/backends; real vaults return frontmatter aliases. */
   aliases?: string[];
+  /**
+   * False for metadata-only bootstrap notes: `markdown` and `revision` are
+   * empty until `vein_read` loads the body. Missing/true keeps old mock and
+   * demo payloads fully loaded.
+   */
+  contentLoaded?: boolean;
   markdown: string;
   metadata: BackendMetadata;
   verification: BackendVerification;
@@ -319,6 +327,91 @@ export async function backendReadNote(id: string): Promise<WireNote> {
   return invoke<WireNote>("vein_read", { id });
 }
 
+/**
+ * Read one full note on demand. Supplying the bootstrap path lets the backend
+ * read exactly that file; a stale hint falls back to the id lookup.
+ */
+export async function backendOpenNote(id: string, path?: string): Promise<WireNote> {
+  requireBackend();
+  return invoke<WireNote>("vein_read", { id, path: path ?? null });
+}
+
+export interface BackendSearchResult {
+  id: string;
+  title: string;
+  tag: string;
+  snippet: string;
+}
+
+export interface BackendSearchSnapshot {
+  results: BackendSearchResult[];
+  warnings: string[];
+}
+
+/** On-demand full-text search over the core index. */
+export async function backendSearchNotes(query: string): Promise<BackendSearchSnapshot> {
+  requireBackend();
+  return invoke<BackendSearchSnapshot>("vein_search", { query });
+}
+
+export type BackendLinkKind = "standard" | "wikilink" | "block_ref" | "embed";
+
+export interface BackendGraphNode {
+  path: string;
+  id?: string | null;
+  title: string;
+  unmanaged: boolean;
+}
+
+/** Snake_case mirror of `vein_core::links::ResolvedLink`. */
+export interface BackendResolvedLink {
+  source_path: string;
+  source_id?: string | null;
+  source_title: string;
+  source_block_id?: string | null;
+  source_heading?: string | null;
+  kind: BackendLinkKind;
+  raw: string;
+  raw_target: string;
+  target_note: string;
+  anchor?: string | null;
+  resolved: boolean;
+  target_path?: string | null;
+  target_block?: string | null;
+  target_heading?: string | null;
+  ambiguous: boolean;
+  missing_target: boolean;
+  missing_block: boolean;
+  missing_heading: boolean;
+  candidates: string[];
+  context: string;
+  span_start: number;
+  span_end: number;
+  target_span_start: number;
+  target_span_end: number;
+}
+
+export interface BackendLinkDiagnostic {
+  kind: string;
+  source_path?: string | null;
+  target?: string | null;
+  message: string;
+  raw?: string | null;
+}
+
+/** Snake_case mirror of `vein_core::links::LinkGraph`. */
+export interface BackendLinkGraph {
+  nodes: BackendGraphNode[];
+  links: BackendResolvedLink[];
+  diagnostics: BackendLinkDiagnostic[];
+}
+
+/** Read-only link graph from the core index (lazy; no bodies in the payload). */
+export async function backendGraph(): Promise<BackendLinkGraph> {
+  requireBackend();
+  return invoke<BackendLinkGraph>("vein_graph");
+}
+
 export async function backendTakeOverLease(id: string): Promise<string> {
   requireBackend();
   return invoke<string>("vein_take_over_lease", { id });
@@ -344,9 +437,11 @@ export async function backendDeleteFolder(name: string): Promise<void> {
   return invoke<void>("vein_delete_folder", { name });
 }
 
-export async function backendRuntimeSnapshot(): Promise<RuntimeSnapshot> {
+export async function backendRuntimeSnapshot(includeIndex = true): Promise<RuntimeSnapshot> {
   requireBackend();
-  return invoke<RuntimeSnapshot>("runtime_snapshot");
+  // Bootstrap and the periodic poll pass false: core index_status may build or
+  // reconcile the index (reading every body), which must stay on demand.
+  return invoke<RuntimeSnapshot>("runtime_snapshot", { includeIndex });
 }
 
 export async function backendSaveRuntimeSettings(

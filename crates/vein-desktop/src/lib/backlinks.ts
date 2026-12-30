@@ -8,6 +8,7 @@
 // link in the source article again.
 
 import type { Block } from "../data/workspace";
+import type { BackendLinkGraph, BackendResolvedLink } from "./backend";
 
 export interface DerivedBacklink {
   source: string;
@@ -356,4 +357,108 @@ export function backlinksForNote(
   targetId: string,
 ): DerivedBacklink[] {
   return deriveBacklinks(notes)[targetId] ?? [];
+}
+
+function isWikiGraphLink(kind: string): boolean {
+  return kind === "wikilink" || kind === "block_ref" || kind === "embed";
+}
+
+function normalizedGraphPath(value: string): string {
+  return String(value || "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\.\//, "")
+    .toLowerCase();
+}
+
+/**
+ * The `data-link` value the editor uses for one core link: note target plus
+ * `#anchor` (the `|alias` display text is not part of `data-link`).
+ */
+export function graphLinkTarget(
+  link: Pick<BackendResolvedLink, "target_note" | "anchor">,
+): string {
+  const note = String(link.target_note || "").trim();
+  const anchor = String(link.anchor || "").trim();
+  return anchor ? `${note}#${anchor}` : note;
+}
+
+/**
+ * Derive the backlink panel from the backend's core link graph. This is used
+ * for sources whose bodies are not in frontend memory (lazy bootstrap) while
+ * loaded sources keep the instantaneous local derivation. Only wiki-style
+ * links (the same shapes the editor renders as `a.wikilink[data-link]`) are
+ * included, and archived sources stay out of the active-note panel exactly as
+ * the previous in-memory derivation did.
+ */
+export function deriveBacklinksFromGraph(
+  graph: BackendLinkGraph,
+  notes: readonly WikilinkNoteIdentity[],
+): Record<string, DerivedBacklink[]> {
+  const result: Record<string, DerivedBacklink[]> = {};
+  const byPath = new Map<string, WikilinkNoteIdentity>();
+  for (const note of notes) {
+    const path = normalizedGraphPath(note.path ?? "");
+    if (path && !byPath.has(path)) byPath.set(path, note);
+  }
+  const ordered = [...(graph.links || [])].sort((left, right) => {
+    const bySource = normalizedGraphPath(left.source_path).localeCompare(
+      normalizedGraphPath(right.source_path),
+    );
+    return bySource || left.span_start - right.span_start;
+  });
+  const occurrences = new Map<string, Map<string, number>>();
+  for (const link of ordered) {
+    if (!isWikiGraphLink(link.kind)) continue;
+    const source = byPath.get(normalizedGraphPath(link.source_path));
+    if (!source) continue;
+    const targetPath = normalizedGraphPath(link.target_path ?? "");
+    const target = targetPath ? byPath.get(targetPath) : undefined;
+    if (!target) continue;
+    const rawTarget = graphLinkTarget(link);
+    if (!rawTarget) continue;
+    if (target.id === source.id) continue;
+    let sourceOccurrences = occurrences.get(source.id);
+    if (!sourceOccurrences) {
+      sourceOccurrences = new Map<string, number>();
+      occurrences.set(source.id, sourceOccurrences);
+    }
+    const occurrence = sourceOccurrences.get(rawTarget) ?? 0;
+    sourceOccurrences.set(rawTarget, occurrence + 1);
+    const anchor = String(link.anchor || "").trim();
+    const type = link.kind === "block_ref" || anchor.startsWith("^")
+      ? "块引用"
+      : anchor
+        ? "标题引用"
+        : "引用";
+    const excerpt = truncate(String(link.context || "").replace(/\s+/g, " ").trim(), 88);
+    const heading = String(link.source_heading || "").trim();
+    (result[target.id] ??= []).push({
+      source: String(link.source_title || "").trim() || "未命名笔记",
+      type,
+      quote: excerpt ? `“${excerpt}”` : "",
+      context: heading ? `来自「${heading}」` : "提到了这篇笔记",
+      sourceId: source.id,
+      target: rawTarget,
+      occurrence,
+    });
+  }
+  return result;
+}
+
+/**
+ * Merge local (fresh, loaded-source) backlinks with backend records for
+ * sources that are still metadata-only. Loaded sources always win so an
+ * unsaved edit is reflected immediately; unloaded sources come from the core
+ * graph without loading every body into the renderer.
+ */
+export function mergeBacklinks(
+  local: readonly DerivedBacklink[],
+  backend: readonly DerivedBacklink[],
+  loadedSourceIds: ReadonlySet<string>,
+): DerivedBacklink[] {
+  const fromBackend = backend.filter(
+    (item) => !item.sourceId || !loadedSourceIds.has(item.sourceId),
+  );
+  return [...local, ...fromBackend];
 }

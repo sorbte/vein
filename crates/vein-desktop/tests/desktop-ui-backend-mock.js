@@ -58,6 +58,10 @@
   };
   const state = {
     notes: [note],
+    /** Full bodies kept by the mock so a lazy bootstrap can hand them out on vein_read. */
+    fullMarkdown: new Map([[note.id, note.markdown]]),
+    /** Note ids sent metadata-only from workspace_bootstrap. */
+    lazyNotes: new Set(),
     secrets: new Map(),
     calls: [],
     failSave: false,
@@ -162,13 +166,58 @@
         vault: "/tmp/vault",
         configDir: "/tmp/config",
         defaultVault: true,
-        notes: state.notes.map((entry) => ({ ...entry, metadata: { ...entry.metadata }, verification: { ...entry.verification } })),
+        notes: state.notes.map((entry) => {
+          const lazy = state.lazyNotes.has(entry.id);
+          return {
+            ...entry,
+            ...(lazy ? { contentLoaded: false, markdown: "", revision: "" } : {}),
+            metadata: { ...entry.metadata },
+            verification: { ...entry.verification },
+          };
+        }),
         warnings: [],
       },
       runtime: runtime(),
     }),
     shell_capabilities: () => ({ trayAvailable: false }),
     vein_folders: () => ({ defaultFolder: "", folders: [], warnings: [] }),
+    vein_read: (args) => {
+      state.calls.push({ cmd: "vein_read", args });
+      const current = state.notes.find((entry) => entry.id === args.id);
+      if (!current) throw "NOTE_NOT_FOUND: " + args.id;
+      const markdown = state.fullMarkdown.get(current.id) ?? current.markdown ?? "";
+      current.contentLoaded = true;
+      current.markdown = markdown;
+      if (!current.revision) current.revision = "rev-lazy";
+      return {
+        ...current,
+        contentLoaded: true,
+        markdown,
+        metadata: { ...current.metadata },
+        verification: { ...current.verification },
+      };
+    },
+    vein_graph: () => {
+      state.calls.push({ cmd: "vein_graph" });
+      return { nodes: [], links: [], diagnostics: [] };
+    },
+    vein_search: (args) => {
+      state.calls.push({ cmd: "vein_search", args });
+      const query = String(args.query || "").toLocaleLowerCase();
+      const results = state.notes
+        .filter((entry) => {
+          const text = [entry.title, entry.markdown || "", ...(entry.metadata.tags || [])].join(" ").toLocaleLowerCase();
+          return !query || text.includes(query);
+        })
+        .slice(0, 30)
+        .map((entry) => ({
+          id: entry.id,
+          title: entry.title,
+          tag: (entry.metadata.tags || []).join(" · ") || "未分组",
+          snippet: (entry.markdown || "").slice(0, 60),
+        }));
+      return { results, warnings: [] };
+    },
     app_info: () => ({
       name: "Vein",
       identifier: "dev.vein.ui-test",
@@ -212,7 +261,10 @@
       state.revisionSeq += 1;
       current.revision = "rev-" + state.revisionSeq;
       current.title = request.title || current.title;
-      if (typeof request.markdown === "string") current.markdown = request.markdown;
+      if (typeof request.markdown === "string") {
+        current.markdown = request.markdown;
+        state.fullMarkdown.set(current.id, request.markdown);
+      }
       if (request.metadata) current.metadata = { ...current.metadata, ...request.metadata };
       if (request.verification) {
         current.verification = { ...current.verification, ...request.verification };

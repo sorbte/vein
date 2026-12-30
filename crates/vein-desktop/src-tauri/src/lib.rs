@@ -37,7 +37,7 @@ use args::CliArgs;
 use desktop_backend::{
     Bootstrap, DeleteNoteRequest, DeletedNote, DesktopBackend, FoldersSnapshot, RenameNoteRequest,
     RuntimeSnapshot, SaveNoteRequest, SeedNote, StatusRequest, TrustReviewRequest,
-    VerifyPersonalRequest, WireFolder, WireNote,
+    VerifyPersonalRequest, WireFolder, WireNote, WireSearchSnapshot,
 };
 use vault_location::{OnboardingContext, OnboardingMode, VaultProbe, VaultProbeKind};
 
@@ -557,8 +557,30 @@ async fn vein_delete(
 }
 
 #[tauri::command]
-async fn vein_read(state: State<'_, AppState>, id: String) -> Result<WireNote, String> {
-    with_backend(&state, |backend| backend.read_note(&id))
+async fn vein_read(
+    state: State<'_, AppState>,
+    id: String,
+    path: Option<String>,
+) -> Result<WireNote, String> {
+    with_backend(&state, |backend| backend.read_note_at(&id, path.as_deref()))
+}
+
+/// Read-only, on-demand link graph derived from the core index. The frontend
+/// uses it lazily for backlinks, review link counts and the graph view instead
+/// of requiring every note body in memory after the metadata-first bootstrap.
+#[tauri::command]
+async fn vein_graph(state: State<'_, AppState>) -> Result<vein_core::links::LinkGraph, String> {
+    with_backend(&state, |backend| backend.graph())
+}
+
+/// On-demand full-text quick search (title, tags, summary and body) backed by
+/// the core index; returns only the fields the desktop overlay renders.
+#[tauri::command]
+async fn vein_search(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<WireSearchSnapshot, String> {
+    with_backend(&state, |backend| backend.search_notes(&query))
 }
 
 #[tauri::command]
@@ -661,8 +683,16 @@ async fn secret_prune(state: State<'_, AppState>, ids: Vec<String>) -> Result<Ve
 }
 
 #[tauri::command]
-async fn runtime_snapshot(state: State<'_, AppState>) -> Result<RuntimeSnapshot, String> {
-    with_backend(&state, |backend| Ok(backend.runtime_snapshot()))
+async fn runtime_snapshot(
+    state: State<'_, AppState>,
+    include_index: Option<bool>,
+) -> Result<RuntimeSnapshot, String> {
+    // The periodic 5s poll and bootstrap snapshot pass false so a large vault
+    // is not indexed (all bodies read) just to refresh notification badges.
+    // Opening settings/the data page requests the full snapshot explicitly.
+    with_backend(&state, |backend| {
+        Ok(backend.runtime_snapshot_with_index(include_index.unwrap_or(true)))
+    })
 }
 
 #[tauri::command]
@@ -1023,6 +1053,8 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
             vein_set_status,
             vein_delete,
             vein_read,
+            vein_graph,
+            vein_search,
             vein_take_over_lease,
             vein_rename,
             vein_folders,

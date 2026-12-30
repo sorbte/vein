@@ -13,8 +13,10 @@ import type {
 } from "react";
 import { Icon } from "./Icon";
 import type { Note } from "../data/workspace";
+import type { BackendLinkGraph } from "../lib/backend";
 import {
   buildGraphDataset,
+  buildGraphDatasetFromLinkGraph,
   buildGraphViewData,
   neighborIds,
   visibleNodeDegree,
@@ -54,6 +56,8 @@ import "../styles/graph.css";
 interface GraphViewProps {
   notes: Record<string, Note>;
   archivedNotes?: Record<string, Note>;
+  /** Core link graph fetched on demand; absent keeps the demo/in-memory graph. */
+  linkGraph?: BackendLinkGraph | null;
   activeNoteId: string | null;
   onOpenNote: (id: string) => void;
   preferences?: GraphPreferences;
@@ -151,6 +155,7 @@ const NON_GRAPH_SELECTOR =
 export function GraphView({
   notes,
   archivedNotes,
+  linkGraph,
   activeNoteId,
   onOpenNote,
   preferences,
@@ -184,7 +189,13 @@ export function GraphView({
   const focusSearchOnOpenRef = useRef(false);
   const pendingSelectRef = useRef<string | null>(null);
 
-  const dataset = useMemo(() => buildGraphDataset(notes, archivedNotes), [notes, archivedNotes]);
+  const dataset = useMemo(
+    () =>
+      linkGraph
+        ? buildGraphDatasetFromLinkGraph(notes, archivedNotes ?? {}, linkGraph)
+        : buildGraphDataset(notes, archivedNotes),
+    [notes, archivedNotes, linkGraph],
+  );
   const view = useMemo(
     () => buildGraphViewData(dataset, { showIsolated, showBroken, focusId: activeNoteId }),
     [dataset, showIsolated, showBroken, activeNoteId],

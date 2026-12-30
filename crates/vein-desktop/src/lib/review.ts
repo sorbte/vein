@@ -1,4 +1,5 @@
 import type { Note } from "../data/workspace";
+import type { BackendLinkGraph } from "./backend.ts";
 import {
   localIsoDate,
   type DocumentMetadata,
@@ -43,11 +44,63 @@ export function brokenLinkTargets(note: Note, notes: Record<string, Note>): stri
   });
 }
 
+function normalizedReviewPath(value: string): string {
+  return String(value || "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\.\//, "")
+    .toLowerCase();
+}
+
+/**
+ * Note ids that the core link graph reports with an unresolvable (missing or
+ * ambiguous) note-level wiki target. Used for metadata-only notes whose bodies
+ * are not in memory; loaded notes keep the local `brokenLinkTargets` check so
+ * unsaved edits update immediately. Anchor-only problems (missing heading or
+ * block) are not part of this desktop review category, matching the previous
+ * frontend semantics.
+ */
+export function brokenLinkNoteIdsFromGraph(
+  graph: BackendLinkGraph,
+  notes: Record<string, Note>,
+): Set<string> {
+  const knownPaths = new Set<string>();
+  const idsByPath = new Map<string, string>();
+  for (const note of Object.values(notes)) {
+    const path = normalizedReviewPath(note.path ?? "");
+    if (!path) continue;
+    knownPaths.add(path);
+    idsByPath.set(path, note.id);
+  }
+  const broken = new Set<string>();
+  for (const link of graph.links || []) {
+    if (link.kind !== "wikilink" && link.kind !== "block_ref" && link.kind !== "embed") continue;
+    const sourceId = idsByPath.get(normalizedReviewPath(link.source_path)) ?? link.source_id;
+    if (!sourceId || !notes[sourceId]) continue;
+    const targetPath = normalizedReviewPath(link.target_path ?? "");
+    if (targetPath && knownPaths.has(targetPath)) continue;
+    broken.add(sourceId);
+  }
+  return broken;
+}
+
+function effectiveBrokenLink(
+  note: Note,
+  notes: Record<string, Note>,
+  backendBrokenIds?: ReadonlySet<string>,
+): boolean {
+  if (note.contentLoaded === false) {
+    return Boolean(backendBrokenIds?.has(note.id));
+  }
+  return brokenLinkTargets(note, notes).length > 0;
+}
+
 export function reviewCategoriesForNote(
   note: Note,
   metadata: DocumentMetadata,
   verification: VerificationRecord | undefined,
   notes: Record<string, Note>,
+  backendBrokenIds?: ReadonlySet<string>,
 ): Set<ReviewCategory> {
   const result = new Set<ReviewCategory>();
   if (verification) {
@@ -63,7 +116,7 @@ export function reviewCategoriesForNote(
   }
   if (metadata.expiresAt && metadata.expiresAt < localIsoDate()) result.add("expired");
   if (metadata.status !== "active") result.add("inactive");
-  if (brokenLinkTargets(note, notes).length > 0) result.add("link");
+  if (effectiveBrokenLink(note, notes, backendBrokenIds)) result.add("link");
   return result;
 }
 
@@ -71,6 +124,7 @@ export function reviewCounts(
   notes: Record<string, Note>,
   metadataById: Record<string, DocumentMetadata>,
   verificationById: Record<string, VerificationRecord>,
+  backendBrokenIds?: ReadonlySet<string>,
 ): Record<ReviewCategory, number> {
   const counts: Record<ReviewCategory, number> = { due: 0, unverified: 0, expired: 0, inactive: 0, link: 0 };
   for (const note of Object.values(notes)) {
@@ -79,6 +133,7 @@ export function reviewCounts(
       metadataById[note.id] ?? { ...fallbackMetadata(note.tag) },
       verificationById[note.id],
       notes,
+      backendBrokenIds,
     );
     for (const category of categories) counts[category] += 1;
   }
@@ -90,6 +145,7 @@ export function matchingNoteIds(
   metadataById: Record<string, DocumentMetadata>,
   verificationById: Record<string, VerificationRecord>,
   category: ReviewCategory | null,
+  backendBrokenIds?: ReadonlySet<string>,
 ): Set<string> {
   const ids = new Set<string>();
   for (const note of Object.values(notes)) {
@@ -98,6 +154,7 @@ export function matchingNoteIds(
       metadataById[note.id] ?? fallbackMetadata(note.tag),
       verificationById[note.id],
       notes,
+      backendBrokenIds,
     );
     if (category ? categories.has(category) : categories.size > 0) ids.add(note.id);
   }

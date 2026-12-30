@@ -33,6 +33,8 @@ export interface VerificationRecord {
   reviewBasis: string;
   bodyChanged: boolean;
   staleReason: string;
+  /** Metadata-first bootstrap could not check the body digest yet. */
+  provisional?: boolean;
 }
 
 export const NOTE_KIND_OPTIONS: Array<{ value: NoteKind; label: string }> = [

@@ -1,35 +1,68 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./Icon";
-import { countNoteCharacters, stripMarkup, type Note } from "../data/workspace";
+import type { Note } from "../data/workspace";
+import { localSearchEntries, type SearchEntry } from "../lib/search";
 
 interface SearchOverlayProps {
   notes: Record<string, Note>;
+  /**
+   * Native mode: search the core index on demand so note bodies never have to
+   * be loaded into the frontend for full-text quick search. Demo mode omits it
+   * and keeps the in-memory implementation.
+   */
+  searchBackend?: (query: string) => Promise<SearchEntry[]>;
+  onSearchError?: (error: unknown) => void;
   initialQuery?: string;
   onClose: () => void;
   onOpen: (id: string) => void;
 }
 
-export function SearchOverlay({ notes, initialQuery = "", onClose, onOpen }: SearchOverlayProps) {
+export function SearchOverlay({
+  notes,
+  searchBackend,
+  onSearchError,
+  initialQuery = "",
+  onClose,
+  onOpen,
+}: SearchOverlayProps) {
   const [query, setQuery] = useState(initialQuery);
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const entries = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase();
-    const matches = Object.values(notes).filter((note) => {
-      if (!q) return true;
-      const text = [note.title, note.tag, ...note.blocks.map(blockText)].join(" ").toLocaleLowerCase();
-      return text.includes(q);
-    });
-    if (q) {
-      const score = (note: Note) => {
-        if (note.title.toLocaleLowerCase().includes(q)) return 3;
-        if (note.tag.toLocaleLowerCase().includes(q)) return 2;
-        return 1;
-      };
-      matches.sort((a, b) => score(b) - score(a));
+  const searchBackendRef = useRef(searchBackend);
+  searchBackendRef.current = searchBackend;
+  const onSearchErrorRef = useRef(onSearchError);
+  onSearchErrorRef.current = onSearchError;
+  const [backendResult, setBackendResult] = useState<{ query: string; entries: SearchEntry[] } | null>(null);
+
+  // Local metadata/body search doubles as the immediate result set while the
+  // backend index answers a non-empty query (and as the fallback on failure).
+  const localEntries = useMemo(() => localSearchEntries(notes, query), [notes, query]);
+  const trimmedQuery = query.trim();
+  useEffect(() => {
+    if (!searchBackendRef.current || !trimmedQuery) {
+      setBackendResult(null);
+      return;
     }
-    return matches.slice(0, 30);
-  }, [notes, query]);
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void searchBackendRef.current?.(trimmedQuery)
+        .then((results) => {
+          if (active) setBackendResult({ query: trimmedQuery, entries: results });
+        })
+        .catch((error) => {
+          if (!active) return;
+          setBackendResult(null);
+          onSearchErrorRef.current?.(error);
+        });
+    }, 150);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [trimmedQuery, Boolean(searchBackend)]);
+  const entries = backendResult && backendResult.query === trimmedQuery
+    ? backendResult.entries
+    : localEntries;
 
   useEffect(() => {
     inputRef.current?.focus({ preventScroll: true });
@@ -86,12 +119,12 @@ export function SearchOverlay({ notes, initialQuery = "", onClose, onOpen }: Sea
               <strong>没有找到匹配的笔记</strong>
               <span>换一个关键词试试，可以搜索标题、标签或正文。</span>
             </div>
-          ) : entries.map((note, index) => (
-            <div className={`search-result${index === selected ? " is-selected" : ""}`} id={`search-option-${note.id}`} role="option" aria-selected={index === selected} key={note.id} onMouseEnter={() => setSelected(index)} onClick={() => openSelected(note.id)}>
+          ) : entries.map((entry, index) => (
+            <div className={`search-result${index === selected ? " is-selected" : ""}`} id={`search-option-${entry.id}`} role="option" aria-selected={index === selected} key={entry.id} onMouseEnter={() => setSelected(index)} onClick={() => openSelected(entry.id)}>
               <span className="search-result-icon" aria-hidden="true"><Icon name="ic-tabler-file-outline" /></span>
               <span className="search-result-copy">
-                <span className="search-result-title">{highlight(note.title || "未命名笔记", query)}</span>
-                <span className="search-result-sub"><span className="search-result-path">{note.tag} / {note.title || "未命名笔记"}</span><span className="search-result-snippet">{highlight(snippetFor(note, query), query)}</span></span>
+                <span className="search-result-title">{highlight(entry.title || "未命名笔记", query)}</span>
+                <span className="search-result-sub"><span className="search-result-path">{entry.tag} / {entry.title || "未命名笔记"}</span><span className="search-result-snippet">{highlight(entry.snippet, query)}</span></span>
               </span>
               <span className="search-result-enter" aria-hidden="true">↵</span>
             </div>
@@ -100,27 +133,6 @@ export function SearchOverlay({ notes, initialQuery = "", onClose, onOpen }: Sea
       </section>
     </div>
   );
-}
-
-function blockText(block: Note["blocks"][number]): string {
-  if (block.type === "heading") return block.text;
-  if (block.type === "tasks") return block.items.map((item) => stripMarkup(item.html)).join(" ");
-  return stripMarkup(block.html);
-}
-
-function snippetFor(note: Note, query: string): string {
-  const text = note.blocks.map(blockText).join(" ").replace(/\s+/g, " ").trim();
-  if (!text) return `${countNoteCharacters(note)} 字`;
-  const needle = query.trim().toLocaleLowerCase();
-  if (needle) {
-    const at = text.toLocaleLowerCase().indexOf(needle);
-    if (at > 36) {
-      const start = Math.max(0, at - 24);
-      const end = Math.min(text.length, at + needle.length + 40);
-      return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
-    }
-  }
-  return `${text.slice(0, 60)}${text.length > 60 ? "…" : ""}`;
 }
 
 function highlight(text: string, query: string) {

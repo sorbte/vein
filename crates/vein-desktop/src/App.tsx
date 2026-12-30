@@ -80,7 +80,9 @@ import {
 import { noteViewDefaults } from "./lib/noteView";
 import {
   deriveBacklinks,
+  deriveBacklinksFromGraph,
   linkIdentityChanged,
+  mergeBacklinks,
   noteIdFromLinkTarget,
   parseWikilinkTarget,
   resolveWikilinkTarget,
@@ -103,7 +105,8 @@ import {
   type DocumentMetadata,
   type VerificationRecord,
 } from "./types/documents";
-import { matchingNoteIds, reviewCounts } from "./lib/review";
+import { brokenLinkNoteIdsFromGraph, matchingNoteIds, reviewCounts } from "./lib/review";
+import { hasLoadedRevision, noteContentLoaded } from "./lib/lazyContent";
 import {
   applyStoredPresentation,
   forgetNotePresentation,
@@ -133,13 +136,15 @@ import {
   backendDeleteFolder,
   backendDeleteNote,
   backendFolders,
+  backendGraph,
   backendMarkAllNotificationsRead,
   backendMarkNotificationRead,
-  backendReadNote,
+  backendOpenNote,
   backendRebuildIndex,
   backendRenameNote,
   backendRunPatrol,
   backendSaveNote,
+  backendSearchNotes,
   backendSaveRuntimeSettings,
   backendSetStatus,
   backendSetStdio,
@@ -150,6 +155,7 @@ import {
   readShellCapabilities,
   usesNativeBackend,
   type BackendFolder,
+  type BackendLinkGraph,
   type BackendMetadata,
   type BackendVerification,
   type RuntimeDesktopSettings,
@@ -158,6 +164,7 @@ import {
   type WireNote,
 } from "./lib/backend";
 import { blocksToMarkdown, markdownToBlocks } from "./editor/markdown";
+import type { SearchEntry } from "./lib/search";
 import { pruneUnreferencedSecrets } from "./lib/secrets";
 import { runPendingSecretPrune } from "./lib/secretPrune";
 import {
@@ -263,11 +270,15 @@ function uiVerificationFromWire(verification: BackendVerification): Verification
 }
 
 function noteFromWire(wire: WireNote): Note {
-  let blocks = markdownToBlocks(wire.markdown);
-  if (blocks.length === 0) {
+  // Metadata-only bootstrap entries must never look like an editable empty
+  // document. Their blocks stay empty until `vein_read` replaces the note with
+  // the full body and revision; older mocks omit contentLoaded and stay loaded.
+  const contentLoaded = wire.contentLoaded !== false;
+  let blocks = contentLoaded ? markdownToBlocks(wire.markdown ?? "") : [];
+  if (contentLoaded && blocks.length === 0) {
     blocks = [{ type: "p", id: `backend-empty-${wire.id}-${Date.now()}`, html: "" }];
   }
-  blocks = applyStoredPresentation(wire.id, blocks);
+  if (contentLoaded) blocks = applyStoredPresentation(wire.id, blocks);
   const metadata = uiMetadataFromWire(wire.metadata);
   const verification = uiVerificationFromWire(wire.verification);
   return {
@@ -281,6 +292,8 @@ function noteFromWire(wire: WireNote): Note {
     backlinks: [],
     path: wire.path,
     aliases: wire.aliases ? [...wire.aliases] : [],
+    contentLoaded,
+    summary: wire.metadata.summary,
   };
 }
 
@@ -432,6 +445,9 @@ export default function App() {
   const [slowLaunch, setSlowLaunch] = useState(false);
   const [backendError, setBackendError] = useState("");
   const [runtimeInfo, setRuntimeInfo] = useState<RuntimeSnapshot | null>(null);
+  /** Core link graph fetched lazily for backlinks/graph/review link counts. */
+  const [linkGraphData, setLinkGraphData] = useState<BackendLinkGraph | null>(null);
+  const [linkGraphRevision, setLinkGraphRevision] = useState(0);
   const [trayAvailable, setTrayAvailable] = useState(false);
   const [appVersion, setAppVersion] = useState("0.1.0");
   const [patrolDetail, setPatrolDetail] = useState<PatrolDetailNotice | null>(null);
@@ -508,6 +524,13 @@ export default function App() {
   const bootstrapStartedRef = useRef(false);
   const revisionsRef = useRef<Record<string, string>>({});
   const savePromisesRef = useRef<Map<string, Promise<void>>>(new Map());
+  /** Deduplicates concurrent on-demand content reads for the same note. */
+  const loadingNotesRef = useRef<Map<string, Promise<Note>>>(new Map());
+  /** Monotonic token so a slow read can never steal navigation from a newer one. */
+  const navigationSeqRef = useRef(0);
+  const linkGraphGenerationRef = useRef(0);
+  const linkGraphPromiseRef = useRef<Promise<BackendLinkGraph | null> | null>(null);
+  const linkGraphCacheRef = useRef<{ data: BackendLinkGraph; generation: number } | null>(null);
   const dirtyBodiesRef = useRef<Set<string>>(new Set());
   /** Secret ids whose fields were unencrypted; pruned only after a durable save. */
   const pendingSecretRemovalsRef = useRef<Set<string>>(new Set());
@@ -569,12 +592,36 @@ export default function App() {
   const activeNote = activeView === "editor" ? (notes[activeTabId] ?? null) : null;
   const activeNoteId = activeNote?.id ?? null;
   const derivedBacklinks = useMemo(() => deriveBacklinks(Object.values(notes)), [notes]);
+  const backendDerivedBacklinks = useMemo(
+    () =>
+      linkGraphData && backendEnabledRef.current
+        ? deriveBacklinksFromGraph(linkGraphData, Object.values(notes))
+        : null,
+    [linkGraphData, notes],
+  );
+  const loadedBacklinkSourceIds = useMemo(
+    () =>
+      new Set(
+        Object.values(notes)
+          .filter((note) => noteContentLoaded(note))
+          .map((note) => note.id),
+      ),
+    [notes],
+  );
   const activeBacklinks = useMemo<Backlink[]>(() => {
     if (!activeNote) return [];
-    // Both native and demo modes show only links that really exist in the
-    // currently loaded note bodies; seed-only backlink records would be stale.
-    return derivedBacklinks[activeNote.id] ?? [];
-  }, [activeNote, derivedBacklinks]);
+    // Loaded sources use the immediate local derivation (fresh after an
+    // unsaved edit); sources still metadata-only are covered by the core link
+    // graph fetched on demand. Demo mode has no backend graph and keeps only
+    // the in-memory derivation.
+    const local = derivedBacklinks[activeNote.id] ?? [];
+    if (!backendEnabledRef.current || !backendDerivedBacklinks) return local;
+    return mergeBacklinks(
+      local,
+      backendDerivedBacklinks[activeNote.id] ?? [],
+      loadedBacklinkSourceIds,
+    );
+  }, [activeNote, derivedBacklinks, backendDerivedBacklinks, loadedBacklinkSourceIds]);
   const editorNote = useMemo(
     () => (activeNote ? { ...activeNote, backlinks: activeBacklinks } : null),
     [activeNote, activeBacklinks],
@@ -843,6 +890,78 @@ export default function App() {
     void bootstrapBackend();
   }, []);
   useEffect(() => {
+    if (activeView !== "graph" || !backendEnabledRef.current || !backendReadyRef.current) return;
+    let cancelled = false;
+    void ensureLinkGraph()
+      .then((data) => {
+        if (!cancelled && data) setLinkGraphData(data);
+      })
+      .catch((error) => {
+        console.error("Unable to load link graph", error);
+        if (!cancelled) toast(`读取图谱失败：${errorMessage(error)}`);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeView, linkGraphRevision, backendStatus]);
+  useEffect(() => {
+    if (
+      activeView !== "editor" ||
+      !activeNoteId ||
+      !effectiveContextOpen ||
+      contextTab !== "links" ||
+      !backendEnabledRef.current ||
+      !backendReadyRef.current
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void ensureLinkGraph()
+      .then((data) => {
+        if (!cancelled && data) setLinkGraphData(data);
+      })
+      .catch((error) => {
+        console.error("Unable to load backlinks", error);
+        if (!cancelled) toast(`读取反向链接失败：${errorMessage(error)}`);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // `linkGraphRevision` is intentionally omitted: a save already updates
+    // loaded sources locally and must not rebuild the graph on every autosave.
+  }, [activeView, activeNoteId, effectiveContextOpen, contextTab, backendStatus]);
+  useEffect(() => {
+    if (!(filterOpen || reviewOnly || reviewCategory)) return;
+    if (!backendEnabledRef.current || !backendReadyRef.current) return;
+    let cancelled = false;
+    void ensureLinkGraph()
+      .then((data) => {
+        if (!cancelled && data) setLinkGraphData(data);
+      })
+      .catch((error) => {
+        console.error("Unable to load review link state", error);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filterOpen, reviewOnly, reviewCategory, backendStatus, linkGraphRevision]);
+  useEffect(() => {
+    // Defensive recovery: the active editor note is always loaded before its
+    // tab becomes active. If any unexpected path ever exposes metadata-only
+    // content here, load it and keep the editor unmounted in the meantime.
+    if (activeView !== "editor" || !activeNoteId || !backendEnabledRef.current) return;
+    const note = notesRef.current[activeNoteId];
+    if (!note || noteContentLoaded(note)) return;
+    let cancelled = false;
+    void ensureNoteLoaded(activeNoteId).catch((error) => {
+      console.error("Unable to read the active note", error);
+      if (!cancelled) toast(`重新读取失败：${errorMessage(error)}`);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeView, activeNoteId, backendStatus, editorEpoch]);
+  useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
     const meta = document.querySelector('meta[name="color-scheme"]');
     meta?.setAttribute("content", resolvedTheme);
@@ -900,7 +1019,10 @@ export default function App() {
       const snapshotMeta = metadataRef.current[id] ?? emptyMetadata(snapshotNote.tag);
       const snapshotVerification = verificationsRef.current[id] ?? emptyVerification();
       const expectedRevision = revisionsRef.current[id];
-      if (!expectedRevision) {
+      if (!hasLoadedRevision(snapshotNote, expectedRevision)) {
+        // Metadata-only notes never get here through the UI (every write path
+        // awaits ensureNoteLoaded), but a missing body/revision must never be
+        // saved as an empty document.
         toast("这篇笔记尚未从本地后端载入，暂时无法保存");
         continue;
       }
@@ -939,6 +1061,7 @@ export default function App() {
           // other dirty note could still reference the same id.
           void prunePendingSecretsAfterSave();
           syncNoteLinkIdentity(id, saved);
+          invalidateLinkGraph();
           if (saved.warnings?.length) {
             toast(saved.warnings[0]);
           } else if (manual) {
@@ -1012,6 +1135,8 @@ export default function App() {
   }, [dirtyIds, backendStatus]);
 
   const markDirty = (id: string, bodyChanged = true) => {
+    const current = notesRef.current[id];
+    if (current && !noteContentLoaded(current)) return;
     const next = new Set(dirtyIdsRef.current);
     if (next.has(id)) {
       if (bodyChanged && !dirtyBodiesRef.current.has(id)) {
@@ -1049,7 +1174,7 @@ export default function App() {
     bodyChanged = true,
   ) => {
     const current = notesRef.current[id];
-    if (!current) return;
+    if (!current || !noteContentLoaded(current)) return;
     const next = updater(current);
     if (next === current) return;
     const all = { ...notesRef.current, [id]: next };
@@ -1057,6 +1182,129 @@ export default function App() {
     setNotes(all);
     if (mark) markDirty(id, bodyChanged);
   };
+
+  /**
+   * Replace one metadata-only entry with the full body/revision returned by
+   * `vein_read`. Never overwrites a note that has already been loaded or
+   * edited in the meantime, and updates the saved snapshot + revision so later
+   * saves carry the real loaded revision.
+   */
+  function applyLoadedNoteWire(saved: WireNote): void {
+    const loaded = noteFromWire(saved);
+    const metadata = uiMetadataFromWire(saved.metadata);
+    const verification = uiVerificationFromWire(saved.verification);
+    revisionsRef.current[saved.id] = saved.revision;
+    const activeCurrent = notesRef.current[saved.id];
+    if (activeCurrent && activeCurrent.contentLoaded === false) {
+      const nextNotes = { ...notesRef.current, [saved.id]: loaded };
+      const nextMetadata = { ...metadataRef.current, [saved.id]: metadata };
+      const nextVerifications = { ...verificationsRef.current, [saved.id]: verification };
+      notesRef.current = nextNotes;
+      metadataRef.current = nextMetadata;
+      verificationsRef.current = nextVerifications;
+      savedRef.current = { ...savedRef.current, [saved.id]: clone(loaded) };
+      savedMetadataRef.current = { ...savedMetadataRef.current, [saved.id]: clone(metadata) };
+      savedVerificationsRef.current = {
+        ...savedVerificationsRef.current,
+        [saved.id]: clone(verification),
+      };
+      setNotes(nextNotes);
+      setMetadata(nextMetadata);
+      setVerifications(nextVerifications);
+    }
+    const archivedCurrent = archivedRef.current[saved.id];
+    if (archivedCurrent && archivedCurrent.contentLoaded === false) {
+      const nextArchived = { ...archivedRef.current, [saved.id]: loaded };
+      const nextArchivedMetadata = { ...archivedMetadataRef.current, [saved.id]: metadata };
+      const nextArchivedVerifications = {
+        ...archivedVerificationsRef.current,
+        [saved.id]: verification,
+      };
+      archivedRef.current = nextArchived;
+      archivedMetadataRef.current = nextArchivedMetadata;
+      archivedVerificationsRef.current = nextArchivedVerifications;
+      setArchived(nextArchived);
+      setArchivedMetadata(nextArchivedMetadata);
+      setArchivedVerifications(nextArchivedVerifications);
+    }
+  }
+
+  /**
+   * Load one note's body + revision on demand. Concurrent callers share one
+   * read; errors propagate so every write path can refuse before mutating.
+   */
+  function ensureNoteLoaded(id: string): Promise<Note> {
+    const current = notesRef.current[id] ?? archivedRef.current[id];
+    if (!current) return Promise.reject(new Error("这篇笔记不在当前书库中"));
+    if (noteContentLoaded(current)) {
+      return Promise.resolve(notesRef.current[id] ?? archivedRef.current[id] ?? current);
+    }
+    const running = loadingNotesRef.current.get(id);
+    if (running) return running;
+    const path = current.path;
+    let job!: Promise<Note>;
+    job = backendOpenNote(id, path)
+      .then((saved) => {
+        if (saved.contentLoaded === false || saved.id !== id) {
+          throw new Error("本地后端未返回完整笔记正文");
+        }
+        applyLoadedNoteWire(saved);
+        return notesRef.current[id] ?? archivedRef.current[id] ?? noteFromWire(saved);
+      })
+      .finally(() => {
+        if (loadingNotesRef.current.get(id) === job) loadingNotesRef.current.delete(id);
+      });
+    loadingNotesRef.current.set(id, job);
+    return job;
+  }
+
+  /** Mark the cached core link graph stale after any link-affecting write. */
+  function invalidateLinkGraph(): void {
+    linkGraphGenerationRef.current += 1;
+    linkGraphCacheRef.current = null;
+    linkGraphPromiseRef.current = null;
+    setLinkGraphRevision((value) => value + 1);
+  }
+
+  /**
+   * Lazily fetch the core link graph (index reconciled on demand by core).
+   * Shared by backlinks, review link counts and the graph view.
+   */
+  function ensureLinkGraph(): Promise<BackendLinkGraph | null> {
+    if (!backendEnabledRef.current) return Promise.resolve(null);
+    const cached = linkGraphCacheRef.current;
+    if (cached && cached.generation === linkGraphGenerationRef.current) {
+      return Promise.resolve(cached.data);
+    }
+    const pending = linkGraphPromiseRef.current;
+    if (pending) return pending;
+    if (!backendReadyRef.current) return Promise.reject(new Error("本地知识库尚未就绪"));
+    const generation = linkGraphGenerationRef.current;
+    let job!: Promise<BackendLinkGraph | null>;
+    job = backendGraph()
+      .then((data) => {
+        if (generation === linkGraphGenerationRef.current) {
+          linkGraphCacheRef.current = { data, generation };
+          setLinkGraphData(data);
+        }
+        return data;
+      })
+      .finally(() => {
+        if (linkGraphPromiseRef.current === job) linkGraphPromiseRef.current = null;
+      });
+    linkGraphPromiseRef.current = job;
+    return job;
+  }
+
+  async function searchEntriesFromBackend(query: string): Promise<SearchEntry[]> {
+    const snapshot = await backendSearchNotes(query);
+    return snapshot.results.map((entry) => ({
+      id: entry.id,
+      title: entry.title,
+      tag: entry.tag,
+      snippet: entry.snippet,
+    }));
+  }
 
   /** Keep stem/path/alias resolution in sync after a save that may have
    *  renamed the Markdown file or upgraded aliases without clobbering newer
@@ -1089,6 +1337,10 @@ export default function App() {
   const saveNow = () => {
     const note = activeNote;
     if (!note) return;
+    if (!noteContentLoaded(note)) {
+      toast("这篇笔记尚未从本地后端载入，暂时无法保存");
+      return;
+    }
     if (backendEnabledRef.current) {
       if (!backendReadyRef.current) {
         toast("本地知识库尚未就绪，请稍候重试");
@@ -1125,6 +1377,7 @@ export default function App() {
 
   const removeTabsNow = (ids: string[], rememberClosed = true) => {
     if (ids.length === 0) return;
+    navigationSeqRef.current += 1;
     const closing = new Set(ids);
     const index = tabs.findIndex((tab) => closing.has(tab));
     let remaining = tabs.filter((tab) => !closing.has(tab));
@@ -1184,15 +1437,29 @@ export default function App() {
   };
   const closeTab = (id: string) => closeTabs([id], true);
 
-  const openNote = (id: string, options?: { newTab?: boolean }) => {
-    const note = notesRef.current[id];
-    if (!note) return;
-    const switching = id !== activeTabId;
+  const openNote = async (id: string, options?: { newTab?: boolean }): Promise<boolean> => {
+    if (!notesRef.current[id]) return false;
+    const sequence = ++navigationSeqRef.current;
+    let loaded: Note;
+    try {
+      loaded = await ensureNoteLoaded(id);
+    } catch (error) {
+      console.error("Unable to read note on demand", error);
+      if (sequence === navigationSeqRef.current) toast(`重新读取失败：${errorMessage(error)}`);
+      return false;
+    }
+    // A newer navigation (another note, a blank tab, graph) wins; the read is
+    // still cached on the note object, but it must not steal the active view.
+    if (sequence !== navigationSeqRef.current) return false;
+    const note = notesRef.current[id] ?? loaded;
+    if (!note || !noteContentLoaded(note)) return false;
+    const currentActiveTabId = currentTabViewRef.current.activeTabId;
+    const switching = id !== currentActiveTabId;
     if (switching) saveCurrentTabView();
     setTabs((previous) => {
       if (previous.includes(id)) return previous;
       if (options?.newTab) return [...previous, id];
-      const blank = previous.find((tab) => tab === activeTabId && blankPrefix(tab));
+      const blank = previous.find((tab) => tab === currentActiveTabId && blankPrefix(tab));
       return blank ? previous.map((tab) => (tab === blank ? id : tab)) : [...previous, id];
     });
     setActiveTabId(id);
@@ -1203,10 +1470,31 @@ export default function App() {
     setFilterOpen(false);
     setAiOpen(false);
     if (switching) restoreTabView(id);
+    return true;
   };
 
-  const selectTab = (id: string) => {
-    const switching = id !== activeTabId;
+  const selectTab = async (id: string) => {
+    const sequence = ++navigationSeqRef.current;
+    if (id === GRAPH_TAB) {
+      try {
+        await ensureLinkGraph();
+      } catch (error) {
+        console.error("Unable to load link graph", error);
+        if (sequence === navigationSeqRef.current) toast(`读取图谱失败：${errorMessage(error)}`);
+        return;
+      }
+    } else if (!blankPrefix(id) && notesRef.current[id]) {
+      try {
+        await ensureNoteLoaded(id);
+      } catch (error) {
+        console.error("Unable to read note on demand", error);
+        if (sequence === navigationSeqRef.current) toast(`重新读取失败：${errorMessage(error)}`);
+        return;
+      }
+    }
+    if (sequence !== navigationSeqRef.current) return;
+    const currentActiveTabId = currentTabViewRef.current.activeTabId;
+    const switching = id !== currentActiveTabId;
     if (switching) saveCurrentTabView();
     setActiveTabId(id);
     if (id !== GRAPH_TAB && !blankPrefix(id) && notesRef.current[id]) setLastEditorNoteId(id);
@@ -1226,6 +1514,7 @@ export default function App() {
   };
 
   const newBlankTab = () => {
+    navigationSeqRef.current += 1;
     saveCurrentTabView();
     const id = `${BLANK_PREFIX}${++sequenceRef.current}`;
     setTabs((previous) => [...previous, id]);
@@ -1243,6 +1532,13 @@ export default function App() {
   ) {
     setPresentationScope(boot.workspace.vault);
     setNoteStyles(readNoteStyleOverrides());
+    loadingNotesRef.current.clear();
+    navigationSeqRef.current += 1;
+    linkGraphGenerationRef.current += 1;
+    linkGraphCacheRef.current = null;
+    linkGraphPromiseRef.current = null;
+    setLinkGraphData(null);
+    setLinkGraphRevision((value) => value + 1);
     backendFoldersRef.current = backendFolderList;
     const nextNotes: Record<string, Note> = {};
     const nextMetadata: Record<string, DocumentMetadata> = {};
@@ -1365,6 +1661,20 @@ export default function App() {
       }
       setTrayAvailable(capabilities.trayAvailable);
       applyBackendBootstrap(boot, folderListing?.folders ?? []);
+      // Keep the existing launch screen until the first visible note has its
+      // body + revision loaded on demand; every other note stays metadata-only.
+      const firstActiveId = Object.keys(notesRef.current)[0];
+      if (firstActiveId) {
+        try {
+          await ensureNoteLoaded(firstActiveId);
+        } catch (error) {
+          const message = errorMessage(error);
+          console.error("Unable to read the first note", error);
+          setBackendError(`重新读取失败：${message}`);
+          setBackendStatus("error");
+          return;
+        }
+      }
       setBackendStatus("ready");
       const firstWarning =
         boot.workspace.warnings[0] ??
@@ -1389,6 +1699,7 @@ export default function App() {
     if (noteCreationPendingRef.current) return;
     noteCreationPendingRef.current = true;
     const originTabId = currentTabViewRef.current.activeTabId;
+    const creationSequence = navigationSeqRef.current;
     saveCurrentTabView();
     const customLabel = customFolderLabel(folderId);
     const tag = defaultTagForFolderId(folderId);
@@ -1430,7 +1741,11 @@ export default function App() {
       notesRef.current = nextNotes;
       setNotes(nextNotes);
       clearDirtyIds([saved.id]);
-      if (currentTabViewRef.current.activeTabId === originTabId) {
+      invalidateLinkGraph();
+      if (
+        currentTabViewRef.current.activeTabId === originTabId &&
+        navigationSeqRef.current === creationSequence
+      ) {
         // Only take over the view if the user is still where they started the
         // creation; otherwise add the tab in the background without stealing
         // focus from whatever they switched to while the request was running.
@@ -1573,7 +1888,18 @@ export default function App() {
     }
   };
 
-  const openGraph = () => {
+  const openGraph = async () => {
+    const sequence = ++navigationSeqRef.current;
+    try {
+      // Native mode: load the core link graph before showing the view so no
+      // note body is needed in frontend memory (demo mode resolves to null).
+      await ensureLinkGraph();
+    } catch (error) {
+      console.error("Unable to load link graph", error);
+      if (sequence === navigationSeqRef.current) toast(`读取图谱失败：${errorMessage(error)}`);
+      return;
+    }
+    if (sequence !== navigationSeqRef.current) return;
     saveCurrentTabView();
     setTabs((previous) => (previous.includes(GRAPH_TAB) ? previous : [...previous, GRAPH_TAB]));
     setActiveTabId(GRAPH_TAB);
@@ -1662,7 +1988,7 @@ export default function App() {
     try {
       const running = savePromisesRef.current.get(id);
       if (running) await running.catch(() => undefined);
-      const saved = await backendReadNote(id);
+      const saved = await backendOpenNote(id, notesRef.current[id]?.path);
       const note = noteFromWire(saved);
       const metadata = uiMetadataFromWire(saved.metadata);
       const verification = uiVerificationFromWire(saved.verification);
@@ -1681,6 +2007,7 @@ export default function App() {
       setVerifications(nextVerifications);
       clearDirtyIds([id]);
       setEditorEpoch((value) => value + 1);
+      invalidateLinkGraph();
       if (!quiet) toast("已从本地 Markdown 重新加载");
     } catch (error) {
       console.error("Unable to reload note from disk", error);
@@ -1695,6 +2022,7 @@ export default function App() {
     noteVerification: VerificationRecord,
     message: string,
   ) {
+    navigationSeqRef.current += 1;
     setArchived((previous) => ({ ...previous, [id]: clone(note) }));
     setArchivedMetadata((previous) => ({ ...previous, [id]: clone(noteMeta) }));
     setArchivedVerifications((previous) => ({ ...previous, [id]: clone(noteVerification) }));
@@ -1776,6 +2104,7 @@ export default function App() {
         try {
           const running = savePromisesRef.current.get(id);
           if (running) await running.catch(() => undefined);
+          await ensureNoteLoaded(id);
           const expectedRevision = revisionsRef.current[id];
           if (!expectedRevision) throw new Error("缺少已载入的笔记 revision");
           const latestNote = notesRef.current[id] ?? note;
@@ -1798,6 +2127,7 @@ export default function App() {
             verification: backendVerificationFromUi(latestVerification),
           });
           revisionsRef.current[id] = saved.revision;
+          invalidateLinkGraph();
           const finalMeta = uiMetadataFromWire(saved.metadata);
           // archiveReturnLabel is UI-only and not part of the native save DTO,
           // so restore it after the save round-trip.
@@ -1855,6 +2185,7 @@ export default function App() {
       }
       void (async () => {
         try {
+          await ensureNoteLoaded(id);
           const expectedRevision = revisionsRef.current[id];
           if (!expectedRevision) throw new Error("缺少已载入的笔记 revision");
           const saved = await backendSetStatus({ id, expectedRevision, status: "active" });
@@ -2516,13 +2847,15 @@ export default function App() {
       else toast(`没有找到笔记《${label}》`);
       return;
     }
-    if (openInNewTab) {
-      openNote(target.noteId, { newTab: true });
-    } else if (target.noteId !== activeTabId) {
-      openNote(target.noteId);
-    }
+    const navigating = openInNewTab
+      ? openNote(target.noteId, { newTab: true })
+      : target.noteId !== currentTabViewRef.current.activeTabId
+        ? openNote(target.noteId)
+        : Promise.resolve(true);
     if (target.anchor) {
-      requestLinkReveal(target.noteId, { kind: "anchor", anchor: target.anchor });
+      void navigating.then((opened) => {
+        if (opened) requestLinkReveal(target.noteId, { kind: "anchor", anchor: target.anchor });
+      });
     }
   };
 
@@ -2541,16 +2874,19 @@ export default function App() {
       else toast(`没有找到来源笔记《${item.source}》`);
       return;
     }
-    if (openInNewTab) {
-      openNote(sourceId, { newTab: true });
-    } else if (sourceId !== activeTabId) {
-      openNote(sourceId);
-    }
+    const navigating = openInNewTab
+      ? openNote(sourceId, { newTab: true })
+      : sourceId !== currentTabViewRef.current.activeTabId
+        ? openNote(sourceId)
+        : Promise.resolve(true);
     if (item.target != null) {
-      requestLinkReveal(sourceId, {
-        kind: "occurrence",
-        target: item.target,
-        occurrence: item.occurrence ?? 0,
+      void navigating.then((opened) => {
+        if (!opened || item.target == null) return;
+        requestLinkReveal(sourceId, {
+          kind: "occurrence",
+          target: item.target,
+          occurrence: item.occurrence ?? 0,
+        });
       });
     }
   };
@@ -2676,11 +3012,14 @@ export default function App() {
       if (!current) return;
       const oldTitle = current.title;
       const cleanTitle = nextTitle.trim() || "未命名笔记";
-      mutateNote(target, (note) => ({ ...note, title: cleanTitle, updated: "刚刚更新" }), true, false);
-      setMoveTargetId(null);
-      setManageModal(null);
       const job = (async () => {
         try {
+          // Renaming needs the loaded body + revision; metadata-only notes are
+          // read on demand before any optimistic title change is applied.
+          await ensureNoteLoaded(target);
+          mutateNote(target, (note) => ({ ...note, title: cleanTitle, updated: "刚刚更新" }), true, false);
+          setMoveTargetId(null);
+          setManageModal(null);
           const expectedRevision = revisionsRef.current[target];
           if (!expectedRevision) throw new Error("缺少已载入的笔记 revision");
           const saved = await backendRenameNote({ id: target, expectedRevision, title: cleanTitle });
@@ -2700,15 +3039,18 @@ export default function App() {
             notesRef.current = nextNotes;
             setNotes(nextNotes);
           }
+          invalidateLinkGraph();
           toast(`已重命名《${saved.title}》并同步本地 Markdown 文件`);
         } catch (error) {
           console.error("Unable to rename note", error);
           const latest = notesRef.current[target];
-          if (latest) {
+          if (latest && latest.title === cleanTitle) {
             const restored = { ...notesRef.current, [target]: { ...latest, title: oldTitle } };
             notesRef.current = restored;
             setNotes(restored);
           }
+          setMoveTargetId(null);
+          setManageModal(null);
           toast(`重命名失败：${errorMessage(error)}`);
         }
       })();
@@ -2745,6 +3087,16 @@ export default function App() {
     rawNextFolder: string,
     expandFolderId: string | null,
   ): Promise<FolderChangeResult> => {
+    if (backendEnabledRef.current) {
+      try {
+        // Folder drag/drop performs a metadata save; it still requires the
+        // loaded body + revision so a metadata-only note can never bypass the
+        // lazy-load guard or write an empty body.
+        await ensureNoteLoaded(noteId);
+      } catch (error) {
+        return { ok: false, error: `读取笔记失败：${errorMessage(error)}` };
+      }
+    }
     const noteBefore = notesRef.current[noteId];
     const metaBefore = metadataRef.current[noteId];
     if (!noteBefore || !metaBefore) {
@@ -2870,6 +3222,7 @@ export default function App() {
       // no other dirty note could still reference them.
       void prunePendingSecretsAfterSave();
       syncNoteLinkIdentity(noteId, saved);
+      invalidateLinkGraph();
       if (saved.warnings?.length) toast(saved.warnings[0]);
     })();
     savePromisesRef.current.set(noteId, job);
@@ -3096,6 +3449,7 @@ export default function App() {
               try {
                 const running = savePromisesRef.current.get(id);
                 if (running) await running.catch(() => undefined);
+                await ensureNoteLoaded(id);
                 const expectedRevision = revisionsRef.current[id];
                 if (!expectedRevision) throw new Error("缺少已载入的笔记 revision");
                 await backendDeleteNote({
@@ -3175,8 +3529,22 @@ export default function App() {
   };
 
   const deleteFolderFromMemory = (folderId: string) => {
+    void (async () => {
     const folder = folders.find((item) => item.id === folderId);
     if (!folder) return;
+    // Every affected note is regrouped and saved, so make sure each metadata-
+    // only note has its real body + revision loaded before touching it.
+    if (backendEnabledRef.current) {
+      const pendingLoadIds = Object.values(notesRef.current)
+        .filter((note) => note.folder === folderId)
+        .map((note) => note.id);
+      try {
+        await Promise.all(pendingLoadIds.map((id) => ensureNoteLoaded(id)));
+      } catch (error) {
+        toast(`删除文件夹未完成：${errorMessage(error)}`);
+        return;
+      }
+    }
     const affected: string[] = [];
     let nextNotes = { ...notesRef.current };
     const nextMetadata = { ...metadataRef.current };
@@ -3262,6 +3630,7 @@ export default function App() {
     } else {
       toast(`已移除空文件夹「${folder.label}」（界面状态）`);
     }
+    })();
   };
 
   const retryLoadError = () => {
@@ -3289,7 +3658,9 @@ export default function App() {
     if (!backendEnabledRef.current || backendStatus !== "ready") return;
     let cancelled = false;
     const refresh = () => {
-      void enqueueRuntime(() => backendRuntimeSnapshot())
+      // Notification badges/patrol state only: never build the search index
+      // (which reads all bodies) just to poll runtime status.
+      void enqueueRuntime(() => backendRuntimeSnapshot(false))
         .then((snapshot) => {
           if (!cancelled) applyRuntimeSnapshot(snapshot);
         })
@@ -3320,7 +3691,7 @@ export default function App() {
     if (!backendEnabledRef.current || backendStatus !== "ready") return;
     if (modal !== "settings" && modal !== "notifications") return;
     let cancelled = false;
-    void enqueueRuntime(() => backendRuntimeSnapshot())
+    void enqueueRuntime(() => backendRuntimeSnapshot(modal === "settings"))
       .then((snapshot) => {
         if (!cancelled) applyRuntimeSnapshot(snapshot);
       })
@@ -3376,8 +3747,20 @@ export default function App() {
   };
 
   const getLatestRuntimeFromUi = async (): Promise<RuntimeSnapshot | null> => {
-    await runtimeQueueRef.current;
-    return runtimeInfoRef.current;
+    if (!backendEnabledRef.current || !backendReadyRef.current) {
+      await runtimeQueueRef.current;
+      return runtimeInfoRef.current;
+    }
+    try {
+      // Settings hydration asks for the full snapshot intentionally, so the
+      // data/index page gets real counts; this is the on-demand index refresh.
+      const snapshot = await enqueueRuntime(() => backendRuntimeSnapshot(true));
+      applyRuntimeSnapshot(snapshot);
+      return snapshot;
+    } catch (error) {
+      console.error("Unable to refresh runtime state", error);
+      return runtimeInfoRef.current;
+    }
   };
 
   const changeVaultLocationFromUi = async (target: string): Promise<void> => {
@@ -3520,11 +3903,18 @@ export default function App() {
     return snapshot;
   };
 
-  const viewReviewCounts = reviewCounts(notes, metadata, verifications);
-  const allReviewMatchIds = matchingNoteIds(notes, metadata, verifications, null);
+  const backendBrokenLinkIds = useMemo(
+    () =>
+      backendEnabledRef.current && linkGraphData
+        ? brokenLinkNoteIdsFromGraph(linkGraphData, notes)
+        : undefined,
+    [linkGraphData, notes],
+  );
+  const viewReviewCounts = reviewCounts(notes, metadata, verifications, backendBrokenLinkIds);
+  const allReviewMatchIds = matchingNoteIds(notes, metadata, verifications, null, backendBrokenLinkIds);
   const viewReviewCount = allReviewMatchIds.size;
   const reviewMatchIds = reviewCategory
-    ? matchingNoteIds(notes, metadata, verifications, reviewCategory)
+    ? matchingNoteIds(notes, metadata, verifications, reviewCategory, backendBrokenLinkIds)
     : allReviewMatchIds;
   const activeMetadata = activeNote ? metadataOf(activeNote.id, activeNote) : null;
   const activeVerification = activeNote ? verificationOf(activeNote.id) : null;
@@ -3648,12 +4038,13 @@ export default function App() {
           <GraphView
             notes={notes}
             archivedNotes={archived}
+            linkGraph={backendEnabledRef.current ? linkGraphData : null}
             activeNoteId={graphActiveNoteId}
             onOpenNote={openNote}
             preferences={graphPreferences}
             onPreferencesChange={changeGraphPreferences}
           />
-        ) : activeNote ? (
+        ) : activeNote && noteContentLoaded(activeNote) ? (
           <PaperEditor
             key={`${activeNote.id}-${editorEpoch}`}
             note={editorNote ?? activeNote}
@@ -3709,6 +4100,10 @@ export default function App() {
                 .catch((error) => toast(`接管 AI 租约失败：${errorMessage(error)}`));
             }}
           />
+        ) : activeNote ? (
+          // Never mount the editor (and therefore never autosave an empty
+          // body) for a metadata-only note; the recovery effect loads it.
+          <main className="paper" id="paper" aria-busy="true" />
         ) : (
           <EmptyWorkspace
             onCreate={() => createNote("drafts")}
@@ -3860,7 +4255,22 @@ export default function App() {
       <AboutDialog open={updater.aboutOpen} version={effectiveVersion} onClose={updater.closeAbout} />
 
       {modal === "search" ? (
-        <SearchOverlay notes={notes} onClose={() => setModal(null)} onOpen={(id) => openNote(id)} />
+        <SearchOverlay
+          notes={notes}
+          searchBackend={
+            backendEnabledRef.current && backendStatus === "ready"
+              ? searchEntriesFromBackend
+              : undefined
+          }
+          onSearchError={(error) => {
+            console.error("Unable to search notes on demand", error);
+            toast(`搜索失败：${errorMessage(error)}`);
+          }}
+          onClose={() => setModal(null)}
+          onOpen={(id) => {
+            void openNote(id);
+          }}
+        />
       ) : null}
 
       {modal === "archive" ? (

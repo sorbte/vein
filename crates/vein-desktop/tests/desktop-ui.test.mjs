@@ -3172,6 +3172,96 @@ test("native autosave retries deferred secret cleanup only after the note is dur
   }
 });
 
+test("metadata-only bootstrap keeps the editor unmounted until vein_read and saves the loaded body", async () => {
+  const mockSource = await readFile(path.join(packageRoot, "tests", "desktop-ui-backend-mock.js"), "utf8");
+  const lazyPreload = `
+    window.__backend.lazyNotes.add("backend-secret-note");
+    (() => {
+      const originalInvoke = window.__TAURI_INTERNALS__.invoke;
+      let release;
+      const gate = new Promise((resolve) => { release = resolve; });
+      window.__releaseLazyRead = release;
+      window.__lazyReadStarted = false;
+      window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd === "vein_read") {
+          window.__lazyReadStarted = true;
+          await gate;
+        }
+        return originalInvoke(cmd, args);
+      };
+    })();`;
+  const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", { source: mockSource + lazyPreload });
+  try {
+    visit += 1;
+    const query = `?ui-test=${visit}`;
+    runtimeErrors = [];
+    await send("Page.navigate", { url: baseUrl + query });
+    await waitFor(
+      `location.search === ${JSON.stringify(query)} && document.readyState === "complete" && Boolean(document.querySelector(".launch-screen"))`,
+      { timeout: 15000, label: "metadata-first launch screen" },
+    );
+    await waitFor(`window.__lazyReadStarted === true`, { timeout: 10000, label: "on-demand vein_read starts" });
+    const pending = await evaluate(`(() => ({
+      launchVisible: Boolean(document.querySelector(".launch-screen")),
+      paper: Boolean(document.querySelector(".paper")),
+      editable: document.querySelectorAll('#blocks [contenteditable="true"], .doc-title[contenteditable="true"]').length,
+      calls: window.__backend.calls.map((entry) => entry.cmd),
+      markdown: window.__backend.notes[0].markdown,
+    }))()`);
+    assert.equal(pending.launchVisible, true, "launch screen stays while the first note body is pending");
+    assert.equal(pending.paper, false, "no editable editor mounts before vein_read resolves");
+    assert.equal(pending.editable, 0);
+    assert.equal(pending.calls.includes("vein_save"), false, "bootstrap never autosaves an empty body");
+    assert.equal(pending.markdown, "保存前的正文，用于后端保存与延迟清理回归。", "persisted Markdown is untouched while loading");
+
+    await evaluate(`window.__releaseLazyRead()`);
+    await waitFor(`Boolean(document.querySelector("#blocks .doc-lede"))`, {
+      timeout: 15000,
+      label: "editor mounts after vein_read",
+    });
+    const loaded = await evaluate(`(() => ({
+      text: document.querySelector("#blocks .doc-lede")?.textContent ?? "",
+      contenteditable: document.querySelector("#blocks .doc-lede")?.getAttribute("contenteditable"),
+      calls: window.__backend.calls.map((entry) => entry.cmd),
+      revision: window.__backend.notes[0].revision,
+    }))()`);
+    assert.match(loaded.text, /保存前的正文/);
+    assert.equal(loaded.contenteditable, "false", "existing notes still open in read mode");
+    assert.ok(loaded.calls.includes("vein_read"));
+    assert.equal(loaded.calls.includes("vein_save"), false);
+    assert.ok(loaded.revision);
+
+    // Editing and autosaving now carries the loaded body + revision, not an
+    // empty replacement produced from a blank bootstrap placeholder.
+    await enterEdit();
+    await selectLeadPrefix(0);
+    await send("Input.insertText", { text: "懒加载" });
+    await waitFor(
+      `window.__backend.calls.some((entry) => entry.cmd === "vein_save" && typeof entry.args.request.markdown === "string")`,
+      { timeout: 6000, label: "autosave after lazy load" },
+    );
+    const saved = await evaluate(`(() => {
+      const calls = window.__backend.calls;
+      const save = calls.filter((entry) => entry.cmd === "vein_save").pop();
+      return {
+        markdown: save?.args?.request?.markdown ?? "",
+        expectedRevision: save?.args?.request?.expectedRevision,
+        persisted: window.__backend.notes[0].markdown,
+        readIndex: calls.findIndex((entry) => entry.cmd === "vein_read"),
+        firstSaveIndex: calls.findIndex((entry) => entry.cmd === "vein_save"),
+      };
+    })()`);
+    assert.ok(saved.markdown.includes("保存前的正文"), saved.markdown);
+    assert.ok(saved.markdown.includes("懒加载"), saved.markdown);
+    assert.equal(saved.expectedRevision, loaded.revision);
+    assert.equal(saved.persisted, saved.markdown);
+    assert.ok(saved.readIndex >= 0 && saved.firstSaveIndex > saved.readIndex, "body load precedes every save");
+    await assertNoRuntimeErrors();
+  } finally {
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  }
+});
+
 test("a successful prune retires still-referenced ids from the pending queue without repeating scans", async () => {
   const mockSource = await readFile(path.join(packageRoot, "tests", "desktop-ui-backend-mock.js"), "utf8");
   const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", { source: mockSource });

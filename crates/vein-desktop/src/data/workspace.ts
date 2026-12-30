@@ -98,6 +98,13 @@ export interface Note {
   path?: string;
   /** Frontmatter aliases, used for wikilink matching. */
   aliases?: string[];
+  /**
+   * False while only bootstrap metadata is present. Bodies/revisions load on
+   * demand (`vein_read`); undefined/true keeps demo seeds and old mocks loaded.
+   */
+  contentLoaded?: boolean;
+  /** Frontmatter summary, available before the body is loaded. */
+  summary?: string;
 }
 
 export interface Folder {

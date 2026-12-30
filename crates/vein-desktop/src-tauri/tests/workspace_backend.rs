@@ -3,6 +3,7 @@ use std::net::TcpListener;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use vein_core::config::{McpPermission, McpPermissions, McpWriteMode, load_config};
+use vein_core::model::body_digest;
 use vein_desktop::desktop_backend::{
     DeleteNoteRequest, DesktopBackend, RenameNoteRequest, SaveNoteRequest, SeedNote, StatusRequest,
     TrustReviewRequest, VerifyPersonalRequest, WireMetadata, WireVerification,
@@ -53,6 +54,24 @@ fn open_backend(root: &std::path::Path) -> DesktopBackend {
         root.join("config"),
     )
     .expect("backend opens")
+}
+
+fn ulid_for(index: u128) -> String {
+    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut value = index;
+    let mut out = [b'0'; 26];
+    for slot in out.iter_mut().rev() {
+        *slot = ALPHABET[(value & 31) as usize];
+        value >>= 5;
+    }
+    String::from_utf8(out.to_vec()).unwrap()
+}
+
+fn trusted_ai_markdown(id: &str, title: &str, body: &str, digest_source: &str) -> String {
+    format!(
+        "---\nschema: 1\nid: {id}\ntitle: {title}\nsummary: 可信绑定测试\nkind: knowledge\nstatus: active\ntags:\n  - 测试\ncreated_at: 2026-01-01T00:00:00Z\nupdated_at: 2026-01-01T00:00:00Z\ntrust: trusted\norigin: ai\ntrust_reviewed_by: ai\ntrust_reviewed_at: 2026-01-01T00:00:00Z\ntrust_review_basis: 合成评审依据\ntrust_body_digest: {}\n---\n{body}",
+        body_digest(digest_source)
+    )
 }
 
 #[test]
@@ -369,16 +388,29 @@ fn save_reload_conflict_verify_trust_rename_archive_delete_are_real() {
     let note = &loaded.notes[0];
     assert_eq!(note.id, id);
     assert_eq!(note.title, "落盘测试");
-    assert_eq!(note.markdown, saved.markdown);
+    // Bootstrap/workspace load is metadata-only: no body bytes, no revision
+    // hash and no body-derived trust state are sent for every note.
+    assert!(!note.content_loaded);
+    assert_eq!(note.markdown, "");
+    assert_eq!(note.revision, "");
     assert_eq!(note.metadata.tags, vec!["测试".to_string()]);
-    assert_eq!(note.verification.trust, "untrusted");
-    assert!(note.verification.review_required);
+    // Opening the note reads exactly one file and returns the full wire note.
+    let full = reopened
+        .read_note_at(&id, Some(&note.path))
+        .expect("read full note on demand");
+    assert!(full.content_loaded);
+    assert_eq!(full.markdown, saved.markdown);
+    assert_eq!(full.metadata.tags, vec!["测试".to_string()]);
+    assert_eq!(full.verification.trust, "untrusted");
+    assert!(full.verification.review_required);
+    assert!(!full.verification.provisional);
+    assert!(!full.revision.is_empty());
 
     // Personal verification records the check/date but never changes trust.
     let verified = backend
         .verify_personal(VerifyPersonalRequest {
             id: id.clone(),
-            expected_revision: note.revision.clone(),
+            expected_revision: full.revision.clone(),
             basis: "逐字核对原始资料".to_string(),
             review_after: "2027-06-30".to_string(),
         })
@@ -548,28 +580,38 @@ fn fresh_vault_bootstrap_seeds_welcome_note_once_and_never_reseeds_after_delete(
     // with a factual verification basis, and reviewed by its human creator.
     assert_eq!(welcome.verification.verified_by, "none");
     assert_eq!(welcome.verification.reviewed_by, "human");
+    assert!(!welcome.content_loaded);
+    assert_eq!(welcome.markdown, "");
+    assert_eq!(welcome.revision, "");
+    let welcome_id = welcome.id.clone();
+    let welcome_path = welcome.path.clone();
+    let full_welcome = backend
+        .read_note_at(&welcome_id, Some(&welcome_path))
+        .expect("read the welcome note on demand");
+    assert!(full_welcome.content_loaded);
+    assert_eq!(full_welcome.verification.trust, "trusted");
     assert!(
-        welcome
+        full_welcome
             .markdown
             .contains("欢迎来到知脉。这是一篇真正属于你的笔记。")
     );
     assert!(
-        welcome
+        full_welcome
             .markdown
             .contains("- [ ] 把这一条改成你今天想记下的事")
     );
     assert!(
-        welcome
+        full_welcome
             .markdown
             .contains("- [ ] 新建一篇笔记，再用 `[[入门笔记]]` 链接回来")
     );
     assert!(
-        welcome
+        full_welcome
             .markdown
             .contains("- [ ] 不需要时，从「⋯」里归档，再到「归档」里永久删除")
     );
     assert!(
-        welcome
+        full_welcome
             .markdown
             .contains("知脉把这些文字保存在本机，其余空间留给你自己写。")
     );
@@ -587,11 +629,11 @@ fn fresh_vault_bootstrap_seeds_welcome_note_once_and_never_reseeds_after_delete(
     let second = backend.bootstrap(true).expect("second bootstrap");
     assert_eq!(second.workspace.notes.len(), 1);
 
-    let id = welcome.id.clone();
+    let id = welcome_id;
     let archived = backend
         .set_status(StatusRequest {
             id: id.clone(),
-            expected_revision: welcome.revision.clone(),
+            expected_revision: full_welcome.revision.clone(),
             status: "archived".to_string(),
         })
         .expect("archive welcome note");
@@ -697,7 +739,13 @@ fn autosave_title_change_keeps_markdown_filename_in_sync() {
     assert_eq!(loaded.notes.len(), 1);
     assert_eq!(loaded.notes[0].title, "自动同步文件名");
     assert_eq!(loaded.notes[0].path, saved.path);
-    assert_eq!(loaded.notes[0].revision, saved.revision);
+    assert!(!loaded.notes[0].content_loaded);
+    assert_eq!(loaded.notes[0].revision, "");
+    let full = reopened
+        .read_note_at(&saved.id, Some(&loaded.notes[0].path))
+        .expect("read renamed note");
+    assert_eq!(full.revision, saved.revision);
+    assert_eq!(full.markdown, "初始正文");
     reopened.shutdown();
     backend.shutdown();
 }
@@ -1311,5 +1359,327 @@ fn stdio_permissions_are_independent_serialized_and_migrated_fail_closed() {
     );
     assert!(!missing.stdio_permissions.contains(&McpPermission::Delete));
     assert!(!missing.stdio_allow_delete);
+    backend.shutdown();
+}
+
+#[test]
+fn bootstrap_is_metadata_only_and_reads_full_body_and_revision_on_demand() {
+    let root = tempfile::tempdir().unwrap();
+    let mut backend = open_backend(root.path());
+    let marker = "仅磁盘正文标记：按需读取不应在启动时出现。";
+    let long_body = format!("## 唯一正文\n\n{}\n", marker.repeat(400));
+    let created = backend
+        .create_note(seed("按需读取", &long_body, true))
+        .expect("create note with a long body");
+    assert!(created.content_loaded);
+    assert_eq!(created.markdown, long_body);
+
+    let boot = backend.bootstrap(false).expect("bootstrap");
+    let wire = boot
+        .workspace
+        .notes
+        .iter()
+        .find(|note| note.id == created.id)
+        .expect("note metadata is listed");
+    assert!(!wire.content_loaded);
+    assert!(wire.markdown.is_empty());
+    assert_eq!(wire.revision, "");
+    assert_eq!(wire.title, "按需读取");
+    assert!(!wire.verification.provisional);
+    // Bootstrap must not compute index_status: a missing cache would otherwise
+    // rebuild the search index and read every note body during startup.
+    assert_eq!(boot.runtime.index_documents, 0);
+    assert_eq!(boot.runtime.index_generation, "");
+    // The serialized bootstrap payload must not contain any body bytes.
+    let payload = serde_json::to_string(&boot).unwrap();
+    assert!(!payload.contains(marker));
+    assert!(!payload.contains("唯一正文"));
+
+    // A full runtime snapshot explicitly asks for the on-demand index status,
+    // and later light snapshots reuse that cached count.
+    let full_runtime = backend.runtime_snapshot();
+    assert!(full_runtime.index_documents >= 1);
+    assert!(!full_runtime.index_generation.is_empty());
+    let light_runtime = backend.runtime_snapshot_with_index(false);
+    assert_eq!(light_runtime.index_documents, full_runtime.index_documents);
+    assert_eq!(
+        light_runtime.index_generation,
+        full_runtime.index_generation
+    );
+
+    // Folder listing is metadata-only and still counts the note.
+    let folders = backend.folders().expect("metadata-only folder listing");
+    assert!(
+        folders
+            .folders
+            .iter()
+            .any(|folder| folder.name == "工作方式" || folder.note_count == 1)
+    );
+
+    // Opening the note with the bootstrap path reads exactly that note and
+    // returns its complete body + revision + exact verification state.
+    let full = backend
+        .read_note_at(&created.id, Some(&wire.path))
+        .expect("read full note on demand");
+    assert!(full.content_loaded);
+    assert_eq!(full.markdown, long_body);
+    assert_eq!(full.revision, created.revision);
+    assert_eq!(full.verification.trust, "trusted");
+    assert!(!full.verification.review_required);
+    assert!(!full.verification.provisional);
+
+    // A stale path hint falls back to the id lookup and returns the same note.
+    let fallback = backend
+        .read_note_at(&created.id, Some("不存在/旧路径.md"))
+        .expect("stale path falls back to id");
+    assert_eq!(fallback.id, created.id);
+    assert_eq!(fallback.markdown, long_body);
+
+    // A metadata save with markdown omitted and the loaded revision preserves
+    // the body byte-for-byte on disk.
+    let saved = backend
+        .save_note(SaveNoteRequest {
+            id: created.id.clone(),
+            expected_revision: full.revision.clone(),
+            title: "按需读取改名".to_string(),
+            markdown: None,
+            metadata: full.metadata.clone(),
+            verification: full.verification.clone(),
+        })
+        .expect("metadata-only save after lazy load");
+    assert!(saved.content_loaded);
+    assert_eq!(saved.markdown, long_body);
+    let disk_path = backend.vault_root().join(&saved.path);
+    let disk = fs::read_to_string(&disk_path).expect("saved note exists");
+    assert!(disk.contains(marker));
+    assert!(disk.contains("title: 按需读取改名"));
+
+    // The previous revision is now stale: the conflict is rejected and the
+    // on-disk file is left byte-identical.
+    let stale = backend.save_note(SaveNoteRequest {
+        id: created.id.clone(),
+        expected_revision: full.revision.clone(),
+        title: "过期覆盖".to_string(),
+        markdown: Some("不应落盘".to_string()),
+        metadata: full.metadata.clone(),
+        verification: full.verification.clone(),
+    });
+    assert!(stale.is_err());
+    assert!(
+        stale.unwrap_err().contains("REVISION_CONFLICT"),
+        "stale save must report a revision conflict"
+    );
+    assert_eq!(fs::read_to_string(&disk_path).unwrap(), disk);
+    backend.shutdown();
+}
+
+#[test]
+fn digest_bound_trust_is_provisional_at_bootstrap_and_exact_after_body_load() {
+    let root = tempfile::tempdir().unwrap();
+    let vault = root.path().join("vault");
+    let mut backend = open_backend(root.path());
+    let notes_dir = vault.join("notes");
+    fs::create_dir_all(&notes_dir).unwrap();
+    let id = ulid_for(7);
+    let body = "AI 评审过的正文，只有摘要匹配时才可信。\n";
+    let path = notes_dir.join("ai-trusted.md");
+    fs::write(&path, trusted_ai_markdown(&id, "AI 可信笔记", body, body)).unwrap();
+
+    let boot = backend.bootstrap(false).expect("bootstrap");
+    assert!(
+        boot.workspace.warnings.is_empty(),
+        "{:?}",
+        boot.workspace.warnings
+    );
+    let wire = boot
+        .workspace
+        .notes
+        .iter()
+        .find(|note| note.id == id)
+        .expect("AI-trusted note metadata is listed");
+    assert!(!wire.content_loaded);
+    // Without reading the body the digest cannot be checked: never trusted,
+    // and explicitly marked provisional / review-required until loaded.
+    assert_eq!(wire.verification.trust, "review");
+    assert!(wire.verification.review_required);
+    assert!(wire.verification.provisional);
+    assert!(!wire.verification.body_changed);
+
+    let full = backend
+        .read_note_at(&id, Some("notes/ai-trusted.md"))
+        .expect("read AI-trusted note");
+    assert!(full.content_loaded);
+    assert_eq!(full.verification.trust, "trusted");
+    assert!(!full.verification.review_required);
+    assert!(!full.verification.body_changed);
+    assert!(!full.verification.provisional);
+
+    // Same-size/different body edit without a new digest: bootstrap stays
+    // conservatively provisional, and loading the body invalidates the old
+    // review (no longer trusted, stale reason present).
+    let tampered = "AI 评审过的正文，但已被改写成别的句子。\n";
+    assert_eq!(
+        tampered.len(),
+        body.len(),
+        "same-size edit keeps the test sharp"
+    );
+    fs::write(
+        &path,
+        trusted_ai_markdown(&id, "AI 可信笔记", tampered, body),
+    )
+    .unwrap();
+    let boot_after = backend.bootstrap(false).expect("bootstrap after body edit");
+    let wire_after = boot_after
+        .workspace
+        .notes
+        .iter()
+        .find(|note| note.id == id)
+        .unwrap();
+    assert_eq!(wire_after.verification.trust, "review");
+    assert!(wire_after.verification.provisional);
+    let full_after = backend
+        .read_note_at(&id, Some("notes/ai-trusted.md"))
+        .expect("read edited AI-trusted note");
+    assert_eq!(full_after.verification.trust, "review");
+    assert!(full_after.verification.review_required);
+    assert!(full_after.verification.body_changed);
+    assert!(!full_after.verification.stale_reason.is_empty());
+    assert!(!full_after.verification.provisional);
+
+    // Untrusted and human-origin trusted notes are decided without the body
+    // digest, so their metadata-first wire state is already exact.
+    let human = backend
+        .create_note(seed("人工可信笔记", "人工正文", true))
+        .unwrap();
+    let untrusted = backend
+        .create_note(seed("未信任笔记", "未信任正文", false))
+        .unwrap();
+    let boot_human = backend.bootstrap(false).unwrap();
+    let human_wire = boot_human
+        .workspace
+        .notes
+        .iter()
+        .find(|note| note.id == human.id)
+        .unwrap();
+    assert_eq!(human_wire.verification.trust, "trusted");
+    assert!(!human_wire.verification.review_required);
+    assert!(!human_wire.verification.provisional);
+    let untrusted_wire = boot_human
+        .workspace
+        .notes
+        .iter()
+        .find(|note| note.id == untrusted.id)
+        .unwrap();
+    assert_eq!(untrusted_wire.verification.trust, "untrusted");
+    assert!(untrusted_wire.verification.review_required);
+    assert!(!untrusted_wire.verification.provisional);
+    backend.shutdown();
+}
+
+#[test]
+fn link_graph_and_full_text_search_work_without_frontend_body_cache() {
+    let root = tempfile::tempdir().unwrap();
+    let mut backend = open_backend(root.path());
+    let target = backend
+        .create_note(seed("链接目标", "目标正文", false))
+        .unwrap();
+    let source_body = "关联 [[链接目标]]，并保有一个只存在于正文里的检索词：独角兽检索标记。\n";
+    let source = backend
+        .create_note(seed("链接来源", source_body, false))
+        .unwrap();
+
+    let boot = backend.bootstrap(false).expect("bootstrap");
+    assert!(
+        boot.workspace
+            .notes
+            .iter()
+            .all(|note| !note.content_loaded && note.markdown.is_empty())
+    );
+    let payload = serde_json::to_string(&boot).unwrap();
+    assert!(!payload.contains("独角兽检索标记"));
+
+    let graph = backend.graph().expect("on-demand link graph");
+    assert!(
+        graph
+            .nodes
+            .iter()
+            .any(|node| node.id.as_deref() == Some(&source.id))
+    );
+    assert!(
+        graph
+            .nodes
+            .iter()
+            .any(|node| node.id.as_deref() == Some(&target.id))
+    );
+    let link = graph
+        .links
+        .iter()
+        .find(|link| {
+            link.source_path == source.path && link.target_path.as_deref() == Some(&target.path)
+        })
+        .expect("wikilink edge is derived from the body by the core index");
+    assert_eq!(link.kind.as_str(), "wikilink");
+    assert!(link.resolved);
+    assert_eq!(link.target_note, "链接目标");
+
+    // Untrusted/expired notes stay searchable like the previous in-memory
+    // overlay; archived notes stay excluded.
+    let found = backend
+        .search_notes("独角兽检索标记")
+        .expect("on-demand full-text search");
+    assert!(
+        found
+            .results
+            .iter()
+            .any(|hit| hit.id == source.id && hit.title == "链接来源"),
+        "{:?}",
+        found.results
+    );
+    let missing = backend.search_notes("zzznotfoundquery9f3a").unwrap();
+    assert!(missing.results.is_empty());
+
+    let archived = backend
+        .set_status(StatusRequest {
+            id: source.id.clone(),
+            expected_revision: source.revision.clone(),
+            status: "archived".to_string(),
+        })
+        .unwrap();
+    assert_eq!(archived.metadata.status, "archived");
+    let after_archive = backend.search_notes("独角兽检索标记").unwrap();
+    assert!(
+        after_archive.results.iter().all(|hit| hit.id != source.id),
+        "archived notes stay out of the desktop quick-search list"
+    );
+    backend.shutdown();
+}
+
+#[test]
+fn bootstrap_head_reader_accepts_bom_and_crlf_frontmatter_without_reading_body() {
+    let root = tempfile::tempdir().unwrap();
+    let vault = root.path().join("vault");
+    fs::create_dir_all(&vault).unwrap();
+    let id = ulid_for(99);
+    let body = "BOM 与 CRLF 正文不应在启动时读取。\n";
+    let text = format!(
+        "\u{feff}---\r\nschema: 1\r\nid: {id}\r\ntitle: BOM CRLF 笔记\r\nsummary: 合成测试\r\nkind: knowledge\r\nstatus: active\r\ntags:\r\n  - 测试\r\ncreated_at: 2026-01-01T00:00:00Z\r\nupdated_at: 2026-01-01T00:00:00Z\r\ntrust: untrusted\r\norigin: human\r\n---\r\n{body}"
+    );
+    fs::write(vault.join("bom-crlf.md"), text).unwrap();
+    let mut backend = open_backend(root.path());
+    let boot = backend.bootstrap(false).expect("bootstrap BOM CRLF note");
+    let wire = boot
+        .workspace
+        .notes
+        .iter()
+        .find(|note| note.id == id)
+        .expect("BOM+CRLF frontmatter is parsed");
+    assert_eq!(wire.title, "BOM CRLF 笔记");
+    assert!(!wire.content_loaded);
+    assert!(wire.markdown.is_empty());
+    let full = backend
+        .read_note_at(&id, Some("bom-crlf.md"))
+        .expect("full read");
+    assert_eq!(full.markdown, body);
+    assert_eq!(full.verification.trust, "untrusted");
     backend.shutdown();
 }

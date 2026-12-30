@@ -2,6 +2,7 @@ import type { Note } from "../data/workspace";
 import { freeChainCoords } from "./layout.ts";
 import type { GraphDataset, GraphNode, GraphNodeKind, GraphViewData } from "./types";
 import { normalizeNoteIdKey, noteIdFromLinkTarget } from "../lib/backlinks.ts";
+import type { BackendLinkGraph } from "../lib/backend";
 
 /**
  * Real knowledge-graph dataset.
@@ -432,6 +433,137 @@ export function buildGraphDataset(
   archivedNotes: Record<string, Note> = {},
 ): GraphDataset {
   const real = buildRealSlice(notes || {}, archivedNotes || {});
+  const nodes = real.nodes;
+  const edgeA = new Int32Array(real.edges.length);
+  const edgeB = new Int32Array(real.edges.length);
+  real.edges.forEach((edge, index) => {
+    edgeA[index] = edge.a;
+    edgeB[index] = edge.b;
+  });
+  const freePositions = buildFreePositions(nodes, edgeA, edgeB);
+  return {
+    nodes,
+    edgeA,
+    edgeB,
+    realEdgeTypes: real.edges.map((edge) => edge.type),
+    realEdgeCount: real.edges.length,
+    freePositions,
+    brokenCount: nodes.reduce((total, node) => total + (node.broken ? 1 : 0), 0),
+  };
+}
+
+function normalizedGraphPath(value: string | null | undefined): string {
+  return String(value || "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\.\//, "")
+    .toLowerCase();
+}
+
+/**
+ * Build the same real graph dataset from the backend's core link graph.
+ * Metadata already in memory supplies node titles, tags, folders and archived
+ * state; the backend supplies link edges and unresolved targets, so no note
+ * body has to be loaded into the renderer. Standard Markdown links stay out to
+ * preserve the desktop graph's wiki-link semantics.
+ */
+function buildRealSliceFromLinkGraph(
+  notes: Record<string, Note> | undefined,
+  archivedNotes: Record<string, Note> | undefined,
+  linkGraph: BackendLinkGraph,
+): RealSlice {
+  const nodes: GraphNode[] = [];
+  const byId = new Map<string, number>();
+  const byPath = new Map<string, number>();
+  const activeList = Object.values(notes || {});
+  const archivedList = Object.values(archivedNotes || {});
+  const pushNode = (note: Note, archived: boolean) => {
+    const idKey = normalizeNoteIdKey(note?.id || "");
+    if (!idKey || byId.has(idKey)) return;
+    byId.set(idKey, nodes.length);
+    const path = normalizedGraphPath(note.path);
+    if (path && !byPath.has(path)) byPath.set(path, nodes.length);
+    nodes.push(createNode(note, archived));
+  };
+  for (const note of activeList) pushNode(note, false);
+  for (const note of archivedList) pushNode(note, true);
+
+  const byTitle = new Map<string, number>();
+  nodes.forEach((node, index) => {
+    const key = normalizeTitleKey(node.title);
+    if (key && !byTitle.has(key)) byTitle.set(key, index);
+  });
+  const unresolvedByTitle = new Map<string, number>();
+  const unresolvedIndex = (rawTitle: string): number => {
+    const key = normalizeTitleKey(rawTitle);
+    if (!key) return -1;
+    const existing = unresolvedByTitle.get(key);
+    if (existing !== undefined) return existing;
+    const index = nodes.length;
+    unresolvedByTitle.set(key, index);
+    nodes.push(createNode({ title: rawTitle } as Note, false, true));
+    return index;
+  };
+
+  const edgesByPair = new Map<string, RealEdge>();
+  const addEdge = (a: number, b: number, type: string) => {
+    if (a < 0 || b < 0 || a === b) return;
+    const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+    const existing = edgesByPair.get(key);
+    if (!existing) {
+      edgesByPair.set(key, { a, b, type });
+    } else if (type.includes("块引用") && !existing.type.includes("块引用")) {
+      existing.type = type;
+    }
+  };
+
+  const ordered = [...(linkGraph.links || [])].sort((left, right) => {
+    const bySource = normalizedGraphPath(left.source_path).localeCompare(
+      normalizedGraphPath(right.source_path),
+    );
+    return bySource || left.span_start - right.span_start;
+  });
+  for (const link of ordered) {
+    if (link.kind !== "wikilink" && link.kind !== "block_ref" && link.kind !== "embed") continue;
+    let sourceIndex = byPath.get(normalizedGraphPath(link.source_path));
+    if (sourceIndex === undefined && link.source_id) {
+      sourceIndex = byId.get(normalizeNoteIdKey(link.source_id));
+    }
+    if (sourceIndex === undefined) continue;
+    const targetPath = normalizedGraphPath(link.target_path);
+    const targetIndex = targetPath ? byPath.get(targetPath) : undefined;
+    const targetTitle = String(link.target_note || "").trim();
+    if (targetIndex !== undefined) {
+      addEdge(sourceIndex, targetIndex, "引用");
+      continue;
+    }
+    if (!targetTitle) continue;
+    // A resolved target path outside the managed notes map (for example an
+    // unmanaged file the bootstrap skipped) is just as unreachable in the UI
+    // as a missing target, so it keeps the ghost-node behaviour.
+    const ghost = unresolvedIndex(targetTitle);
+    if (ghost !== undefined) addEdge(sourceIndex, ghost, "未解析引用");
+  }
+
+  const edges = [...edgesByPair.values()];
+  for (const edge of edges) {
+    nodes[edge.a].degree += 1;
+    nodes[edge.b].degree += 1;
+  }
+  for (const node of nodes) {
+    node.isolated = node.degree === 0;
+    node.isHot = node.degree >= 4;
+    if (node.broken) node.isolated = false;
+  }
+  return { nodes, edges };
+}
+
+export function buildGraphDatasetFromLinkGraph(
+  notes: Record<string, Note>,
+  archivedNotes: Record<string, Note>,
+  linkGraph: BackendLinkGraph,
+): GraphDataset {
+  const real = buildRealSliceFromLinkGraph(notes || {}, archivedNotes || {}, linkGraph);
   const nodes = real.nodes;
   const edgeA = new Int32Array(real.edges.length);
   const edgeB = new Int32Array(real.edges.length);

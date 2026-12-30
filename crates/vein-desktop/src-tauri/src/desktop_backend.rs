@@ -7,16 +7,28 @@
 //! testable methods so integration tests can exercise the exact command layer
 //! without opening a native window.
 
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use vein_core::config::{McpPermission, McpPermissions};
-use vein_core::folders::{FolderInfo, FoldersResult};
+use vein_core::diagnostics::{
+    DiagValue, enabled as diagnostics_enabled, record as record_diagnostic,
+};
+use vein_core::folders::{
+    FolderInfo, FoldersResult, folder_for_metadata, folders_result_with_persisted,
+    load_persisted_folders,
+};
+use vein_core::links::LinkGraph;
+use vein_core::markdown::parse_document;
 use vein_core::model::{
     Actor, CreateInput, NoteKind, NoteMetadata, NoteStatus, Patch, TrustInput, TrustInvalidReason,
     TrustState, UpdateInput, VerifyInput, WriteContext, assess_trust,
 };
+use vein_core::search::SearchInput;
 use vein_core::secret::{KeyStoreStatus, SecretBlock, SecretStore, default_keystore_path};
 use vein_core::service::{NoteService, ReadResult};
 use vein_core::store::{enumerate_note_paths, load_note_by_rel};
@@ -79,6 +91,12 @@ pub struct WireVerification {
     pub review_basis: String,
     pub body_changed: bool,
     pub stale_reason: String,
+    /// True only when the note arrived through the metadata-first bootstrap:
+    /// the body digest has not been checked yet, so `trust` is deliberately
+    /// held at the conservative `review` state until `vein_read` returns the
+    /// exact assessment. Old payloads default to false.
+    #[serde(default)]
+    pub provisional: bool,
 }
 
 impl Default for WireVerification {
@@ -95,8 +113,13 @@ impl Default for WireVerification {
             review_basis: String::new(),
             body_changed: false,
             stale_reason: String::new(),
+            provisional: false,
         }
     }
+}
+
+fn default_content_loaded() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -110,6 +133,12 @@ pub struct WireNote {
     /// resolve `[[alias]]` and file-stem links with the same rules as core.
     #[serde(default)]
     pub aliases: Vec<String>,
+    /// False for metadata-only bootstrap entries: `markdown` and `revision` are
+    /// empty and must be resolved through `vein_read` before any edit, save or
+    /// content-derived operation. Older payloads without the field are treated
+    /// as loaded so every existing mock/demo payload stays compatible.
+    #[serde(default = "default_content_loaded")]
+    pub content_loaded: bool,
     pub markdown: String,
     pub metadata: WireMetadata,
     pub verification: WireVerification,
@@ -271,6 +300,22 @@ pub struct FoldersSnapshot {
     pub warnings: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireSearchResult {
+    pub id: String,
+    pub title: String,
+    pub tag: String,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireSearchSnapshot {
+    pub results: Vec<WireSearchResult>,
+    pub warnings: Vec<String>,
+}
+
 impl From<FolderInfo> for WireFolder {
     fn from(info: FolderInfo) -> Self {
         Self {
@@ -382,7 +427,33 @@ fn wire_verification(meta: &NoteMetadata, body: &str) -> WireVerification {
         review_basis: meta.trust_review_basis.clone().unwrap_or_default(),
         body_changed,
         stale_reason: stale_reason.to_string(),
+        provisional: false,
     }
+}
+
+/// Conservative verification for a note whose body has not been read yet.
+///
+/// Untrusted notes and human-origin trusted notes do not depend on the body
+/// digest (`assess_trust` decides those from frontmatter and origin alone), so
+/// their wire state is already exact. Non-human trust is bound to the reviewed
+/// body digest: without reading the body we cannot know whether it is still
+/// valid, so it is shown as `review` (never `trusted`) and flagged provisional.
+/// `vein_read` replaces it with the exact assessment after loading the body.
+fn wire_verification_unloaded(meta: &NoteMetadata) -> WireVerification {
+    let assessment = assess_trust(meta, "");
+    if meta.trust == TrustState::Trusted
+        && !meta.origin.is_human()
+        && assessment.invalid_reason != Some(TrustInvalidReason::ReviewFieldsMissing)
+    {
+        let mut verification = wire_verification(meta, "");
+        verification.trust = "review".to_string();
+        verification.review_required = true;
+        verification.body_changed = false;
+        verification.stale_reason = String::new();
+        verification.provisional = true;
+        return verification;
+    }
+    wire_verification(meta, "")
 }
 
 fn wire_from_parts(
@@ -398,6 +469,7 @@ fn wire_from_parts(
         revision: revision.to_string(),
         title: meta.title.clone(),
         aliases: meta.aliases.clone(),
+        content_loaded: true,
         markdown: body.to_string(),
         metadata: wire_metadata(meta),
         verification: wire_verification(meta, body),
@@ -418,6 +490,127 @@ fn wire_from_read(read: &ReadResult) -> Result<WireNote, String> {
         &read.revision,
         read.warnings.clone(),
     ))
+}
+
+fn wire_from_metadata(meta: &NoteMetadata, path: &str) -> WireNote {
+    WireNote {
+        id: meta.id.clone(),
+        path: path.to_string(),
+        revision: String::new(),
+        title: meta.title.clone(),
+        aliases: meta.aliases.clone(),
+        content_loaded: false,
+        markdown: String::new(),
+        metadata: wire_metadata(meta),
+        verification: wire_verification_unloaded(meta),
+        updated_at: local_time(meta.updated_at),
+        warnings: Vec::new(),
+    }
+}
+
+/// Upper bound for reading only the frontmatter head. Larger frontmatters fall
+/// back to the full core loader so semantics never diverge for unusual notes.
+const FRONTMATTER_MAX_BYTES: usize = 256 * 1024;
+
+enum FrontmatterHead {
+    Managed(String),
+    Unmanaged,
+    TooLarge,
+}
+
+fn trim_ascii_end(mut bytes: &[u8]) -> &[u8] {
+    while let Some((last, rest)) = bytes.split_last() {
+        if last.is_ascii_whitespace() {
+            bytes = rest;
+        } else {
+            break;
+        }
+    }
+    bytes
+}
+
+/// Read only the opening frontmatter block (line by line, stopping at its
+/// closing delimiter) instead of loading the whole Markdown body.
+fn read_frontmatter_head(path: &Path) -> std::io::Result<FrontmatterHead> {
+    let mut reader = BufReader::new(File::open(path)?);
+    let mut line: Vec<u8> = Vec::new();
+    let mut collected: Vec<u8> = Vec::new();
+    let mut first = true;
+    let mut total = 0usize;
+    loop {
+        line.clear();
+        let read = reader.read_until(b'\n', &mut line)?;
+        if read == 0 {
+            return Ok(FrontmatterHead::Unmanaged);
+        }
+        if first {
+            let content = line
+                .as_slice()
+                .strip_prefix(&[0xEF, 0xBB, 0xBF][..])
+                .unwrap_or(line.as_slice());
+            let Some(newline) = content.iter().position(|byte| *byte == b'\n') else {
+                return Ok(FrontmatterHead::Unmanaged);
+            };
+            let first_line = &content[..newline];
+            let first_line = first_line.strip_suffix(b"\r").unwrap_or(first_line);
+            // `split_frontmatter` only accepts a first line whose trimmed end is
+            // exactly `---` (after an optional UTF-8 BOM).
+            if trim_ascii_end(first_line) != b"---" {
+                return Ok(FrontmatterHead::Unmanaged);
+            }
+            first = false;
+            collected.extend_from_slice(&line);
+            total += read;
+            if total > FRONTMATTER_MAX_BYTES {
+                return Ok(FrontmatterHead::TooLarge);
+            }
+            continue;
+        }
+        collected.extend_from_slice(&line);
+        total += read;
+        if total > FRONTMATTER_MAX_BYTES {
+            return Ok(FrontmatterHead::TooLarge);
+        }
+        let mut closing = line.as_slice();
+        if closing.ends_with(b"\n") {
+            closing = &closing[..closing.len() - 1];
+        }
+        if closing.ends_with(b"\r") {
+            closing = &closing[..closing.len() - 1];
+        }
+        if trim_ascii_end(closing) == b"---" {
+            return match String::from_utf8(collected) {
+                Ok(raw) => Ok(FrontmatterHead::Managed(raw)),
+                // A non-UTF-8 frontmatter/head is unmanaged, matching the core
+                // full loader's `utf8_valid == false` handling.
+                Err(_) => Ok(FrontmatterHead::Unmanaged),
+            };
+        }
+        if !line.ends_with(b"\n") {
+            return Ok(FrontmatterHead::Unmanaged);
+        }
+    }
+}
+
+/// Load only the managed metadata of one note without reading its body. The
+/// parser receives the frontmatter plus its closing delimiter, which yields the
+/// identical `NoteMetadata` as a full parse because metadata validation does
+/// not depend on body bytes.
+fn load_note_metadata_by_rel(
+    vault_root: &Path,
+    rel: &str,
+) -> std::result::Result<Option<NoteMetadata>, String> {
+    match read_frontmatter_head(&vault_root.join(rel)) {
+        Ok(FrontmatterHead::Managed(raw)) => {
+            let parsed = parse_document(&raw, "", raw.as_bytes());
+            Ok(parsed.note.map(|note| note.metadata))
+        }
+        Ok(FrontmatterHead::Unmanaged) => Ok(None),
+        Ok(FrontmatterHead::TooLarge) => load_note_by_rel(vault_root, rel)
+            .map(|loaded| loaded.parsed.note.map(|note| note.metadata))
+            .map_err(|err| format_core_error(&err)),
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 fn ui_target(target: NavigationTarget) -> String {
@@ -474,6 +667,11 @@ pub struct DesktopBackend {
     /// genuinely new vault receives the one-time welcome note; older empty
     /// vaults (for example after a user deleted everything) are left untouched.
     vault_was_initialized: bool,
+    /// Last full index status (documents, generation). Bootstrap and the
+    /// periodic runtime poll must not reconcile/build the index (which reads
+    /// every note body); they reuse this cache when available and otherwise
+    /// report no index yet. Full `runtime_snapshot` calls refresh it on demand.
+    index_status_cache: Option<(usize, String)>,
 }
 
 impl DesktopBackend {
@@ -505,6 +703,7 @@ impl DesktopBackend {
             runtime,
             logs: Vec::new(),
             vault_was_initialized,
+            index_status_cache: None,
         };
         backend.poll_runtime_events();
         Ok(backend)
@@ -616,22 +815,16 @@ impl DesktopBackend {
         let mut notes: Vec<(DateTime<Utc>, WireNote)> = Vec::new();
         let mut warnings = Vec::new();
         for path in paths {
-            match load_note_by_rel(&note.vault_root, &path) {
-                Ok(loaded) => {
-                    if let Some(parsed) = loaded.parsed.note.as_ref() {
-                        let wire = wire_from_parts(
-                            &parsed.metadata,
-                            &parsed.body,
-                            &loaded.rel,
-                            &loaded.revision,
-                            Vec::new(),
-                        );
-                        notes.push((parsed.metadata.created_at, wire));
-                    } else {
-                        warnings.push(format!("跳过未纳管的 Markdown 文件：{}", loaded.rel));
-                    }
+            match load_note_metadata_by_rel(&note.vault_root, &path) {
+                Ok(Some(metadata)) => {
+                    // Bootstrap only sends metadata. Body bytes, revision
+                    // hashing and exact trust assessment are deferred to the
+                    // per-note `vein_read` call when a note is opened.
+                    let wire = wire_from_metadata(&metadata, &path);
+                    notes.push((metadata.created_at, wire));
                 }
-                Err(err) => warnings.push(format!("读取 {path} 失败：{}", format_core_error(&err))),
+                Ok(None) => warnings.push(format!("跳过未纳管的 Markdown 文件：{path}")),
+                Err(err) => warnings.push(format!("读取 {path} 失败：{err}")),
             }
         }
         notes.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
@@ -651,6 +844,7 @@ impl DesktopBackend {
     }
 
     pub fn bootstrap(&mut self, default_vault: bool) -> Result<Bootstrap, String> {
+        let started = Instant::now();
         self.poll_runtime_events();
         let mut workspace = self.workspace_snapshot(default_vault)?;
         if workspace.notes.is_empty() && !self.welcome_marker_path().exists() {
@@ -667,7 +861,27 @@ impl DesktopBackend {
         if default_vault && !workspace.notes.is_empty() && workspace.seed_available {
             self.mark_seed_consumed()?;
         }
-        let runtime = self.runtime_snapshot_inner();
+        let runtime = self.runtime_snapshot_inner(false);
+        let payload_bytes = if diagnostics_enabled() {
+            serde_json::to_vec(&workspace)
+                .map(|bytes| bytes.len())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        record_diagnostic(
+            "desktop.bootstrap",
+            &[
+                (
+                    "elapsed_ms",
+                    DiagValue::Millis(started.elapsed().as_secs_f64() * 1000.0),
+                ),
+                ("notes", DiagValue::count(workspace.notes.len())),
+                ("payload_bytes", DiagValue::bytes(payload_bytes)),
+                ("content_bytes", DiagValue::bytes(0)),
+                ("body_reads", DiagValue::count(0)),
+            ],
+        );
         Ok(Bootstrap { workspace, runtime })
     }
 
@@ -681,13 +895,30 @@ impl DesktopBackend {
     }
 
     pub fn runtime_snapshot(&mut self) -> RuntimeSnapshot {
-        self.poll_runtime_events();
-        self.runtime_snapshot_inner()
+        self.runtime_snapshot_with_index(true)
     }
 
-    fn runtime_snapshot_inner(&self) -> RuntimeSnapshot {
+    /// Full snapshot; `include_index` false skips the core index status call
+    /// (which may build/reconcile the index and read every note body) and
+    /// reports the last known index status instead.
+    pub fn runtime_snapshot_with_index(&mut self, include_index: bool) -> RuntimeSnapshot {
+        self.poll_runtime_events();
+        self.runtime_snapshot_inner(include_index)
+    }
+
+    fn runtime_snapshot_inner(&mut self, include_index: bool) -> RuntimeSnapshot {
         let note = self.runtime.note();
-        let index_status = note.index_status().ok();
+        if include_index {
+            self.index_status_cache = note
+                .index_status()
+                .ok()
+                .map(|status| (status.documents, status.generation));
+        }
+        let (index_documents, index_generation) = self
+            .index_status_cache
+            .as_ref()
+            .map(|(documents, generation)| (*documents, generation.clone()))
+            .unwrap_or((0, String::new()));
         let vault_config = vein_core::config::load_config(&note.vault_root).ok();
         let (stdio_enabled, stdio_permissions) = match vault_config.map(|config| config.mcp.stdio) {
             Some(stdio) => (stdio.enabled, stdio.effective_permissions()),
@@ -724,14 +955,8 @@ impl DesktopBackend {
                 .iter()
                 .map(wire_notification)
                 .collect(),
-            index_documents: index_status
-                .as_ref()
-                .map(|status| status.documents)
-                .unwrap_or(0),
-            index_generation: index_status
-                .as_ref()
-                .map(|status| status.generation.clone())
-                .unwrap_or_default(),
+            index_documents,
+            index_generation,
             logs: self.logs.clone(),
         }
     }
@@ -855,6 +1080,7 @@ impl DesktopBackend {
             revision,
             title: saved.title.clone(),
             aliases: saved.metadata.aliases.clone(),
+            content_loaded: true,
             markdown: body_after.clone(),
             metadata: wire_metadata(&saved.metadata),
             verification: wire_verification(&saved.metadata, &body_after),
@@ -1136,9 +1362,94 @@ impl DesktopBackend {
     }
 
     pub fn read_note(&self, id: &str) -> Result<WireNote, String> {
+        self.read_note_at(id, None)
+    }
+
+    /// Read one full note. When the frontend supplies the path it already got
+    /// from bootstrap, read exactly that file (`read_by_path`); if the file
+    /// moved or its id no longer matches, fall back to the id lookup so a stale
+    /// hint can never return the wrong note. This avoids the core id cache's
+    /// first full-vault scan on the common "open a note" path.
+    pub fn read_note_at(&self, id: &str, path: Option<&str>) -> Result<WireNote, String> {
+        let started = Instant::now();
+        let record_read = |wire: &WireNote| {
+            record_diagnostic(
+                "desktop.read_note",
+                &[
+                    (
+                        "elapsed_ms",
+                        DiagValue::Millis(started.elapsed().as_secs_f64() * 1000.0),
+                    ),
+                    ("markdown_bytes", DiagValue::bytes(wire.markdown.len())),
+                    ("content_loaded", DiagValue::Boolean(wire.content_loaded)),
+                ],
+            );
+        };
         let note = self.runtime.note();
+        if let Some(path) = path.map(str::trim).filter(|path| !path.is_empty())
+            && let Ok(read) = note.read_by_path(path)
+            && read.id.as_deref() == Some(id)
+        {
+            let wire = wire_from_read(&read)?;
+            record_read(&wire);
+            return Ok(wire);
+        }
         let read = note.read_by_id(id).map_err(|err| format_core_error(&err))?;
-        wire_from_read(&read)
+        let wire = wire_from_read(&read)?;
+        record_read(&wire);
+        Ok(wire)
+    }
+
+    /// Read-only link graph for the on-demand backlinks panel and graph view.
+    /// Uses the core index (built/reconciled lazily inside `NoteService::graph`)
+    /// instead of requiring every note body to live in frontend memory.
+    pub fn graph(&self) -> Result<LinkGraph, String> {
+        self.runtime
+            .note()
+            .graph()
+            .map_err(|err| format_core_error(&err))
+    }
+
+    /// Full-text search over the core index on demand. Defaults are widened so
+    /// the desktop quick-search still covers every active note (including
+    /// untrusted/expired ones), matching the previous in-memory overlay; only
+    /// archived notes stay out of the result list.
+    pub fn search_notes(&self, query: &str) -> Result<WireSearchSnapshot, String> {
+        let output = self
+            .runtime
+            .note()
+            .search(&SearchInput {
+                query: query.to_string(),
+                include_expired: true,
+                include_inactive: true,
+                include_untrusted: true,
+                limit: 30,
+                ..SearchInput::default()
+            })
+            .map_err(|err| format_core_error(&err))?;
+        let results = output
+            .results
+            .into_iter()
+            .filter(|hit| hit.status != Some(NoteStatus::Archived))
+            .filter_map(|hit| {
+                let id = hit.id?;
+                let tag = if hit.tags.is_empty() {
+                    "未分组".to_string()
+                } else {
+                    hit.tags.join(" · ")
+                };
+                Some(WireSearchResult {
+                    id,
+                    title: hit.title,
+                    tag,
+                    snippet: hit.snippet,
+                })
+            })
+            .collect();
+        Ok(WireSearchSnapshot {
+            results,
+            warnings: output.warnings,
+        })
     }
 
     pub fn take_over_lease(&self, id: &str) -> Result<String, String> {
@@ -1233,12 +1544,37 @@ impl DesktopBackend {
     /// built-in folders, folders used by non-archived notes, and persisted
     /// custom folders (including empty ones from `.vein/folders.toml`).
     pub fn folders(&self) -> Result<FoldersSnapshot, String> {
-        let listing = self
-            .runtime
-            .note()
-            .folders()
-            .map_err(|err| format_core_error(&err))?;
-        Ok(FoldersSnapshot::from(listing))
+        let note = self.runtime.note();
+        let (persisted, mut warnings) = match load_persisted_folders(&note.vault_root) {
+            Ok(persisted) => (persisted, Vec::new()),
+            Err(err) => (
+                Vec::new(),
+                vec![format!(
+                    ".vein/folders.toml could not be read; persisted custom folders were ignored ({err})"
+                )],
+            ),
+        };
+        let paths = enumerate_note_paths(&note.vault_root, &note.config)
+            .map_err(|err| format!("无法扫描知识库：{}", format_core_error(&err)))?;
+        let mut entries: Vec<(String, bool)> = Vec::new();
+        for rel in paths {
+            match load_note_metadata_by_rel(&note.vault_root, &rel) {
+                Ok(Some(metadata)) => entries.push((
+                    folder_for_metadata(&metadata),
+                    metadata.status == NoteStatus::Archived,
+                )),
+                Ok(None) => {}
+                Err(err) => return Err(format!("读取 {rel} 的文件夹信息失败：{err}")),
+            }
+        }
+        let mut result = folders_result_with_persisted(
+            entries
+                .iter()
+                .map(|(name, archived)| (name.as_str(), *archived)),
+            &persisted,
+        );
+        result.warnings.append(&mut warnings);
+        Ok(FoldersSnapshot::from(result))
     }
 
     /// Create and persist an empty custom folder (display grouping only;
@@ -1270,7 +1606,7 @@ impl DesktopBackend {
             .update_settings(settings)
             .map_err(|err| err.to_string())?;
         self.poll_runtime_events();
-        Ok(self.runtime_snapshot_inner())
+        Ok(self.runtime_snapshot_inner(true))
     }
 
     pub fn run_patrol_now(&mut self) -> Result<RuntimeSnapshot, String> {
@@ -1278,7 +1614,7 @@ impl DesktopBackend {
             .run_patrol_now()
             .map_err(|err| err.to_string())?;
         self.poll_runtime_events();
-        Ok(self.runtime_snapshot_inner())
+        Ok(self.runtime_snapshot_inner(false))
     }
 
     pub fn mark_notification_read(&mut self, id: &str) -> Result<RuntimeSnapshot, String> {
@@ -1286,7 +1622,7 @@ impl DesktopBackend {
             .mark_notification_read(id)
             .map_err(|err| err.to_string())?;
         self.poll_runtime_events();
-        Ok(self.runtime_snapshot_inner())
+        Ok(self.runtime_snapshot_inner(false))
     }
 
     pub fn mark_all_notifications_read(&mut self) -> Result<RuntimeSnapshot, String> {
@@ -1303,7 +1639,7 @@ impl DesktopBackend {
                 .map_err(|err| err.to_string())?;
         }
         self.poll_runtime_events();
-        Ok(self.runtime_snapshot_inner())
+        Ok(self.runtime_snapshot_inner(false))
     }
 
     pub fn clear_read_notifications(&mut self) -> Result<RuntimeSnapshot, String> {
@@ -1311,7 +1647,7 @@ impl DesktopBackend {
             .clear_read_notifications()
             .map_err(|err| err.to_string())?;
         self.poll_runtime_events();
-        Ok(self.runtime_snapshot_inner())
+        Ok(self.runtime_snapshot_inner(false))
     }
 
     pub fn clear_all_notifications(&mut self) -> Result<RuntimeSnapshot, String> {
@@ -1319,7 +1655,7 @@ impl DesktopBackend {
             .clear_all_notifications()
             .map_err(|err| err.to_string())?;
         self.poll_runtime_events();
-        Ok(self.runtime_snapshot_inner())
+        Ok(self.runtime_snapshot_inner(false))
     }
 
     pub fn rebuild_index(&mut self) -> Result<RuntimeSnapshot, String> {
@@ -1328,7 +1664,7 @@ impl DesktopBackend {
             .reindex()
             .map_err(|err| format_core_error(&err))?;
         self.poll_runtime_events();
-        Ok(self.runtime_snapshot_inner())
+        Ok(self.runtime_snapshot_inner(true))
     }
 
     pub fn set_stdio(
@@ -1350,7 +1686,7 @@ impl DesktopBackend {
         vein_core::config::save_config(&note.vault_root, &config)
             .map_err(|err| format!("无法保存 stdio 配置：{}", format_core_error(&err)))?;
         self.poll_runtime_events();
-        Ok(self.runtime_snapshot_inner())
+        Ok(self.runtime_snapshot_inner(true))
     }
 
     /// Location of this vault's program-side JSON keystore. It always lives in

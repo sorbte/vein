@@ -5249,3 +5249,132 @@ test("a legacy patrol notification keeps its own details instead of borrowing th
     await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
   }
 });
+
+test("wide editor keeps equal paper gutters while the floating drag handle stays inside the page", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await evaluate(`(() => {
+    const app = document.getElementById("app");
+    if (app.classList.contains("context-hidden")) document.getElementById("utilityToggle")?.click();
+  })()`);
+  await waitFor(`!document.getElementById("app")?.classList.contains("context-hidden")`, {
+    label: "utility rail open for editor width checks",
+  });
+  await sleep(350);
+
+  const measure = () => evaluate(`(() => {
+    const box = (element) => {
+      if (!element) return null;
+      const rect = element.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, width: rect.width, height: rect.height };
+    };
+    const paper = document.getElementById("paper");
+    const sheet = paper.querySelector(".sheet");
+    const blocks = paper.querySelector(".blocks");
+    const scroller = paper.querySelector(".doc-scroller");
+    const unit = paper.querySelector(".block-unit");
+    const rail = unit?.querySelector(".block-rail");
+    const handle = unit?.querySelector(".block-handle");
+    const sheetStyle = getComputedStyle(sheet);
+    return {
+      widthMode: paper.getAttribute("data-width-mode"),
+      paper: box(paper),
+      sheet: box(sheet),
+      blocks: box(blocks),
+      scroller: box(scroller),
+      rail: box(rail),
+      handle: box(handle),
+      paddingLeft: sheetStyle.paddingLeft,
+      paddingRight: sheetStyle.paddingRight,
+      scrollerOverflowX: scroller.scrollWidth - scroller.clientWidth,
+      documentOverflowX: document.documentElement.scrollWidth - innerWidth,
+    };
+  })()`);
+
+  try {
+    for (const [width, height, expectedBlank] of [[1440, 900, 64], [1280, 800, 64], [1100, 640, 56]]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      await waitFor(`window.innerWidth === ${width} && window.innerHeight === ${height}`, {
+        label: `${width}x${height} editor viewport`,
+      });
+      await sleep(500);
+      if (await evaluate(`document.querySelector("#paper")?.getAttribute("data-width-mode") !== "wide"`)) {
+        await evaluate(`document.querySelector('.utility-width-option[data-width-mode="wide"]')?.click()`);
+      }
+      await waitFor(`document.querySelector("#paper")?.getAttribute("data-width-mode") === "wide"`, {
+        label: `wide editor mode at ${width}`,
+      });
+      await sleep(300);
+
+      const wide = await measure();
+      assert.equal(wide.widthMode, "wide");
+      assert.deepEqual({ left: wide.paddingLeft, right: wide.paddingRight }, { left: "32px", right: "32px" });
+      assert.equal(Math.round(wide.handle.width), 24);
+      assert.equal(Math.round(wide.handle.height), 24);
+
+      const leftBlank = wide.blocks.left - wide.paper.left;
+      const rightBlank = wide.paper.right - wide.blocks.right;
+      assert.ok(
+        Math.abs(leftBlank - rightBlank) <= 1,
+        `wide paper blank space must be symmetric at ${width}: left=${leftBlank}px right=${rightBlank}px`,
+      );
+      assert.ok(
+        Math.abs(leftBlank - expectedBlank) <= 1,
+        `expected ${expectedBlank}px paper gutter + padding at ${width}, got left=${leftBlank}px`,
+      );
+      assert.ok(
+        Math.abs(wide.handle.left - wide.sheet.left) <= 0.5,
+        `the 32px wide padding must reserve the drag-handle lane at ${width}: handle=${wide.handle.left}px sheet=${wide.sheet.left}px`,
+      );
+      assert.ok(
+        Math.abs(wide.handle.right - (wide.blocks.left - 8)) <= 0.5,
+        `handle must keep its 8px gap before text at ${width}`,
+      );
+      assert.ok(
+        Math.abs(wide.rail.right - wide.blocks.left) <= 0.5,
+        `the rail hit area must still reach the block edge at ${width}`,
+      );
+      assert.ok(
+        wide.handle.left >= wide.scroller.left - 0.5 && wide.handle.right <= wide.scroller.right + 0.5,
+        `drag handle must remain inside the unclipped paper scroller at ${width}`,
+      );
+      assert.ok(
+        wide.handle.left >= wide.paper.left + 23.5,
+        `drag handle must stay inside the paper at ${width}: ${wide.handle.left} < ${wide.paper.left}+24`,
+      );
+      assert.ok(wide.scrollerOverflowX <= 1, `wide editor scroller overflows horizontally at ${width}`);
+      assert.ok(wide.documentOverflowX <= 1, `document overflows horizontally at ${width}`);
+    }
+
+    // The drag affordance still appears on hover after the gutter change.
+    const handleBox = await rect("#blocks .block-unit .block-handle");
+    await movePointer(handleBox.cx, handleBox.cy, 2);
+    await waitFor(`getComputedStyle(document.querySelector("#blocks .block-unit .block-handle")).opacity === "1"`, {
+      label: "wide drag handle visible on hover",
+    });
+    assert.equal(
+      await evaluate(`getComputedStyle(document.querySelector("#blocks .block-unit .block-handle")).pointerEvents`),
+      "auto",
+    );
+
+    await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await waitFor(`window.innerWidth === 1440 && window.innerHeight === 900`, { label: "1440 viewport restored" });
+    await sleep(400);
+    await evaluate(`document.querySelector('.utility-width-option[data-width-mode="standard"]')?.click()`);
+    await waitFor(`document.querySelector("#paper")?.getAttribute("data-width-mode") === "standard"`, {
+      label: "standard editor width restored",
+    });
+    await sleep(250);
+    const standard = await measure();
+    assert.deepEqual({ left: standard.paddingLeft, right: standard.paddingRight }, { left: "0px", right: "0px" });
+    assert.ok(
+      standard.handle.left >= standard.paper.left - 0.5 && standard.handle.right <= standard.scroller.right + 0.5,
+      "standard mode must keep its existing unclipped handle geometry",
+    );
+    await assertNoRuntimeErrors();
+  } finally {
+    await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await sleep(250);
+    await evaluate(`document.querySelector('[data-follow-global="pageWidth"]')?.click()`);
+  }
+});

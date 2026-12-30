@@ -2307,10 +2307,12 @@ html[data-theme="light"] .app {
 }
 
 /* Reader-owned width mode: 标宽 keeps today's 720px reading measure; 超宽 is
-   fluid — it fills the available paper width with no fixed px cap, keeping
-   only the same 32px safe gutter on each side as the standard measure. */
+   fluid — it widens beyond the reading cap while reserving equal inner gutter
+   space on both sides. Body copy stays centered with symmetric whitespace;
+   the gutter handle is an overlay inside the left lane and never skews it. */
 .paper[data-width-mode="wide"] .sheet {
   width: calc(100% - 64px);
+  padding-inline: var(--editor-gutter-x);
 }
 
 /* Only reading view reveals metadata, tucked beside the verification chip. */

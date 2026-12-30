@@ -29,11 +29,13 @@ export const nativeUpdaterApi: UpdaterApi = {
 /* Browser-only preview backend. The packaged desktop app always uses the
    native Rust updater above; this keeps the static frontend demo interactive
    without ever contacting the network or touching files. */
-const DEMO_VERSION = "0.2.0-preview.3";
-const DEMO_NEXT_VERSION = "0.2.0-preview.4";
+const DEMO_VERSION = "0.2.0-preview.4";
+const DEMO_NEXT_VERSION = "0.2.0-preview.5";
 const DEMO_TOTAL_BYTES = 60_817_408;
 const DEMO_RELEASE_NOTES = [
-  "插入链接搜索出结果后不再默认高亮第一条；没有选中时不会显示选中勾或状态行，首次按 ↑/↓ 或点击后才出现选中态。",
+  "链接插入与编辑改用紧凑双字段表单，支持光标处「链接」占位、实时同步与取消恢复，并修复链接尾部输入被并入链接的问题。",
+  "加密字段改为红色、无锁标记、无下划线，并支持光标处「加密文本」占位；链接和加密字段的尾部输入都不再并入字段。",
+  "阅读模式悬停加密字段显示可复制的明文卡片；笔记链接改为蓝色无下划线。",
 ];
 
 function demoInitialState(): UpdateStateDto {
@@ -86,7 +88,7 @@ const demoUpdaterApi: UpdaterApi = {
       tag: `v${DEMO_NEXT_VERSION}`,
       publishedAt: "2026-12-30",
       notes: [...DEMO_RELEASE_NOTES],
-      assetName: "vein-0.2.0-preview.4-windows-x64-setup.exe",
+      assetName: "vein-0.2.0-preview.5-windows-x64-setup.exe",
       assetSize: DEMO_TOTAL_BYTES,
     };
     return demoSnapshot();

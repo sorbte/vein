@@ -101,20 +101,22 @@ node scripts/eval-retrieval.mjs --bin "<VEIN_BIN>" --output-dir "<TEMP_OUT>" \
 - CSV 列：`timestamp,elapsed_s,requests,errors,latency_ms_p50,latency_ms_p95,live_bytes,peak_bytes,rss_bytes,threads,handles_or_fds,max_in_flight,concurrency,interval_ms,note`。
 - 内存：进程内计数分配器记录 live/peak heap（跨平台主判据）；OS RSS、线程与句柄/fd 尽力采集（Linux `/proc`、macOS `ps`/`/dev/fd`、Windows `Get-Process`）。
 - 增长判定：warmup（20% 时长，2–30 秒）后相对首个样本增长超过 `VEIN_SOAK_MAX_GROWTH_BYTES`（默认 32 MiB），或连续 `VEIN_SOAK_GROWTH_WINDOW`（默认 5）个采样点每次增长 ≥ `VEIN_SOAK_GROWTH_STEP_BYTES`（默认 256 KiB）且累计 ≥ `VEIN_SOAK_GROWTH_MIN_BYTES`（默认 2 MiB）时，写入 `STOP:<原因>`、停止负载并非零退出；请求错误超过 `VEIN_SOAK_MAX_ERRORS`（默认 0）也失败。
-- 本轮预览只运行短时冒烟（约 20 秒，3 平台 CI 中为 10 秒）：真实结果为 **1,364 请求、0 错误、p50≈3 ms、p95≈6–12 ms、live heap 稳定约 34.7 MiB、final growth 0**；证据 [soak-smoke CSV](../tests/qa/evidence/soak-smoke-20261230T165356Z.csv)。这不是 8 小时通过。
-- **8 小时只在最终发布候选阶段执行**，不在普通 CI 或前台开发会话中运行：
+- 短时冒烟（约 20 秒，3 平台 CI 中为 10 秒）：真实结果为 **1,364 请求、0 错误、p50≈3 ms、p95≈6–12 ms、live heap 稳定约 34.7 MiB、final growth 0**；证据 [soak-smoke CSV](../tests/qa/evidence/soak-smoke-20261230T165356Z.csv)。短时 smoke 不等于 8 小时通过。
+- **8 小时在最终发布候选/发布前验收阶段由用户显式触发**，不在普通 CI 中运行，也不作为默认开发检查；包装脚本需 `--confirm-long`。本次为控制日志体积，按用户要求每 60 秒采样（脚本默认 1000 ms，可通过 `--sample-ms` 调整）：
 
   ```sh
   node scripts/soak-http.mjs --seconds 28800 --concurrency 2 --interval-ms 50 \
-    --out <仓库外目录>/soak-8h.csv --confirm-long
+    --sample-ms 60000 --locked --out <仓库外目录>/soak-8h.csv --confirm-long
   ```
 
   出现任何持续增长或错误时立即停止并保留证据（CSV/日志），定位并修复分配或句柄来源后**从头重跑**，不能续跑失败记录或把部分时长计作通过；只有无 `STOP` 行、无错误、CSV 完整且资源无持续增长，才可作为发布前验收证据。结果写入发布记录，不把本轮短时冒烟写成 8 小时。
+- **本轮实际完成并满足验收条件（`RUN-SOAK-8H-02`）**：2026-12-30T23:28:57Z 开始、2026-12-31T07:28:56Z 完成（北京时间 2026-12-31 07:28:57–15:28:56），最终工作树 `e8274cf`，Windows 11 x64、rustc 1.100.1，按包装脚本的 debug 测试构建执行上述 `--sample-ms 60000 --locked --confirm-long` 命令（输出在仓库外）。CSV 数据 481 行（不含表头）= 1 warmup + 479 sample + 1 complete；测试结束 `elapsed_s=28800.037`（测试运行器 `finished in 28800.67s`），累计 **1,069,094 请求、0 错误、无 `STOP`**，`exit_code=0`、`1 passed / 0 failed`。post-warmup 基线堆 34,782,649 B，最终堆 34,137,466 B，`final_growth_bytes=0`；期间最小/最大堆 34,765,541–35,171,157 B（最大较基线 +388,508 B，远低于 32 MiB 阈值且未持续增长），峰值堆 53,922,828 B；结束时 RSS 46,526,464 B、线程 14、句柄 145。证据：[soak-8h CSV](../tests/qa/evidence/soak-8h-20261230T232701Z.csv)（SHA-256 `08157aa2…a51005e`）、[脱敏日志](../tests/qa/evidence/soak-8h-20261230T232701Z.log)（SHA-256 `2fcfa2d5…b561a3`），完整记录见 [execution_results.csv](../tests/qa/execution_results.csv) 的 `RUN-SOAK-8H-02`。
+- 边界说明：这次是用户要求的只读 HTTP MCP 8 小时长稳（debug 测试构建、本地 Windows），不包含桌面 GUI、全产品驻留或原生 WebView/DPAPI；正式发布前发布流程仍应在最终候选产物上确认是否需要复跑并完成发布签认。此前一次 2,391 秒的中断运行以及两次构建环境失败（未进入测试、没有 CSV）均不计为通过；最终从零重跑得到上面的完整结果。
 
 ### 2.6 本轮测试限制
 
 - 本机环境为 Windows；Linux 与 macOS 的能力/安全测试由 [.github/workflows/capabilities.yml](../.github/workflows/capabilities.yml) 在三平台运行。最终推送 `6ec33f7` 的真实 GitHub Actions 结果：CI 8/8 jobs、Capabilities QA 3/3 jobs 均成功（详见 [execution_results.csv](../tests/qa/execution_results.csv) 的 `RUN-CI-REMOTE-02/03` 与 [远端结果摘要](../tests/qa/evidence/ci-remote-6ec33f7-summary.log)）；这包含三平台 Rust、前端、CLI 轻量包构建/冒烟和 10 秒 smoke，不等于 8h 长稳。桌面 GUI 的原生 WebView/DPAPI 手工验收、Linux/macOS 真实桌面体验与 Windows 同等覆盖仍未在本轮完成。
-- 8 小时 HTTP 长稳、桌面 GUI 长时间驻留与泄漏观察属于最终发布前/发布流程，本轮只做短时后端冒烟与可复现入口验证，均未声称完成。
+- 8 小时只读 HTTP MCP 长稳已按 `RUN-SOAK-8H-02` 上述条件完成；桌面 GUI 长时间驻留、原生 WebView/DPAPI 与全产品泄漏观察仍未完成，不能由本次测试替代。
 - `vein secret show` 的成功交互路径需要真实 TTY；自动化覆盖非交互拒绝、core 解密与显式授权 `vein_secret_reveal` 路径。
 - 论文中 2 篇因非 CC-BY 全文许可只保存摘要，问答信息量受限；项目笔记为对仓库文档/源码的独立整理，未来产品行为变化需更新语料并重新冻结标注/基线。
 - 诊断日志只在开发构建启用；发布构建的关闭与不落盘由发布构建冒烟验证，对桌面真实 GUI 日志的自动化覆盖有限。

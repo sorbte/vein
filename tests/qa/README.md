@@ -11,7 +11,7 @@ QA 工作流阶段只在该目录和专属测试/脚本内工作，不改产品�
 |---|---|
 | `capability_matrix.csv` | **先固定的目标矩阵**：范围、能力、目标、验收口径、固定标注、参考基线（`reference_only`）、`baseline_is_gate=false`、平台/CI 覆盖、执行入口与结果引用组。共 27 行、16 列。 |
 | `execution_results.csv` | **实际执行记录**（独立于目标矩阵）：日期（UTC）、环境、运行时 commit、用例组、命令、真实结果、指标、证据/日志引用与备注。失败或未运行都如实记录；不回写目标矩阵。 |
-| `evidence/` | 本轮实际运行生成的日志摘要与短时 soak CSV；文件内不写本机用户名或绝对仓库路径。 |
+| `evidence/` | 本轮实际运行生成的日志摘要、短时 soak CSV，以及完整 8h soak 的脱敏 CSV/日志副本；文件内不写本机用户名或绝对仓库路径。 |
 | `../../crates/vein-cli/tests/qa_security.rs` | 隔离的 CLI + stdio MCP 安全模拟（真实 `vein` 子进程）。 |
 | `../../crates/vein-mcp/tests/qa_security.rs` | 隔离的 MCP 协议工具 + 真实回环 HTTP 传输安全模拟（进程内公共 API）。 |
 | `../../crates/vein-mcp/tests/qa_http_soak.rs` | 默认 `#[ignore]` 的真实 HTTP MCP 长稳入口（短时 smoke 与最终发布前 8h 共用）。 |
@@ -43,7 +43,7 @@ QA 工作流阶段只在该目录和专属测试/脚本内工作，不改产品�
   `SEC-07`（HTTP 默认只读/401/授权路径）、`SEC-08`（Agent 流程全输出扫描）、
   `SEC-09`（CLI/MCP stderr/stdout 扫描；无专用调试日志时的口径）、`SEC-10`（runtime HTML 导出，既有测试）。
 - 跨平台/CI：`PLAT-01`（Windows 本机真实执行）、`PLAT-02`（capabilities.yml；已在最终 6ec33f7 的三平台运行中通过，见 `RUN-CI-REMOTE-03`）。
-- 长稳：`SOAK-01`（短时 smoke）、`SOAK-02`（最终发布前 8h，预留，本轮不运行）。
+- 长稳：`SOAK-01`（短时 smoke）、`SOAK-02`（最终发布前 8h；固定矩阵保留冻结时的“本轮不运行”目标，冻结后按用户显式要求在 `e8274cf` 完成 `RUN-SOAK-8H-02`，见下文）。
 - 桌面启动与长稳：`DESK-01`（引用任务 3/其他工作流，预留；本任务不启动 GUI）。
 
 ## 运行方法
@@ -121,16 +121,17 @@ node scripts/soak-http.mjs --seconds 20 --concurrency 2 --interval-ms 25 \
 本轮短时 smoke 的实际数值与证据只能以 `execution_results.csv` 的 `RES-SMOKE` 行与本目录
 `evidence/` 下的 CSV/日志为准；**短时 smoke 通过不等于 8 小时通过**。
 
-### 最终发布前 8 小时 HTTP 长稳（本轮不运行）
+### 最终发布前 8 小时 HTTP 长稳（本轮已按用户要求执行）
 
-仅最终发布前执行；不在普通 CI、不在前台开发会话中运行：
+仅按用户显式要求在最终发布前验收阶段执行；不在普通 CI、不作为默认开发检查运行：
 
 ```sh
 node scripts/soak-http.mjs --seconds 28800 --concurrency 2 --interval-ms 50 \
-  --out <发布产物或仓库外目录>/soak-8h.csv --confirm-long
-# 或：
-VEIN_SOAK_SECONDS=28800 VEIN_SOAK_CSV=<...>/soak-8h.csv \
-  cargo test --release -p vein-mcp --test qa_http_soak -- --ignored --nocapture
+  --sample-ms 60000 --locked --out <发布产物或仓库外目录>/soak-8h.csv --confirm-long
+# 或（直接改走 release 测试构建时同样显式设置 60 秒采样）：
+VEIN_SOAK_SECONDS=28800 VEIN_SOAK_CONCURRENCY=2 VEIN_SOAK_INTERVAL_MS=50 \
+VEIN_SOAK_SAMPLE_MS=60000 VEIN_SOAK_CSV=<...>/soak-8h.csv \
+  cargo test --release -p vein-mcp --test qa_http_soak --locked -- --ignored --nocapture
 ```
 
 **8h 流程**：① 在专用终端/机器上显式触发（`VEIN_SOAK_SECONDS=28800`，包装脚本需 `--confirm-long`）；
@@ -144,6 +145,12 @@ post-warmup 基准增长超过 `VEIN_SOAK_MAX_GROWTH_BYTES`（默认 32 MiB）�
 保留 CSV/日志，定位并修复分配来源，**从头重跑整个长稳**（不续跑失败运行）；⑤ 只有无 `STOP` 行、无错误、
 CSV/证据完整且 live heap 无持续增长，才可作为最终发布前验收证据；⑥ 8h 结果写入发布记录，
 不得把本轮短时 smoke 写成 8h。
+
+**本轮实际结果（`RUN-SOAK-8H-02`，满足验收条件）**：2026-12-30T23:28:57Z 开始、2026-12-31T07:28:56Z 完成（北京时间 2026-12-31 07:28:57–15:28:56），最终工作树 `e8274cf`，Windows 11 x64、rustc 1.100.1，按包装脚本的 debug 测试构建执行上述 `--sample-ms 60000 --locked --confirm-long` 命令，输出在仓库外运行目录（`soak-8h-20261230T232701Z`）。CSV 数据 481 行（不含表头）= 1 warmup + 479 sample + 1 complete；`elapsed_s=28800.037`（测试运行器 `finished in 28800.67s`），累计 **1,069,094 请求、0 错误、无 `STOP`**，`exit_code=0`、`1 passed / 0 failed`。post-warmup 基线堆 34,782,649 B、最终堆 34,137,466 B、`final_growth_bytes=0`；期间最小/最大堆 34,765,541–35,171,157 B（最大较基线 +388,508 B，低于 32 MiB 阈值且未持续增长），峰值堆 53,922,828 B；结束时 RSS 46,526,464 B、线程 14、句柄 145。脱敏证据副本：[soak-8h CSV](evidence/soak-8h-20261230T232701Z.csv)、[soak-8h 日志](evidence/soak-8h-20261230T232701Z.log)；结果 CSV 追加 `RUN-SOAK-8H-02`（`RES-SOAK-8H-PASSED`）。
+
+**固定矩阵与边界**：矩阵中的 `SOAK-02` 在冻结时仍为 `reserved` / `RES-SOAK-8H-NOT-RUN`，本任务不修改矩阵目标、标注或门槛，只在结果 CSV 追加执行行；证据来源列/`evidence_source` 的冻结文字不改写。本结果是本地 debug 测试入口、60 秒采样、只读 HTTP MCP 长稳；不包含桌面 GUI、原生 WebView/DPAPI 或全产品驻留，正式发布前仍需由发布流程在最终候选产物上确认是否复跑并签认。
+
+**未计入通过的前序尝试**：`soak-8h-20261230T2152Z` 在 2,391 秒（87,665 请求、0 错误、无 `STOP`）按用户要求中断；`soak-8h-20261230T230453Z` 与 `soak-8h-20261230T230717Z` 在 C 依赖构建阶段因终端沙箱临时目录和工作区 `target` 继承权限失败而未进入测试、没有 CSV。上述尝试均不计通过（证据留在仓库外运行目录）；清理并修复构建 target 后，`soak-8h-20261230T232701Z` 从零完整运行并通过。
 
 长稳入口的设计细节：
 
@@ -185,7 +192,7 @@ CSV/证据完整且 live heap 无持续增长，才可作为最终发布前验�
   导出中只保留显示文本由运行时/桌面实现与 SECURITY 文档约定，本任务受写入范围限制未新增 vein-runtime
   测试（`SEC-10` 标注为 `existing_test_partial`，不声称已新增验证）。
 - **检索评测**：由任务 6 的固定语料/问题/标注与评测结果负责；本任务只引用，不重复实现、不设门槛。
-- **8 小时长稳**：本轮未运行；`SOAK-02` 为预留。只完成短时 smoke（见结果 CSV）。
+- **8 小时长稳**：固定矩阵冻结时 `SOAK-02` 为预留；冻结后已按用户要求完成 `RUN-SOAK-8H-02`（本地只读 HTTP MCP、debug 测试构建、60 秒采样），结果与边界见上文及 `docs/TESTING.md` 2.5。前序中断/构建失败尝试不计通过；桌面 GUI/原生 WebView/全产品驻留长稳仍未完成。
 - **`vein secret show` 交互成功路径**：需要真实 TTY；自动化只验证非交互拒绝、core 解密与显式
   `vein_secret_reveal` 路径。
 - **诊断日志**：固定矩阵冻结时无专用日志；冻结后 lead 新增并接入 debug-only 诊断模块（默认关闭、发布编译移除、窄值类型），由 `docs/DIAGNOSTICS.md` 和独立验证覆盖；未改变固定矩阵目标/标注，也不把桌面 GUI 日志计入自动化覆盖。
@@ -197,8 +204,8 @@ CSV/证据完整且 live heap 无持续增长，才可作为最终发布前验�
 
 `execution_results.csv` 列：
 `run_id,run_group,date_utc,environment,commit_at_run,case_ids,command,actual_result,metrics,evidence_ref,notes`。
-`run_group` 对应 `capability_matrix.csv` 的 `result_ref`（分号分隔多个组）。`actual_result` 仅使用
-`passed`/`failed`/`not_run` 等真实状态；任务 6 的检索基线由外部任务产生，本表以
+`run_group` 通常对应 `capability_matrix.csv` 的 `result_ref`（分号分隔多个组）；冻结后追加的补充结果行可使用独立实际结果组标签（如 `RES-SOAK-8H-PASSED`、`RES-DIAG`、`RES-LINT`、`RES-CI-REMOTE`），不要求矩阵已有同名引用，也不回写矩阵。`actual_result` 仅使用
+`passed`/`failed`/`not_run`/`completed`/`external_reference` 等真实状态；任务 6 的检索基线由外部任务产生，本表以
 `external_reference` 引用且不当作门槛。详细指标与日志摘要放在 `metrics`/`evidence_ref`/`notes`，
 不修改矩阵中的目标与标注。`date_utc` 为证据落盘/记录时间（UTC）；并行任务持续提交时
 `commit_at_run` 以运行时 HEAD 加 `-dirty` 记录工作区含未提交改动。
@@ -265,7 +272,8 @@ CSV/证据完整且 live heap 无持续增长，才可作为最终发布前验�
   threads 21→20 / handles 145→144**；证据 `evidence/soak-smoke-20261230T165356Z.csv` 与 `.log`。
   **这是 20 秒 smoke，不是 8 小时通过**；RSS 小幅上升来自分配器/运行时保留，活堆未持续增长。
   最终 `6ec33f7` 的远端 Capabilities QA 另在三平台各实际执行 10 秒 smoke（`RUN-CI-REMOTE-03`），全部成功。
-- 未运行（CSV 标记 `not_run`）：最终发布前 8h 长稳、桌面原生 GUI/启动/长稳、`vein secret show` 的交互 TTY
+- 完整 8 小时只读 HTTP MCP 长稳（`RUN-SOAK-8H-02`，用户显式要求，冻结矩阵后追加）：**实测 28,800.037 秒、CSV 数据 481 行、1,069,094 请求、0 错误、无 `STOP`、`exit_code=0`、`final_growth_bytes=0`，满足验收条件**；证据 `evidence/soak-8h-20261230T232701Z.csv` 与脱敏日志 `.log`，详见上文。
+- 未运行（CSV 标记 `not_run`）：桌面原生 GUI/启动/长稳、`vein secret show` 的交互 TTY
   成功路径；任务 6 检索基线与最终复测均只作参考。最终远端 `RUN-CI-REMOTE-02/03` 均已成功；先前
   `52785922447`、`52825172431`、`52827015193`、`52827671896` 的失败/取消及修复过程保留在 GitHub；
   相关本地失败/修复记录在结果 CSV，不把未完成写成通过。

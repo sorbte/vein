@@ -19,9 +19,9 @@
 
 请从 [GitHub Releases](https://github.com/sorbte/vein/releases) 下载当前体验版及 `SHA256SUMS.txt`。预期的文件名为：
 
-- Windows x64：`vein-0.1.0-preview.12-windows-x64-setup.exe`（NSIS 安装器；需要 WebView2 Runtime，Windows 11 通常已内置）。
-- Linux x64：`vein-0.1.0-preview.12-linux-x64.deb`（Debian/Ubuntu 系；需要桌面已安装 WebKitGTK 运行环境）。
-- macOS（Intel 与 Apple Silicon）：`vein-0.1.0-preview.12-macos-universal.dmg`（未签名、未公证）。
+- Windows x64：`vein-0.2.0-preview.14-windows-x64-setup.exe`（NSIS 安装器；需要 WebView2 Runtime，Windows 11 通常已内置）。
+- Linux x64：`vein-0.2.0-preview.14-linux-x64.deb`（Debian/Ubuntu 系；需要桌面已安装 WebKitGTK 运行环境）。
+- macOS（Intel 与 Apple Silicon）：`vein-0.2.0-preview.14-macos-universal.dmg`（未签名、未公证）。
 
 预览流水线还会单独生成轻量纯 CLI 包（`vein-cli-<version>-windows-x64.zip` / `vein-cli-<version>-linux-x64.tar.gz` / `vein-cli-<version>-macos-universal.tar.gz`），不包含桌面端文件或运行库；只使用命令行或 stdio MCP 的用户不需要安装桌面版。实际可用资产与校验值以 [GitHub Releases](https://github.com/sorbte/vein/releases) 为准，安装/命令示例见 [CLI_REFERENCE.md](CLI_REFERENCE.md)。
 

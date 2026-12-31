@@ -18,7 +18,7 @@
 - 发布命名使用英文：GitHub Release 标题为 `Vein <version> · Preview`，桌面资产名为 `vein-<version>-...`，独立 CLI 资产名为 `vein-cli-<version>-...`；Release 始终标记为 **Pre-release**，不能改名或重新标记为正式版/Latest。
 - 版本递增不代表发布授权：不得自动打 tag、发布 Release 或推送未经授权的提交。
 
-**当前状态：** [release/preview.json](../release/preview.json) 指向 `0.2.0-preview.14`（待发布的预览构建）；最新公开预览版以 GitHub Releases 为准。`0.1.0` 预览线已关闭，`0.2.0` 预览线已开启；历史版本与标签不重编号。
+**当前状态：** [release/preview.json](../release/preview.json) 指向 `0.2.0-preview.14`，已于 2026-12-31 发布为 [GitHub Pre-release](https://github.com/sorbte/vein/releases/tag/v0.2.0-preview.14)（最新公开预览版）；`0.1.0` 预览线已关闭，`0.2.0` 预览线已开启；历史版本与标签不重编号。
 
 ## 2. 预览版发布流水线
 

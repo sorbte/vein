@@ -5605,10 +5605,14 @@ test("graph mode setting and immersive fullscreen stay in sync with the control 
       rightGap: Math.round(window.innerWidth - zoom.right),
       bottomGap: Math.round(window.innerHeight - zoom.bottom),
       canvasWidth: Math.round(document.querySelector('#graphRender').getBoundingClientRect().width),
+      enterIcon: document.querySelector('#graphFullscreenBtn .graph-fullscreen-enter use')?.getAttribute('href'),
+      exitVisible: getComputedStyle(document.querySelector('#graphFullscreenBtn .graph-fullscreen-exit')).display,
     };
   })()`);
   assert.equal(normal.rightGap, 25);
   assert.equal(normal.bottomGap, 25);
+  assert.equal(normal.enterIcon, "/icons.svg#ic-tabler-arrows-maximize-outline");
+  assert.equal(normal.exitVisible, "none");
 
   await evaluate(`document.querySelector('.nav-item[data-view="settings"]').click()`);
   await waitFor(`Boolean(document.querySelector(".settings-modal .settings-nav-item"))`, { label: "desktop settings modal" });
@@ -5661,6 +5665,9 @@ test("graph mode setting and immersive fullscreen stay in sync with the control 
       buttonLabel: button.getAttribute('aria-label'),
       buttonPressed: button.getAttribute('aria-pressed'),
       buttonActive: button.classList.contains('is-active'),
+      enterIcon: button.querySelector('.graph-fullscreen-enter use')?.getAttribute('href'),
+      exitIcon: button.querySelector('.graph-fullscreen-exit use')?.getAttribute('href'),
+      visibleIcon: [...button.querySelectorAll('svg')].find((svg) => getComputedStyle(svg).display !== 'none')?.getAttribute('class'),
     };
   })()`);
   assert.equal(fullscreen.canvasWidth, 1440);
@@ -5675,6 +5682,9 @@ test("graph mode setting and immersive fullscreen stay in sync with the control 
   assert.equal(fullscreen.buttonLabel, "退出全屏图谱");
   assert.equal(fullscreen.buttonPressed, "true");
   assert.equal(fullscreen.buttonActive, true);
+  assert.equal(fullscreen.enterIcon, "/icons.svg#ic-tabler-arrows-maximize-outline");
+  assert.equal(fullscreen.exitIcon, "/icons.svg#ic-tabler-arrows-minimize-outline");
+  assert.equal(fullscreen.visibleIcon, "icon graph-fullscreen-exit");
 
   await keydown("#graphFullscreenBtn", "Escape");
   await waitFor(`!document.querySelector('.app')?.classList.contains('graph-fullscreen')`, { label: "Escape exits graph fullscreen" });

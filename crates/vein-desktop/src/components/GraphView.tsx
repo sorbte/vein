@@ -1103,18 +1103,8 @@ export function GraphView({
               title={fullscreen ? "退出全屏 (Esc)" : "全屏图谱 (Esc)"}
               onClick={handleFullscreenToggle}
             >
-              <svg className="icon graph-fullscreen-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M4 8V6a2 2 0 0 1 2 -2h2" />
-                <path d="M4 16v2a2 2 0 0 0 2 2h2" />
-                <path d="M16 4h2a2 2 0 0 1 2 2v2" />
-                <path d="M16 20h2a2 2 0 0 0 2 -2v-2" />
-              </svg>
-              <svg className="icon graph-fullscreen-exit" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M8 4v4h-4" />
-                <path d="M16 4h4v4" />
-                <path d="M8 20h-4v-4" />
-                <path d="M16 20h4v-4" />
-              </svg>
+              <Icon name="ic-tabler-arrows-maximize-outline" className="icon graph-fullscreen-enter" />
+              <Icon name="ic-tabler-arrows-minimize-outline" className="icon graph-fullscreen-exit" />
             </button>
             <button
               className="graph-zoom-btn"

@@ -3,6 +3,7 @@ import {
   GRAPH_DUST_WORLD_SCALE,
   GRAPH_FOCUS_BLUR,
   GRAPH_MAX_NODES_DEFAULT,
+  GRAPH_MODE_WANDER,
   GRAPH_TAU,
   pickGraphNode,
   projectVisiblePoints,
@@ -17,10 +18,10 @@ import type { DrawState, GraphPalette, GraphViewData, ThemeName, VisiblePoint } 
  *
  * One renderer serves every view: opaque palette colours flattened against the
  * canvas surface, thin gradient edges with sparse glints, blue halos for hot
- * nodes, 72 camera-relative dust motes, a single 6px depth-of-field rule for
+ * nodes, 81 camera-relative dust motes, a single 6px depth-of-field rule for
  * hover / keyboard focus / selection, and canvas-drawn labels with collision
- * rejection. Only the cull-capped visible set (up to the configured node
- * limit, default 200) is projected and drawn each frame.
+ * rejection. The visible set is cull-capped by the configured node limit
+ * (default 200): 经典星团 uses its 420-unit sphere, 无界漫游 uses the window.
  */
 export class GraphEngine {
   private readonly canvas: HTMLCanvasElement;
@@ -96,6 +97,7 @@ export class GraphEngine {
       pitch: state.pitch,
       zoom: state.zoom,
       cam: state.cam,
+      mode: state.mode,
       priorityIds: [state.selectedId, state.keyId, state.hoverId].filter(Boolean),
     };
     const points = projectVisiblePoints(view, coords, projectOptions, state.maxNodes ?? GRAPH_MAX_NODES_DEFAULT);
@@ -104,7 +106,11 @@ export class GraphEngine {
       this.renderedCount = points.length;
       this.onRenderedCount(points.length);
     }
-    if (!points.length) return;
+    if (!points.length) {
+      // Keep the ambient dust layer visible even when no node lands in view.
+      this.drawDust(ctx, state, palette);
+      return;
+    }
 
     const hoverId = state.hoverId;
     const keyId = state.keyId;
@@ -468,10 +474,15 @@ export class GraphEngine {
     const cx = Math.cos(state.pitch);
     const sx = Math.sin(state.pitch);
     const base = (Math.min(width, height) / 800) * state.zoom;
+    const motion = state.mode === GRAPH_MODE_WANDER && !state.reducedMotion;
     for (const dust of GRAPH_DUST) {
-      const dx = dust.x * GRAPH_DUST_WORLD_SCALE;
-      const dy = dust.y * GRAPH_DUST_WORLD_SCALE;
-      const dz = dust.z * GRAPH_DUST_WORLD_SCALE;
+      const phase = motion ? dust.phase + state.dustTime * dust.speed : 0;
+      const drift = motion ? dust.drift : 0;
+      const pulse = motion ? Math.sin(phase * dust.breath) : 0;
+      const breath = 1 + 0.08 * pulse;
+      const dx = dust.x * GRAPH_DUST_WORLD_SCALE + (motion ? Math.cos(phase) * drift : 0);
+      const dy = dust.y * GRAPH_DUST_WORLD_SCALE + (motion ? Math.sin(phase * 0.83 + dust.phase * 0.6) * drift * 0.8 : 0);
+      const dz = dust.z * GRAPH_DUST_WORLD_SCALE + (motion ? Math.sin(phase * 0.61 + 1.1) * drift * 0.7 : 0);
       const x1 = dx * cy + dz * sy;
       const z1 = dz * cy - dx * sy;
       const y2 = dy * cx - z1 * sx;
@@ -483,8 +494,8 @@ export class GraphEngine {
       if (px < -8 || px > width + 8 || py < -8 || py > height + 8) continue;
       const depth = Math.min(1, Math.max(0.38, perspective * 0.82));
       ctx.beginPath();
-      ctx.arc(px, py, dust.size * (0.72 + perspective * 0.28), 0, GRAPH_TAU);
-      ctx.fillStyle = rgb(mixRgb(palette.background, palette.ink, Math.min(0.32, dust.alpha * depth)));
+      ctx.arc(px, py, dust.size * (0.72 + perspective * 0.28) * breath, 0, GRAPH_TAU);
+      ctx.fillStyle = rgb(mixRgb(palette.background, palette.ink, Math.min(0.32, dust.alpha * depth * (motion ? 1 + 0.18 * pulse : 1))));
       ctx.fill();
     }
   }

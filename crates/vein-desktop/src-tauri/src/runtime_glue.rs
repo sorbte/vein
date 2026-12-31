@@ -1226,6 +1226,7 @@ mod tests {
         };
         next.ui = UiSettings {
             graph_layout: "grid".into(),
+            graph_mode: "wander".into(),
             graph_show_isolated: false,
             graph_show_broken: false,
             graph_tag_filter: "rust".into(),
@@ -1238,6 +1239,7 @@ mod tests {
         let saved = runtime.update_settings(next.clone()).unwrap();
         assert_eq!(saved.ui, next.ui);
         assert_eq!(runtime.settings().ui.graph_layout, "grid");
+        assert_eq!(runtime.settings().ui.graph_mode, "wander");
         assert_eq!(runtime.settings().ui.theme, "light");
         assert_eq!(runtime.settings().ui.graph_max_nodes, 1500);
         assert_eq!(runtime.settings().ui.note_style, note_style);

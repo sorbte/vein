@@ -9,7 +9,13 @@ import { LoadErrorPage } from "./components/LoadErrorPage";
 import { LaunchScreen } from "./components/LaunchScreen";
 import { GraphView } from "./components/GraphView";
 import type { GraphPreferences } from "./graph/types";
-import { GRAPH_MAX_NODES_DEFAULT, isValidGraphMaxNodes, normalizeGraphMaxNodes } from "./graph/layout";
+import {
+  GRAPH_MAX_NODES_DEFAULT,
+  isValidGraphMaxNodes,
+  isValidGraphMode,
+  normalizeGraphMaxNodes,
+  normalizeGraphMode,
+} from "./graph/layout";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { NotificationsModal } from "./components/NotificationsModal";
 import { AboutDialog, UpdateDialog } from "./components/UpdateCenter";
@@ -175,6 +181,7 @@ import {
   onTrayQuitRequested,
   quitApplication,
   readAppInfo,
+  setWindowFullscreen,
 } from "./lib/desktop";
 
 const THEME_STORAGE_KEY = "vein.desktop.theme";
@@ -404,7 +411,9 @@ export default function App() {
     maxNodes: GRAPH_MAX_NODES_DEFAULT,
     showIsolated: true,
     showBroken: true,
+    mode: "classic",
   });
+  const [graphFullscreen, setGraphFullscreen] = useState(false);
   const [systemDark, setSystemDark] = useState(() =>
     typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
@@ -422,6 +431,16 @@ export default function App() {
   const [filterPosition, setFilterPosition] = useState({ left: 132, top: 90 });
   const [aiOpen, setAiOpen] = useState(false);
   const [modal, setModal] = useState<"settings" | "notifications" | "search" | "archive" | null>(null);
+  useEffect(() => {
+    if (!graphFullscreen) return;
+    if (activeView === "graph" && modal === null) return;
+    setGraphFullscreen(false);
+    if (inDesktopShell()) {
+      void setWindowFullscreen(false).catch((error) => {
+        console.error("Unable to leave native fullscreen", error);
+      });
+    }
+  }, [activeView, graphFullscreen, modal]);
   const [manageModal, setManageModal] = useState<DocumentModal>(null);
   const [moveTargetId, setMoveTargetId] = useState<string | null>(null);
   const [folderDeleteTargetId, setFolderDeleteTargetId] = useState<string | null>(null);
@@ -1618,20 +1637,27 @@ export default function App() {
     runtimeInfoRef.current = boot.runtime;
     setRuntimeInfo(boot.runtime);
     const bootGraph = boot.runtime.settings.ui;
+    const invalidGraphMaxNodes = !isValidGraphMaxNodes(bootGraph.graph_max_nodes);
+    const invalidGraphMode = !isValidGraphMode(bootGraph.graph_mode);
     const bootGraphPreferences: GraphPreferences = {
       maxNodes: normalizeGraphMaxNodes(bootGraph.graph_max_nodes ?? GRAPH_MAX_NODES_DEFAULT),
       showIsolated: bootGraph.graph_show_isolated !== false,
       showBroken: bootGraph.graph_show_broken !== false,
+      mode: normalizeGraphMode(bootGraph.graph_mode),
     };
     setGraphPreferences(bootGraphPreferences);
-    if (!isValidGraphMaxNodes(bootGraph.graph_max_nodes)) {
-      // A hand-edited or legacy invalid value is clamped for display, then
+    if (invalidGraphMaxNodes || invalidGraphMode) {
+      // A hand-edited or legacy invalid value is repaired in memory, then
       // written back once so unrelated settings saves are not blocked by it.
       void updateRuntimeSettingsFromUi((latest) => ({
         ...latest,
-        ui: { ...latest.ui, graph_max_nodes: bootGraphPreferences.maxNodes },
+        ui: {
+          ...latest.ui,
+          ...(invalidGraphMaxNodes ? { graph_max_nodes: bootGraphPreferences.maxNodes } : {}),
+          ...(invalidGraphMode ? { graph_mode: bootGraphPreferences.mode } : {}),
+        },
       })).catch((error) => {
-        console.error("Unable to repair invalid graph node limit", error);
+        console.error("Unable to repair invalid graph preferences", error);
       });
     }
     const runtimeTheme = boot.runtime.settings.ui.theme;
@@ -3788,6 +3814,7 @@ export default function App() {
         ...latest.ui,
         // Layout is fixed free-chain; normalise the legacy persisted key.
         graph_layout: "circle",
+        graph_mode: normalizeGraphMode(next.mode),
         graph_show_isolated: next.showIsolated,
         graph_show_broken: next.showBroken,
         graph_max_nodes: normalizedMax,
@@ -3801,12 +3828,23 @@ export default function App() {
             maxNodes: normalizeGraphMaxNodes(latestUi.graph_max_nodes ?? GRAPH_MAX_NODES_DEFAULT),
             showIsolated: latestUi.graph_show_isolated !== false,
             showBroken: latestUi.graph_show_broken !== false,
+            mode: normalizeGraphMode(latestUi.graph_mode),
           });
         } else {
           setGraphPreferences(previous);
         }
       }
       toast(`图谱视图设置未保存：${errorMessage(error)}`);
+    });
+  };
+
+  const changeGraphFullscreen = (next: boolean) => {
+    setGraphFullscreen(next);
+    if (!inDesktopShell()) return;
+    void setWindowFullscreen(next).catch((error) => {
+      console.error("Unable to toggle native fullscreen", error);
+      setGraphFullscreen(!next);
+      toast(`全屏切换失败：${errorMessage(error)}`);
     });
   };
 
@@ -3941,7 +3979,7 @@ export default function App() {
   }
   return (
     <div
-      className={`app${libraryVisible ? "" : " library-hidden"}${wouldHideLibrary ? " would-hide-library" : ""}${resizingLibrary ? " is-resizing-library" : ""}${wouldHideRightRail ? " would-hide-utility" : ""}${resizingRightRail ? " is-resizing-utility" : ""}${effectiveContextOpen ? "" : " context-hidden"}`}
+      className={`app${libraryVisible ? "" : " library-hidden"}${wouldHideLibrary ? " would-hide-library" : ""}${resizingLibrary ? " is-resizing-library" : ""}${wouldHideRightRail ? " would-hide-utility" : ""}${resizingRightRail ? " is-resizing-utility" : ""}${effectiveContextOpen ? "" : " context-hidden"}${graphFullscreen ? " graph-fullscreen" : ""}`}
       id="app"
       style={appStyle}
     >
@@ -4043,6 +4081,8 @@ export default function App() {
             onOpenNote={openNote}
             preferences={graphPreferences}
             onPreferencesChange={changeGraphPreferences}
+            fullscreen={graphFullscreen}
+            onFullscreenChange={changeGraphFullscreen}
           />
         ) : activeNote && noteContentLoaded(activeNote) ? (
           <PaperEditor

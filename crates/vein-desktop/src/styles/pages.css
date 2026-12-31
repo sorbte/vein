@@ -528,6 +528,90 @@
   opacity: 0.32;
 }
 
+.graph-fullscreen-btn {
+  margin-bottom: 2px;
+}
+
+.graph-fullscreen-btn .icon {
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
+}
+
+.graph-fullscreen-btn .graph-fullscreen-exit {
+  display: none;
+}
+
+.graph-fullscreen-btn.is-active .graph-fullscreen-enter {
+  display: none;
+}
+
+.graph-fullscreen-btn.is-active .graph-fullscreen-exit {
+  display: block;
+}
+
+.graph-fullscreen-btn.is-active,
+.graph-fullscreen-btn.is-active:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* 全屏图谱：只保留画布和右下角视图控制，其余应用框架全部退出。 */
+.app.graph-fullscreen .titlebar,
+.app.graph-fullscreen .library,
+.app.graph-fullscreen .context,
+.app.graph-fullscreen .library-resizer,
+.app.graph-fullscreen .utility-pane,
+.app.graph-fullscreen .utility-resizer,
+.app.graph-fullscreen .sidebar-resize-hint,
+.app.graph-fullscreen .paper > :not(.graph-page) {
+  display: none !important;
+}
+
+.app.graph-fullscreen .workspace {
+  display: flex;
+  padding: 0;
+  background: var(--tab-active-bg);
+}
+
+.app.graph-fullscreen .paper {
+  flex: 1;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--tab-active-bg);
+}
+
+.app.graph-fullscreen .graph-page {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+}
+
+.app.graph-fullscreen .graph-canvas {
+  border-radius: 0;
+}
+
+.app.graph-fullscreen .graph-zoom {
+  right: calc(20px + var(--edge-gutter));
+  bottom: calc(20px + var(--edge-gutter));
+}
+
+.app.graph-fullscreen .graph-topbar,
+.app.graph-fullscreen .graph-hint,
+.app.graph-fullscreen .graph-inspector,
+.app.graph-fullscreen .graph-empty {
+  display: none !important;
+}
+
+.app.graph-fullscreen .toast {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
 /* Quiet ⋯ options menu (272px, right-aligned under the options button). */
 .popover.graph-options-menu {
   position: absolute;
@@ -3054,6 +3138,26 @@
 }
 
 .settings-typography-control .segmented-btn:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.settings-graph-mode-control {
+  flex: none;
+  width: 214px;
+}
+
+.settings-graph-mode-control .segmented-btn {
+  padding: 0 var(--control-padding-x);
+}
+
+.settings-graph-mode-control .segmented-btn[aria-checked="true"],
+.settings-graph-mode-control .segmented-btn[aria-checked="true"]:hover {
+  color: var(--accent-ink);
+  background: transparent;
+}
+
+.settings-graph-mode-control .segmented-btn:focus-visible {
   outline: none;
   box-shadow: none;
 }

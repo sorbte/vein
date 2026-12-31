@@ -567,6 +567,9 @@ impl Default for NoteStyleSettings {
 #[serde(default)]
 pub struct UiSettings {
     pub graph_layout: String,
+    /// Graph interaction mode: "classic" (default, bounded constellation) or
+    /// "wander" (window-clipped, unbounded panning).
+    pub graph_mode: String,
     pub graph_show_isolated: bool,
     pub graph_show_broken: bool,
     pub graph_tag_filter: String,
@@ -589,6 +592,7 @@ impl Default for UiSettings {
     fn default() -> Self {
         Self {
             graph_layout: "circle".to_string(),
+            graph_mode: "classic".to_string(),
             graph_show_isolated: true,
             graph_show_broken: true,
             graph_tag_filter: String::new(),
@@ -807,6 +811,12 @@ pub fn validate_settings(settings: &DesktopSettings) -> Result<()> {
             "图谱单页最多显示节点数（graph_max_nodes）必须在 {GRAPH_MAX_NODES_MIN}–{GRAPH_MAX_NODES_MAX} 之间，当前值为 {graph_max_nodes}"
         )));
     }
+    if !matches!(settings.ui.graph_mode.as_str(), "classic" | "wander") {
+        return Err(RuntimeError::new(format!(
+            "图谱模式（graph_mode）必须为 \"classic\" 或 \"wander\"，当前值为 {:?}",
+            settings.ui.graph_mode
+        )));
+    }
     let note_style = &settings.ui.note_style;
     if !matches!(note_style.page_width.as_str(), "standard" | "wide") {
         return Err(RuntimeError::new(format!(
@@ -955,6 +965,7 @@ static NOTE_STYLE_SCHEMA: Schema = Schema {
 static UI_SCHEMA: Schema = Schema {
     fields: &[
         ("graph_layout", None),
+        ("graph_mode", None),
         ("graph_show_isolated", None),
         ("graph_show_broken", None),
         ("graph_tag_filter", None),
@@ -1181,6 +1192,10 @@ fn settings_to_table(settings: &DesktopSettings) -> toml::Table {
     ui.insert(
         "graph_layout".to_string(),
         toml::Value::String(settings.ui.graph_layout.clone()),
+    );
+    ui.insert(
+        "graph_mode".to_string(),
+        toml::Value::String(settings.ui.graph_mode.clone()),
     );
     ui.insert(
         "graph_show_isolated".to_string(),
@@ -2069,6 +2084,42 @@ mod tests {
             assert!(err.contains("1–5000"), "{err}");
             assert!(err.contains(&format!("当前值为 {value}")), "{err}");
         }
+    }
+
+    #[test]
+    fn graph_mode_defaults_validates_and_writes_on_next_save() {
+        assert_eq!(DesktopSettings::default().ui.graph_mode, "classic");
+        for value in ["classic", "wander"] {
+            let mut candidate = DesktopSettings::default();
+            candidate.ui.graph_mode = value.to_string();
+            assert!(
+                validate_settings(&candidate).is_ok(),
+                "graph_mode={value} must be accepted"
+            );
+        }
+        let mut invalid = DesktopSettings::default();
+        invalid.ui.graph_mode = "circle".into();
+        let err = validate_settings(&invalid).unwrap_err().to_string();
+        assert!(err.contains("图谱模式"), "{err}");
+        assert!(err.contains("circle"), "{err}");
+
+        let dir = temp_dir();
+        fs::write(
+            dir.path().join(SETTINGS_FILE_NAME),
+            "[ui]\ncustom_ui = \"keep\"\n",
+        )
+        .unwrap();
+        let (mut settings, mut raw) = load_settings(dir.path()).unwrap();
+        assert_eq!(settings.ui.graph_mode, "classic");
+        assert!(raw["ui"].get("graph_mode").is_none());
+        settings.ui.graph_mode = "wander".into();
+        save_settings(dir.path(), &mut raw, &settings).unwrap();
+        let text = fs::read_to_string(dir.path().join(SETTINGS_FILE_NAME)).unwrap();
+        assert!(text.contains("graph_mode = \"wander\""), "{text}");
+        assert!(text.contains("custom_ui = \"keep\""), "{text}");
+        let (reloaded, raw) = load_settings(dir.path()).unwrap();
+        assert_eq!(reloaded, settings);
+        assert_eq!(raw["ui"]["graph_mode"].as_str(), Some("wander"));
     }
 
     #[test]

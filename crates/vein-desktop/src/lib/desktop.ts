@@ -38,6 +38,11 @@ export async function isWindowMaximized(): Promise<boolean> {
   return invoke<boolean>("window_is_maximized");
 }
 
+export async function setWindowFullscreen(fullscreen: boolean): Promise<void> {
+  if (!inDesktopShell()) return;
+  await invoke("window_set_fullscreen", { fullscreen });
+}
+
 /**
  * Close only after the caller has already resolved unsaved edits. The native
  * close-requested listener in App also uses this path so Alt+F4 and the custom

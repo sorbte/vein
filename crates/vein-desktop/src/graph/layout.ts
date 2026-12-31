@@ -1,12 +1,13 @@
-import type { CameraState, GraphNode, GraphViewData, VisiblePoint } from "./types";
+import type { CameraState, GraphMode, GraphNode, GraphViewData, VisiblePoint } from "./types";
 
 /**
  * Pure camera, projection, picking and layout math for the graph.
  *
  * This module only imports types so it can be executed directly by Node's
  * test runner (type stripping) without a bundler. The constants and formulas
- * mirror the latest design prototype: free-chain 3D star map with a spherical
- * local preview around the camera, capped by the user's configured node limit.
+ * mirror the latest design prototype: free-chain 3D star map. 经典星团 uses the
+ * original spherical local preview; 无界漫游 clips by the viewport window. Both
+ * respect the configured node limit and 81 camera-relative dust motes.
  */
 
 export const GRAPH_TAU = Math.PI * 2;
@@ -23,7 +24,9 @@ export const GRAPH_MAX_NODES_MIN = 1;
 export const GRAPH_MAX_NODES_MAX = 5000;
 export const GRAPH_SMALL_WORLD_SCALE = 225;
 export const GRAPH_DUST_WORLD_SCALE = 290;
-export const GRAPH_DUST_COUNT = 72;
+export const GRAPH_DUST_COUNT = 81;
+export const GRAPH_MODE_CLASSIC: GraphMode = "classic";
+export const GRAPH_MODE_WANDER: GraphMode = "wander";
 
 const GRAPH_PREVIEW_COLUMNS = 5;
 const GRAPH_PREVIEW_ROWS = 5;
@@ -66,6 +69,15 @@ export function isValidGraphMaxNodes(value: unknown): value is number {
     value >= GRAPH_MAX_NODES_MIN &&
     value <= GRAPH_MAX_NODES_MAX
   );
+}
+
+export function normalizeGraphMode(value: unknown): GraphMode {
+  return value === GRAPH_MODE_WANDER ? GRAPH_MODE_WANDER : GRAPH_MODE_CLASSIC;
+}
+
+/** Strict validity check for a persisted graph interaction mode. */
+export function isValidGraphMode(value: unknown): value is GraphMode {
+  return value === GRAPH_MODE_CLASSIC || value === GRAPH_MODE_WANDER;
 }
 
 export function clampZoom(value: number): number {
@@ -272,12 +284,85 @@ export interface ProjectOptions {
   cam: CameraState;
   /** Ids of the selected/keyboard/hover node that must survive the configured cap. */
   priorityIds?: readonly string[];
+  /** "classic" culls by the 420-unit sphere; "wander" clips by the window. */
+  mode?: GraphMode;
 }
 
 /**
- * Camera-relative spherical culling + perspective projection. Only the first
- * `cap` highest-degree nodes inside the 420-unit sphere are projected, then
- * points outside the padded screen are dropped and the rest depth-sorted.
+ * 无界漫游: the viewport window itself is the cull boundary. Project nodes in
+ * interaction/degree priority order, keeping the first `cap` that land inside
+ * the padded window; the rest stay hidden outside the window until panning
+ * brings them back. No world-space sphere or camera clamp is applied.
+ */
+function projectWindowPoints(
+  view: GraphViewData,
+  coords: Float32Array,
+  options: ProjectOptions,
+  cap: number,
+): VisiblePoint[] {
+  const { width, height, yaw, pitch, zoom, cam } = options;
+  const nodes = view.nodes;
+  const count = nodes.length;
+  if (count === 0 || width < 2 || height < 2) return [];
+  if (coords.length < count * 3) return [];
+  const safeCap = normalizeGraphMaxNodes(cap);
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  const cx = Math.cos(pitch);
+  const sx = Math.sin(pitch);
+  const base = (Math.min(width, height) / 800) * zoom;
+  const margin = 60;
+  const points: VisiblePoint[] = [];
+  const chosen = new Set<number>();
+  const addVisible = (index: number | undefined): void => {
+    if (index === undefined || chosen.has(index) || chosen.size >= safeCap) return;
+    const offset = index * 3;
+    const dx = coords[offset] - cam.x;
+    const dy = coords[offset + 1] - cam.y;
+    const dz = coords[offset + 2] - cam.z;
+    const x1 = dx * cy + dz * sy;
+    const z1 = dz * cy - dx * sy;
+    const y2 = dy * cx - z1 * sx;
+    const z2 = dy * sx + z1 * cx;
+    const perspective = 900 / Math.max(300, 900 + z2);
+    const s = perspective * base;
+    const px = width / 2 + x1 * s;
+    const py = height / 2 + y2 * s;
+    if (px < -margin || px > width + margin || py < -margin || py > height + margin) return;
+    const node = nodes[index];
+    const radius = (2 + Math.sqrt(node.degree || 0)) * s;
+    chosen.add(index);
+    points.push({ index, node, x: px, y: py, radius, depth: z2, s, perspective });
+  };
+  // Interaction targets first, then the current note, then degree priority.
+  for (const id of options.priorityIds ?? []) {
+    if (chosen.size >= safeCap) break;
+    addVisible(view.indexById.get(id));
+  }
+  if (chosen.size < safeCap) {
+    for (const id of view.keyboardOrder) {
+      if (chosen.size >= safeCap) break;
+      const index = view.indexById.get(id);
+      if (index !== undefined && nodes[index]?.isFocus) addVisible(index);
+    }
+  }
+  if (chosen.size < safeCap) {
+    for (const id of view.keyboardOrder) {
+      if (chosen.size >= safeCap) break;
+      const index = view.indexById.get(id);
+      if (index === undefined || chosen.has(index)) continue;
+      addVisible(index);
+    }
+  }
+  points.sort((a, b) => b.depth - a.depth);
+  return points;
+}
+
+/**
+ * Perspective projection with the selected mode's culling boundary. 经典星团
+ * (`mode` absent or "classic") restricts to the 420-unit sphere around the
+ * camera; 无界漫游 ("wander") uses the viewport window. Both apply the node cap
+ * and drop points farther than 60px outside the window before depth sorting.
  */
 export function projectVisiblePoints(
   view: GraphViewData,
@@ -285,6 +370,7 @@ export function projectVisiblePoints(
   options: ProjectOptions,
   cap: number = GRAPH_MAX_NODES_DEFAULT,
 ): VisiblePoint[] {
+  if (options.mode === GRAPH_MODE_WANDER) return projectWindowPoints(view, coords, options, cap);
   const { width, height, yaw, pitch, zoom, cam } = options;
   const nodes = view.nodes;
   const count = nodes.length;
@@ -374,12 +460,16 @@ export function pickGraphNode(points: readonly VisiblePoint[], x: number, y: num
   return best;
 }
 
-/** Drag panning inverse-projected onto the camera plane and clamped to world bounds. */
+/**
+ * Drag panning inverse-projected onto the camera plane. 经典星团 clamps to the
+ * fixed world bounds; 无界漫游 leaves the camera unbounded, with only the
+ * window clipping what is drawn.
+ */
 export function panCamera(
   cam: CameraState,
   dx: number,
   dy: number,
-  options: Pick<ProjectOptions, "width" | "height" | "yaw" | "pitch" | "zoom">,
+  options: Pick<ProjectOptions, "width" | "height" | "yaw" | "pitch" | "zoom" | "mode">,
 ): void {
   const { width, height, yaw, pitch, zoom } = options;
   const k = (Math.min(width, height) / 800) * zoom;
@@ -394,6 +484,7 @@ export function panCamera(
   cam.x -= x * cy - z1 * sy;
   cam.y -= y * cx;
   cam.z -= x * sy + z1 * cy;
+  if (options.mode === GRAPH_MODE_WANDER) return;
   const margin = GRAPH_PAN_MARGIN;
   const maxX = (GRAPH_PREVIEW_COLUMNS - 1) * GRAPH_PREVIEW_CELL + margin;
   const maxY = (GRAPH_PREVIEW_ROWS - 1) * GRAPH_PREVIEW_CELL + margin;
@@ -409,9 +500,14 @@ export interface DustMote {
   z: number;
   size: number;
   alpha: number;
+  /** Per-mote animation phase for 无界漫游's drift/breath. */
+  phase: number;
+  speed: number;
+  drift: number;
+  breath: number;
 }
 
-/** 72 camera-relative decorative motes (not nodes, never pickable). */
+/** 81 camera-relative decorative motes (not nodes, never pickable). */
 export function createDust(seed: number = 0x9e3779b9, count: number = GRAPH_DUST_COUNT): DustMote[] {
   let state = seed;
   const random = () => {
@@ -427,6 +523,10 @@ export function createDust(seed: number = 0x9e3779b9, count: number = GRAPH_DUST
     z: (random() * 2 - 1) * 1.6,
     size: 0.5 + random(),
     alpha: 0.1 + random() * 0.22,
+    phase: random() * GRAPH_TAU,
+    speed: 0.38 + random() * 0.3,
+    drift: 2 + random() * 3.6,
+    breath: 1.1 + random() * 0.9,
   }));
 }
 

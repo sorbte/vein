@@ -36,12 +36,13 @@ import {
   type SecretKeyStatusWire,
 } from "../lib/secrets";
 import type { NotificationItem, ThemePreference } from "../data/workspace";
-import type { GraphPreferences } from "../graph/types";
+import type { GraphMode, GraphPreferences } from "../graph/types";
 import {
   GRAPH_MAX_NODES_DEFAULT,
   GRAPH_MAX_NODES_MAX,
   GRAPH_MAX_NODES_MIN,
   isValidGraphMaxNodes,
+  normalizeGraphMode,
   normalizeGraphMaxNodes,
 } from "../graph/layout";
 import {
@@ -580,6 +581,34 @@ export function SettingsModal({
   const chooseTheme = (value: ThemePreference) => {
     if (themePreference === value) return;
     onThemePreference(value);
+  };
+
+  const graphMode = normalizeGraphMode(graphPreferences.mode);
+  const graphModeOptions = ["classic", "wander"] as const;
+  const chooseGraphMode = (value: GraphMode) => {
+    if (graphMode === value) return;
+    onGraphPreferencesChange({ ...graphPreferences, mode: value });
+    onToast(value === "wander" ? "已切换为「无界漫游」" : "已切换为「经典星团」");
+  };
+
+  const moveGraphMode = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    current: GraphMode,
+  ) => {
+    const index = graphModeOptions.indexOf(current);
+    let nextIndex = index;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") nextIndex = (index + 1) % graphModeOptions.length;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") nextIndex = (index - 1 + graphModeOptions.length) % graphModeOptions.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = graphModeOptions.length - 1;
+    else return;
+    event.preventDefault();
+    const group = event.currentTarget.closest('[role="radiogroup"]');
+    const next = graphModeOptions[nextIndex];
+    chooseGraphMode(next);
+    window.requestAnimationFrame(() => {
+      group?.querySelector<HTMLButtonElement>(`[data-graph-mode="${next}"]`)?.focus();
+    });
   };
 
   const moveTypograpyChoice = <T extends string,>(
@@ -2379,6 +2408,48 @@ export function SettingsModal({
                 <p className="settings-inline-notice is-error" id="graphMaxNodesError" role="alert" hidden={!graphLimitError}>{graphLimitError}</p>
                 <p className="settings-section-label">图谱显示</p>
                 <div className="settings-card">
+                  <div className="setting-row">
+                    <div className="setting-copy">
+                      <h3 id="graphModeLabel">图谱模式</h3>
+                      <p id="graphModeHelp">图谱的浏览与缩放方式。</p>
+                    </div>
+                    <div
+                      className="segmented settings-graph-mode-control"
+                      id="graphModeControl"
+                      role="radiogroup"
+                      aria-labelledby="graphModeLabel"
+                      aria-describedby="graphModeHelp"
+                      style={{ "--segment-count": 2, "--segment-index": graphMode === "classic" ? 0 : 1 } as CSSProperties}
+                    >
+                      <span className="segment-indicator" aria-hidden="true" />
+                      <button
+                        className={`segmented-btn${graphMode === "classic" ? " is-selected" : ""}`}
+                        type="button"
+                        role="radio"
+                        aria-checked={graphMode === "classic"}
+                        tabIndex={graphMode === "classic" ? 0 : -1}
+                        data-graph-mode="classic"
+                        title="经典星团（原版）"
+                        onClick={() => chooseGraphMode("classic")}
+                        onKeyDown={(event) => moveGraphMode(event, "classic")}
+                      >
+                        经典星团
+                      </button>
+                      <button
+                        className={`segmented-btn${graphMode === "wander" ? " is-selected" : ""}`}
+                        type="button"
+                        role="radio"
+                        aria-checked={graphMode === "wander"}
+                        tabIndex={graphMode === "wander" ? 0 : -1}
+                        data-graph-mode="wander"
+                        title="无界漫游（当前）"
+                        onClick={() => chooseGraphMode("wander")}
+                        onKeyDown={(event) => moveGraphMode(event, "wander")}
+                      >
+                        无界漫游
+                      </button>
+                    </div>
+                  </div>
                   <div className="setting-row">
                     <div className="setting-copy">
                       <h3><label htmlFor="graphMaxNodesInput">单页最多显示节点数</label></h3>

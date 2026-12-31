@@ -823,6 +823,13 @@ fn window_is_maximized(window: WebviewWindow) -> Result<bool, String> {
 }
 
 #[tauri::command]
+fn window_set_fullscreen(window: WebviewWindow, fullscreen: bool) -> Result<(), String> {
+    window
+        .set_fullscreen(fullscreen)
+        .map_err(|error| format!("切换窗口全屏失败：{error}"))
+}
+
+#[tauri::command]
 fn hide_main_window(window: WebviewWindow) -> Result<(), String> {
     window
         .hide()
@@ -1041,6 +1048,7 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
             window_minimize,
             window_toggle_maximize,
             window_is_maximized,
+            window_set_fullscreen,
             hide_main_window,
             quit_application,
             open_settings_preview,

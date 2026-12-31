@@ -26,6 +26,8 @@ import {
   GRAPH_MAX_NODES_DEFAULT,
   GRAPH_MAX_NODES_MAX,
   GRAPH_MAX_NODES_MIN,
+  GRAPH_MODE_CLASSIC,
+  GRAPH_MODE_WANDER,
   GRAPH_SMALL_WORLD_SCALE,
   GRAPH_ZOOM_MAX,
   GRAPH_ZOOM_MIN,
@@ -37,6 +39,8 @@ import {
   getCoords,
   homeCamera,
   isValidGraphMaxNodes,
+  isValidGraphMode,
+  normalizeGraphMode,
   normalizeGraphMaxNodes,
   panCamera,
   pickGraphNode,
@@ -382,6 +386,53 @@ test("sparse real graph projects all actual nodes, marks the current note and re
   assert.ok(at1440.some((point) => point.node.id === "weekly" && point.node.archived));
 });
 
+test("graph interaction mode defaults to 经典星团 and validates persisted values", () => {
+  assert.equal(GRAPH_MODE_CLASSIC, "classic");
+  assert.equal(GRAPH_MODE_WANDER, "wander");
+  assert.equal(normalizeGraphMode(undefined), "classic");
+  assert.equal(normalizeGraphMode("classic"), "classic");
+  assert.equal(normalizeGraphMode("wander"), "wander");
+  assert.equal(normalizeGraphMode("grid"), "classic");
+  assert.equal(isValidGraphMode("classic"), true);
+  assert.equal(isValidGraphMode("wander"), true);
+  assert.equal(isValidGraphMode("grid"), false);
+  assert.equal(isValidGraphMode(undefined), false);
+});
+
+test("无界漫游 projects nodes by the viewport window instead of the 420-unit sphere and keeps priority/cap", () => {
+  const dataset = buildGraphDataset(sampleNotes(), archivedWeekly());
+  const view = buildGraphViewData(dataset, { showIsolated: true, showBroken: true, focusId: "knowledge-web" });
+  const count = view.nodes.length;
+  const coords = new Float32Array(count * 3);
+  for (let index = 0; index < count; index += 1) {
+    coords[index * 3] = 600 + index * 2;
+  }
+  const options = {
+    width: 1440,
+    height: 900,
+    yaw: GRAPH_INITIAL_YAW,
+    pitch: GRAPH_INITIAL_PITCH,
+    zoom: 0.6,
+    cam: { x: 0, y: 0, z: 0 },
+  };
+  assert.equal(projectVisiblePoints(view, coords, options).length, 0, "classic culls nodes outside 420 units");
+  const wander = projectVisiblePoints(view, coords, { ...options, mode: GRAPH_MODE_WANDER });
+  assert.equal(wander.length, count, "wander keeps nodes that project inside the window");
+  for (const point of wander) {
+    assert.ok(point.x >= -60 && point.x <= 1500 && point.y >= -60 && point.y <= 960);
+  }
+
+  const capped = projectVisiblePoints(view, coords, { ...options, mode: GRAPH_MODE_WANDER, priorityIds: ["trusted"] }, 2);
+  assert.equal(capped.length, 2);
+  assert.deepEqual(new Set(capped.map((point) => point.node.id)), new Set(["trusted", "knowledge-web"]));
+  const single = projectVisiblePoints(view, coords, { ...options, mode: GRAPH_MODE_WANDER, priorityIds: ["trusted"] }, 1);
+  assert.deepEqual(single.map((point) => point.node.id), ["trusted"], "explicit selection survives limit 1");
+
+  const offscreen = new Float32Array(count * 3);
+  for (let index = 0; index < count; index += 1) offscreen[index * 3 + 1] = 5000;
+  assert.equal(projectVisiblePoints(view, offscreen, { ...options, mode: GRAPH_MODE_WANDER }).length, 0);
+});
+
 test("larger real libraries use deterministic clustered world coordinates and the same capped renderer", () => {
   const notes = {};
   const total = GRAPH_SPARSE_THRESHOLD + 70;
@@ -676,9 +727,20 @@ test("camera math: zoom 0.6–3.0, zoom steps, pitch clamp, pan bounds", () => {
   assert.deepEqual(noop, { x: 1, y: 2, z: 3 }, "too-small zoom factor does not pan");
 });
 
-test("72 camera-relative dust motes stay inside their documented ranges and are not graph nodes", () => {
-  assert.equal(GRAPH_DUST_COUNT, 72);
-  assert.equal(GRAPH_DUST.length, 72);
+test("无界漫游 panning is unbounded while 经典星团 stays clamped to the original range", () => {
+  const options = { width: 1280, height: 800, yaw: GRAPH_INITIAL_YAW, pitch: GRAPH_INITIAL_PITCH, zoom: 1 };
+  const classic = { x: 0, y: 0, z: 0 };
+  panCamera(classic, 1e6, 1e6, options);
+  assert.deepEqual(classic, { x: -260, y: -260, z: 2180 });
+  const wander = { x: 0, y: 0, z: 0 };
+  panCamera(wander, 1e6, 1e6, { ...options, mode: GRAPH_MODE_WANDER });
+  assert.ok(wander.x < -260 && wander.y < -260 && wander.z > 2180);
+  assert.ok(Number.isFinite(wander.x) && Number.isFinite(wander.y) && Number.isFinite(wander.z));
+});
+
+test("81 camera-relative dust motes stay inside their documented ranges and are not graph nodes", () => {
+  assert.equal(GRAPH_DUST_COUNT, 81);
+  assert.equal(GRAPH_DUST.length, 81);
   const first = GRAPH_DUST[0];
   for (const mote of GRAPH_DUST) {
     assert.ok(mote.x >= -2.35 && mote.x <= 2.35);
@@ -686,6 +748,10 @@ test("72 camera-relative dust motes stay inside their documented ranges and are 
     assert.ok(mote.z >= -1.6 && mote.z <= 1.6);
     assert.ok(mote.size >= 0.5 && mote.size <= 1.5);
     assert.ok(mote.alpha >= 0.1 && mote.alpha <= 0.32);
+    assert.ok(mote.phase >= 0 && mote.phase <= Math.PI * 2);
+    assert.ok(mote.speed >= 0.38 && mote.speed <= 0.68);
+    assert.ok(mote.drift >= 2 && mote.drift <= 5.6);
+    assert.ok(mote.breath >= 1.1 && mote.breath <= 2.0);
   }
   assert.deepEqual(createDust(), GRAPH_DUST, "fixed seed 0x9e3779b9");
   assert.deepEqual(createDust(0x9e3779b9, 3), GRAPH_DUST.slice(0, 3));

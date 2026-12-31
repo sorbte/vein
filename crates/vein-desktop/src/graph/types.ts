@@ -10,7 +10,10 @@ export interface GraphPreferences {
   maxNodes: number;
   showIsolated: boolean;
   showBroken: boolean;
+  /** Interaction mode: "classic" is the default bounded constellation. */
+  mode: GraphMode;
 }
+export type GraphMode = "classic" | "wander";
 export type ThemeName = "light" | "dark";
 export type GraphNodeKind = "knowledge" | "project" | "log" | "unresolved";
 
@@ -103,11 +106,15 @@ export interface DrawState {
   dpr: number;
   /** Maximum nodes the renderer may draw this frame. */
   maxNodes: number;
+  mode: GraphMode;
   yaw: number;
   pitch: number;
   zoom: number;
   cam: CameraState;
   animTime: number;
+  /** Time base for 无界漫游's gentle dust drift/breath (seconds). */
+  dustTime: number;
+  reducedMotion: boolean;
   hoverId: string;
   keyId: string;
   selectedId: string;

@@ -178,6 +178,7 @@ export interface RuntimeDesktopSettings {
   };
   ui: {
     graph_layout: string;
+    graph_mode: string;
     graph_show_isolated: boolean;
     graph_show_broken: boolean;
     /** Max nodes drawn in one graph viewport (1–5000; default 200). */

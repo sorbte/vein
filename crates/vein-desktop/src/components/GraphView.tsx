@@ -33,6 +33,7 @@ import {
   clampZoom,
   getCoords,
   homeCamera,
+  normalizeGraphMode,
   normalizeGraphMaxNodes,
   panCamera,
 } from "../graph/layout";
@@ -62,6 +63,9 @@ interface GraphViewProps {
   onOpenNote: (id: string) => void;
   preferences?: GraphPreferences;
   onPreferencesChange?: (preferences: GraphPreferences) => void;
+  /** Immersive graph fullscreen; App owns the root class and native window state. */
+  fullscreen?: boolean;
+  onFullscreenChange?: (fullscreen: boolean) => void;
 }
 
 interface FlyTarget {
@@ -86,6 +90,7 @@ interface GraphRuntime {
   lastY: number;
   panning: boolean;
   animTime: number;
+  dustTime: number;
   lastFrame: number;
   coords: Float32Array | null;
   cameraKey: string;
@@ -111,6 +116,7 @@ function createRuntime(): GraphRuntime {
     lastY: 0,
     panning: false,
     animTime: 0,
+    dustTime: 0,
     lastFrame: 0,
     coords: null,
     cameraKey: "",
@@ -160,10 +166,13 @@ export function GraphView({
   onOpenNote,
   preferences,
   onPreferencesChange,
+  fullscreen = false,
+  onFullscreenChange,
 }: GraphViewProps) {
   const [showIsolated, setShowIsolated] = useState(preferences?.showIsolated ?? true);
   const [showBroken, setShowBroken] = useState(preferences?.showBroken ?? true);
   const maxNodes = normalizeGraphMaxNodes(preferences?.maxNodes ?? GRAPH_MAX_NODES_DEFAULT);
+  const mode = normalizeGraphMode(preferences?.mode ?? "classic");
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -216,6 +225,12 @@ export function GraphView({
   queryRef.current = query;
   const maxNodesRef = useRef(maxNodes);
   maxNodesRef.current = maxNodes;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const fullscreenRef = useRef(fullscreen);
+  fullscreenRef.current = fullscreen;
+  const onFullscreenChangeRef = useRef(onFullscreenChange);
+  onFullscreenChangeRef.current = onFullscreenChange;
 
   const zoomTo = useCallback((value: number) => {
     const runtime = runtimeRef.current;
@@ -226,7 +241,7 @@ export function GraphView({
   }, []);
 
   const updatePreferences = (patch: Partial<GraphPreferences>) => {
-    const next: GraphPreferences = { maxNodes, showIsolated, showBroken, ...patch };
+    const next: GraphPreferences = { maxNodes, showIsolated, showBroken, mode, ...patch };
     onPreferencesChange?.(next);
   };
 
@@ -301,7 +316,7 @@ export function GraphView({
     if (!runtime) return;
     const coords = getCoords(view);
     runtime.coords = coords;
-    const cameraKey = [view.freeCoords ? "world" : "sparse", activeNoteId ?? ""].join("|");
+    const cameraKey = [mode, view.freeCoords ? "world" : "sparse", activeNoteId ?? ""].join("|");
     if (runtime.cameraKey !== cameraKey) {
       runtime.cameraKey = cameraKey;
       runtime.fly = null;
@@ -311,6 +326,7 @@ export function GraphView({
       runtime.pitch = GRAPH_INITIAL_PITCH;
       runtime.zoom = 1;
       runtime.animTime = 0;
+      runtime.dustTime = 0;
       setZoom(1);
     }
     const selected = selectedRef.current;
@@ -322,7 +338,7 @@ export function GraphView({
     }
     if (runtime.keyId && !view.indexById.has(runtime.keyId)) runtime.keyId = "";
     if (runtime.hoverId && !view.indexById.has(runtime.hoverId)) runtime.hoverId = "";
-  }, [view, activeNoteId]);
+  }, [view, activeNoteId, mode]);
 
   // Search may reveal a match hidden by "显示孤立笔记"; select it as soon as
   // the rebuilt view (and its coordinates) exist.
@@ -424,6 +440,7 @@ export function GraphView({
           yaw: runtime.yaw,
           pitch: runtime.pitch,
           zoom: runtime.zoom,
+          mode: modeRef.current,
         });
         return;
       }
@@ -505,6 +522,11 @@ export function GraphView({
       if (event.defaultPrevented) return;
       // Settings, search overlay and dialogs own Escape/Space while they are open.
       if (document.querySelector(".app-modal-backdrop, .search-backdrop, .dialog-backdrop")) return;
+      if (event.key === "Escape" && fullscreenRef.current) {
+        event.preventDefault();
+        onFullscreenChangeRef.current?.(false);
+        return;
+      }
       if (event.key === "Escape") {
         if (menuOpenRef.current) {
           event.preventDefault();
@@ -550,6 +572,7 @@ export function GraphView({
       if (!currentEngine) return;
       const delta = runtime.lastFrame ? Math.min(60, Math.max(0, now - runtime.lastFrame)) : 0;
       runtime.lastFrame = now;
+      runtime.dustTime += delta / 1000;
       if (runtime.fly) {
         const fly = runtime.fly;
         const cam = runtime.cam;
@@ -580,11 +603,14 @@ export function GraphView({
         height: runtime.size.height,
         dpr: window.devicePixelRatio || 1,
         maxNodes: maxNodesRef.current,
+        mode: modeRef.current,
         yaw: runtime.yaw,
         pitch: runtime.pitch,
         zoom: runtime.zoom,
         cam: runtime.cam,
         animTime: runtime.animTime,
+        dustTime: runtime.dustTime,
+        reducedMotion: runtime.reducedMotion,
         hoverId: runtime.hoverId,
         keyId: runtime.keyId,
         selectedId: selectedRef.current || "",
@@ -729,6 +755,16 @@ export function GraphView({
     if (searchOpenRef.current) closeSearch();
     menuOpenRef.current = true;
     setMenuOpen(true);
+  };
+
+  const handleFullscreenToggle = () => {
+    const next = !fullscreen;
+    if (next) {
+      if (menuOpenRef.current) closeMenu();
+      if (searchOpenRef.current) closeSearch();
+      clearSelection();
+    }
+    onFullscreenChange?.(next);
   };
 
   const handleLayerFocus = () => {
@@ -1057,7 +1093,29 @@ export function GraphView({
             </button>
           </div>
 
-          <div className="graph-zoom" data-size="small" role="group" aria-label="图谱缩放">
+          <div className="graph-zoom" data-size="small" role="group" aria-label="图谱视图控制">
+            <button
+              className={`graph-zoom-btn graph-fullscreen-btn${fullscreen ? " is-active" : ""}`}
+              id="graphFullscreenBtn"
+              type="button"
+              aria-label={fullscreen ? "退出全屏图谱" : "全屏图谱"}
+              aria-pressed={fullscreen}
+              title={fullscreen ? "退出全屏 (Esc)" : "全屏图谱 (Esc)"}
+              onClick={handleFullscreenToggle}
+            >
+              <svg className="icon graph-fullscreen-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 8V6a2 2 0 0 1 2 -2h2" />
+                <path d="M4 16v2a2 2 0 0 0 2 2h2" />
+                <path d="M16 4h2a2 2 0 0 1 2 2v2" />
+                <path d="M16 20h2a2 2 0 0 0 2 -2v-2" />
+              </svg>
+              <svg className="icon graph-fullscreen-exit" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M8 4v4h-4" />
+                <path d="M16 4h4v4" />
+                <path d="M8 20h-4v-4" />
+                <path d="M16 20h4v-4" />
+              </svg>
+            </button>
             <button
               className="graph-zoom-btn"
               id="graphZoomOut"
@@ -1083,7 +1141,7 @@ export function GraphView({
           </div>
 
           <p className="graph-sr-only" id="graphKeyboardHelp">
-            图谱以单个可聚焦图层提供键盘操作：方向键在节点间切换，Home 和 End 跳到首尾，Enter 或空格打开节点详情，再次按空格或 Escape 取消选中；Ctrl 或 Command 加方向拖动可平移视图。
+            图谱以单个可聚焦图层提供键盘操作：方向键在节点间切换，Home 和 End 跳到首尾，Enter 或空格打开节点详情，再次按空格或 Escape 取消选中；Ctrl 或 Command 加方向拖动可平移视图；全屏时按 Escape 退出全屏。
           </p>
           <p className="graph-sr-only" role="status" aria-live="polite">
             {announcement}

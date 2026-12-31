@@ -122,6 +122,7 @@
       },
       ui: {
         graph_layout: "circle",
+        graph_mode: "classic",
         graph_show_isolated: false,
         graph_show_broken: false,
         graph_max_nodes: 200,
@@ -228,6 +229,7 @@
       hidden: false,
     }),
     window_is_maximized: () => false,
+    window_set_fullscreen: () => null,
     "plugin:event|listen": () => 1,
     "plugin:event|unlisten": () => null,
     runtime_snapshot: () => runtime(),

@@ -5593,6 +5593,113 @@ test("auto-update switch stays pending until its native write resolves", async (
   }
 });
 
+test("graph mode setting and immersive fullscreen stay in sync with the control cluster", async () => {
+  await gotoFresh();
+  await evaluate(`document.querySelector('.nav-item[data-view="graph"]').click()`);
+  await waitFor(`Boolean(document.querySelector('#graphRender')) && /当前显示/.test(document.querySelector('#graphSummary')?.textContent || "")`, {
+    label: "graph page mounted",
+  });
+  const normal = await evaluate(`(() => {
+    const zoom = document.querySelector('.graph-zoom').getBoundingClientRect();
+    return {
+      rightGap: Math.round(window.innerWidth - zoom.right),
+      bottomGap: Math.round(window.innerHeight - zoom.bottom),
+      canvasWidth: Math.round(document.querySelector('#graphRender').getBoundingClientRect().width),
+    };
+  })()`);
+  assert.equal(normal.rightGap, 25);
+  assert.equal(normal.bottomGap, 25);
+
+  await evaluate(`document.querySelector('.nav-item[data-view="settings"]').click()`);
+  await waitFor(`Boolean(document.querySelector(".settings-modal .settings-nav-item"))`, { label: "desktop settings modal" });
+  await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).find((el) => el.textContent.includes("图谱"))?.click()`);
+  await waitFor(`Boolean(document.querySelector("#graphModeControl"))`, { label: "graph settings mode control" });
+  const modes = await evaluate(`(() => {
+    const classic = document.querySelector('[data-graph-mode="classic"]');
+    const wander = document.querySelector('[data-graph-mode="wander"]');
+    return {
+      help: document.querySelector("#graphModeHelp")?.textContent || "",
+      classic: classic?.getAttribute("aria-checked"),
+      wander: wander?.getAttribute("aria-checked"),
+      classicTitle: classic?.getAttribute("title"),
+      wanderTitle: wander?.getAttribute("title"),
+    };
+  })()`);
+  assert.equal(modes.help, "图谱的浏览与缩放方式。");
+  assert.equal(modes.classic, "true");
+  assert.equal(modes.wander, "false");
+  assert.equal(modes.classicTitle, "经典星团（原版）");
+  assert.equal(modes.wanderTitle, "无界漫游（当前）");
+  await evaluate(`document.querySelector('[data-graph-mode="wander"]').click()`);
+  await waitFor(`document.querySelector('[data-graph-mode="wander"]').getAttribute("aria-checked") === "true"`, {
+    label: "graph mode switches to wander",
+  });
+  assert.equal(await evaluate(`document.querySelector('[data-graph-mode="classic"]').getAttribute("aria-checked")`), "false");
+  await evaluate(`document.querySelector(".settings-modal .modal-close-btn").click()`);
+  await waitFor(`!document.querySelector("#settingsModal")`, { label: "settings modal closed" });
+
+  await evaluate(`document.querySelector("#graphFullscreenBtn").click()`);
+  await waitFor(`document.querySelector('.app')?.classList.contains('graph-fullscreen')`, { label: "graph fullscreen class" });
+  await waitFor(`Math.round(document.querySelector('#graphRender').getBoundingClientRect().width) === 1440`, {
+    label: "graph canvas expands to the full window",
+  });
+  const fullscreen = await evaluate(`(() => {
+    const canvas = document.querySelector('#graphRender').getBoundingClientRect();
+    const zoom = document.querySelector('.graph-zoom').getBoundingClientRect();
+    const display = (selector) => getComputedStyle(document.querySelector(selector)).display;
+    const button = document.querySelector('#graphFullscreenBtn');
+    return {
+      canvasWidth: Math.round(canvas.width),
+      canvasHeight: Math.round(canvas.height),
+      rightGap: Math.round(window.innerWidth - zoom.right),
+      bottomGap: Math.round(window.innerHeight - zoom.bottom),
+      titlebar: display('.titlebar'),
+      library: display('.library'),
+      topbar: display('.graph-topbar'),
+      hint: display('.graph-hint'),
+      zoomDisplay: display('.graph-zoom'),
+      buttonLabel: button.getAttribute('aria-label'),
+      buttonPressed: button.getAttribute('aria-pressed'),
+      buttonActive: button.classList.contains('is-active'),
+    };
+  })()`);
+  assert.equal(fullscreen.canvasWidth, 1440);
+  assert.equal(fullscreen.canvasHeight, 900);
+  assert.equal(fullscreen.rightGap, normal.rightGap);
+  assert.equal(fullscreen.bottomGap, normal.bottomGap);
+  assert.equal(fullscreen.titlebar, "none");
+  assert.equal(fullscreen.library, "none");
+  assert.equal(fullscreen.topbar, "none");
+  assert.equal(fullscreen.hint, "none");
+  assert.equal(fullscreen.zoomDisplay, "flex");
+  assert.equal(fullscreen.buttonLabel, "退出全屏图谱");
+  assert.equal(fullscreen.buttonPressed, "true");
+  assert.equal(fullscreen.buttonActive, true);
+
+  await keydown("#graphFullscreenBtn", "Escape");
+  await waitFor(`!document.querySelector('.app')?.classList.contains('graph-fullscreen')`, { label: "Escape exits graph fullscreen" });
+  await waitFor(`Math.round(document.querySelector('#graphRender').getBoundingClientRect().width) === ${normal.canvasWidth}`, {
+    label: "graph canvas returns to its card width",
+  });
+  const restored = await evaluate(`(() => {
+    const canvas = document.querySelector('#graphRender').getBoundingClientRect();
+    const zoom = document.querySelector('.graph-zoom').getBoundingClientRect();
+    return {
+      titlebar: getComputedStyle(document.querySelector('.titlebar')).display,
+      canvasWidth: Math.round(canvas.width),
+      rightGap: Math.round(window.innerWidth - zoom.right),
+      bottomGap: Math.round(window.innerHeight - zoom.bottom),
+      buttonLabel: document.querySelector('#graphFullscreenBtn').getAttribute('aria-label'),
+    };
+  })()`);
+  assert.equal(restored.titlebar, "flex");
+  assert.equal(restored.canvasWidth, normal.canvasWidth);
+  assert.equal(restored.rightGap, normal.rightGap);
+  assert.equal(restored.bottomGap, normal.bottomGap);
+  assert.equal(restored.buttonLabel, "全屏图谱");
+  await assertNoRuntimeErrors();
+});
+
 test("settings feedback stays toast-only and redundant helper copy remains removed", async () => {
   await gotoFresh();
   await evaluate(`document.querySelector('.nav-item[data-view="settings"]').click()`);
@@ -5605,7 +5712,7 @@ test("settings feedback stays toast-only and redundant helper copy remains remov
     { label: "加密密钥", cores: [".key-hero", ".key-buttons"] },
     { label: "巡检与通知", cores: ["#runInspectBtn", "#patrolLastSummary"] },
     { label: "数据与索引", cores: ["#rebuildIndexBtn", ".index-overview", ".runtime-status"] },
-    { label: "图谱", cores: ["#graphMaxNodesInput", ".graph-limit-control"] },
+    { label: "图谱", cores: ["#graphModeControl", ".settings-graph-mode-control", "#graphModeHelp", "#graphMaxNodesInput", ".graph-limit-control"] },
     { label: "外观", cores: [".theme-mode-control", "#settingsWidthControl", "#settingsAutospace"] },
     { label: "更新与关于", cores: [".switch", ".update-about-row", ".update-about-version"] },
   ];

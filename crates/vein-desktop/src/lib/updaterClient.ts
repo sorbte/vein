@@ -29,11 +29,12 @@ export const nativeUpdaterApi: UpdaterApi = {
 /* Browser-only preview backend. The packaged desktop app always uses the
    native Rust updater above; this keeps the static frontend demo interactive
    without ever contacting the network or touching files. */
-const DEMO_VERSION = "0.2.0-preview.13";
-const DEMO_NEXT_VERSION = "0.2.0-preview.14";
+const DEMO_VERSION = "0.2.0-preview.14";
+const DEMO_NEXT_VERSION = "0.2.0-preview.15";
 const DEMO_TOTAL_BYTES = 60_817_408;
 const DEMO_RELEASE_NOTES = [
   "图谱新增「图谱模式」：默认「经典星团」，可切换「无界漫游」——以窗口裁剪节点、平移不设边界，缩放只作用于图谱内容。",
+  "图谱进入/退出全屏改用标准四箭头图标，退出全屏在 28px 按钮中清晰可辨；图标已同步到应用图标库。",
   "图谱支持沉浸全屏；81 个星尘随镜头旋转与缩放，「无界漫游」下带轻微漂浮与呼吸动效（减少动态效果时停用）。",
 ];
 
@@ -87,7 +88,7 @@ const demoUpdaterApi: UpdaterApi = {
       tag: `v${DEMO_NEXT_VERSION}`,
       publishedAt: "2026-12-31",
       notes: [...DEMO_RELEASE_NOTES],
-      assetName: "vein-0.2.0-preview.14-windows-x64-setup.exe",
+      assetName: "vein-0.2.0-preview.15-windows-x64-setup.exe",
       assetSize: DEMO_TOTAL_BYTES,
     };
     return demoSnapshot();

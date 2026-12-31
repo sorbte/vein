@@ -492,6 +492,27 @@ test("sanitizer normalises links and inline code and drops transient anchors", (
   assert.equal(output.includes("inline-code\"></code>"), false, output);
 });
 
+test("sanitizer preserves spaces and line breaks inside formatting wrappers", () => {
+  assert.equal(sanitizeInlineHtml("a<strong> </strong>b"), "a<strong> </strong>b");
+  assert.equal(sanitizeInlineHtml("a<em>\u00a0</em>b"), "a<em>\u00a0</em>b");
+  const softBreak = sanitizeInlineHtml("a<strong><br></strong>b");
+  assert.ok(/^a<strong><br\s*\/?><\/strong>b$/.test(softBreak), softBreak);
+  const colouredSpace = sanitizeInlineHtml('a<span style="color: #dc2626"> </span>b');
+  assert.ok(colouredSpace.includes('style="color: #dc2626"'), colouredSpace);
+  assert.ok(colouredSpace.includes("> </span>"), colouredSpace);
+  const seededSpace = sanitizeInlineHtml('a<span class="rt-seed" data-rt-lh="1.5"> </span>b');
+  assert.ok(seededSpace.includes('class="rt-lh"'), seededSpace);
+  assert.ok(seededSpace.includes("line-height: 1.5"), seededSpace);
+  assert.ok(seededSpace.includes("> </span>"), seededSpace);
+  // Zero-width-only wrappers remain transient and are still dropped.
+  assert.equal(sanitizeInlineHtml("a<strong>\u200b</strong>b"), "ab");
+  // The Markdown projection preserves the whitespace even when emphasis on a
+  // single space has no Markdown form; controlled spans survive round-trip.
+  assert.equal(inlineHtmlToMarkdown("a<strong> </strong>b"), "a b");
+  const colouredRoundTrip = sanitizeInlineHtml(inlineMarkdownToHtml(inlineHtmlToMarkdown(colouredSpace)));
+  assert.equal(colouredRoundTrip, colouredSpace);
+});
+
 test("sanitizer unwraps seeds, keeps valid line-height without transient attributes", () => {
   const seeded = sanitizeInlineHtml(
     '<span class="rt-seed" data-rt-signature="abc" data-rt-lh="1.75"><strong>暂</strong>存</span>',

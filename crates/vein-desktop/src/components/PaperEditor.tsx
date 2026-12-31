@@ -2101,9 +2101,13 @@ export function PaperEditor({
 
   /* ───────────────────────── Approved rich-text controller bridge ───────────────────────── */
 
-  function rtSyncFromDom(): void {
+  function rtSyncFromDom(notify = true): boolean {
     const snapshot = collectSnapshot();
     const previous = noteRef.current;
+    // Capture the model before reconciling. In-place reconciliation keeps
+    // command references valid, so comparing after mutation would always see
+    // identical objects and never notify App (losing inline formatting on save).
+    const beforeBlocks = JSON.stringify(previous.blocks);
     const oldById = new Map(previous.blocks.map((block) => [block.id, block] as const));
     const nextBlocks = snapshot.blocks.map((fresh) => {
       const old = oldById.get(fresh.id);
@@ -2120,19 +2124,24 @@ export function PaperEditor({
       Object.assign(old, fresh);
       return old;
     });
-    const changed = JSON.stringify(previous.blocks) !== JSON.stringify(nextBlocks);
+    const changed = previous.title !== snapshot.title || beforeBlocks !== JSON.stringify(nextBlocks);
     noteRef.current = { ...previous, title: snapshot.title, blocks: nextBlocks };
-    if (changed) onReplaceBlocks(cloneBlocks(nextBlocks));
+    if (changed && notify) onReplaceBlocks(cloneBlocks(nextBlocks));
+    return changed;
   }
 
   function rtSettleInlineEdit(): void {
-    rtSyncFromDom();
+    // Commands such as line height or indentation also mutate block properties
+    // directly before settling. Always publish the reconciled model so App
+    // marks the note dirty and schedules its autosave.
+    rtSyncFromDom(false);
     recordEdit();
     setRichRevision((value) => value + 1);
+    onReplaceBlocks(cloneBlocks(noteRef.current.blocks));
   }
 
   function rtSettleBlockStructure(): void {
-    rtSyncFromDom();
+    rtSyncFromDom(false);
     onReplaceBlocks(cloneBlocks(noteRef.current.blocks));
     setEpoch((value) => value + 1);
     setRichRevision((value) => value + 1);
@@ -2168,12 +2177,22 @@ export function PaperEditor({
 
   function rtRememberSelection(): void {
     const selection = window.getSelection();
-    if (!selection?.rangeCount) return;
+    if (!selection?.rangeCount) {
+      rtStateRef.current.editorSelection = null;
+      richSelectionRef.current = null;
+      return;
+    }
     const range = selection.getRangeAt(0);
     const editable = elementForNode(range.commonAncestorContainer)?.closest<HTMLElement>(
       '#blocks [contenteditable="true"]',
     );
-    if (!editable) return;
+    if (!editable) {
+      // Do not leave an older single-block selection around to be reused for
+      // a cross-block or otherwise unsupported selection.
+      rtStateRef.current.editorSelection = null;
+      richSelectionRef.current = null;
+      return;
+    }
     rtStateRef.current.editorSelection = { editable, range: range.cloneRange() };
     richSelectionRef.current = { editable, range: range.cloneRange() };
   }
@@ -6407,11 +6426,24 @@ export function PaperEditor({
     const blockPicker = blockPickerRef.current;
     if (!toolbar || !blockPicker) return;
     const availableWidth = toolbar.clientWidth;
-    const pickerIds = ["textStyle", "textColor", "bgColor", "listStyle", "indent", "lineHeight"] as const;
-    for (const id of pickerIds) {
-      const trigger = toolbar.querySelector<HTMLElement>(`[data-tool-id="${id}"]`);
+    const pickerIds: ReadonlyArray<readonly [string, string]> = [
+      ["textStyle", "textStyle"],
+      ["textColor", "textColor"],
+      ["bgColor", "bgColor"],
+      ["ol", "listStyle"],
+      ["indent", "indent"],
+      ["lineHeight", "lineHeight"],
+    ];
+    for (const [id, widthKey] of pickerIds) {
+      // The overflow menu lives inside #editorToolbar and renders full-row
+      // clones of these buttons while open. Only the main toolbar control has
+      // the compact width we need; measuring a menu row would poison the cache
+      // and keep already-fitted controls stuck in overflow.
+      const trigger = Array.from(toolbar.querySelectorAll<HTMLElement>(`[data-tool-id="${id}"]`)).find(
+        (element) => !element.closest("#toolbarMoreMenu"),
+      );
       const measured = trigger?.getBoundingClientRect().width ?? 0;
-      if (measured > 0) toolbarPickerWidthsRef.current[id] = measured;
+      if (measured > 0) toolbarPickerWidthsRef.current[widthKey] = measured;
     }
     const widths = {
       blockPicker: blockPicker.getBoundingClientRect().width,

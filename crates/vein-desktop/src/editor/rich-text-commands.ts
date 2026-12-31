@@ -537,14 +537,32 @@
     return lineBreakTextFromDom(editable).replace(/\u200b/g, "").replace(/\u00a0/g, " ");
   }
 
-  function plainFragment(text) {
+  function plainFragmentPreservingSecrets(editable) {
     const fragment = document.createDocumentFragment();
-    String(text || "")
-      .split("\n")
-      .forEach((line, index) => {
-        if (index > 0) fragment.appendChild(document.createElement("br"));
-        if (line) fragment.appendChild(document.createTextNode(line));
-      });
+    const appendPlain = (node) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const text = (node.nodeValue || "").replace(/\u200b/g, "").replace(/\u00a0/g, " ");
+        text.split("\n").forEach((line, index) => {
+          if (index > 0) fragment.appendChild(document.createElement("br"));
+          if (line) fragment.appendChild(document.createTextNode(line));
+        });
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      if (node.matches?.(".vein-secret-field")) {
+        // Clear formatting around a field must never flatten its payload into
+        // visible label text. Keep the validated field structure for save.
+        fragment.appendChild(node.cloneNode(true));
+        return;
+      }
+      if (node.tagName === "BR") {
+        fragment.appendChild(document.createElement("br"));
+        return;
+      }
+      if (node.matches?.(".rt-code-empty")) return;
+      for (const child of Array.from(node.childNodes)) appendPlain(child);
+    };
+    for (const child of Array.from(editable.childNodes)) appendPlain(child);
     return fragment;
   }
 
@@ -566,7 +584,8 @@
       const { editable } = context;
     if (context.range.collapsed) {
       const plain = plainWithBreaks(editable);
-      if (!plain.trim()) {
+      const hasSecret = Boolean(editable.querySelector(".vein-secret-field"));
+      if (!plain.trim() && !hasSecret) {
         // An emptied block can still hold pending marks or an empty inline
         // code/seed. Clearing format must reset those even when there is no
         // visible character yet.
@@ -591,7 +610,7 @@
         core().showToast("已清除待输入样式");
         return true;
       }
-      editable.replaceChildren(plainFragment(plain));
+      editable.replaceChildren(plainFragmentPreservingSecrets(editable));
       editable.normalize();
       editable.focus({ preventScroll: true });
       const selection = window.getSelection();

@@ -583,8 +583,22 @@ export function safeInlineLineHeightValue(value: unknown): string {
   return String(number);
 }
 
-function meaningfulInlineFragment(fragment: Node): boolean {
-  return Boolean(String(fragment.textContent || "").replace(/[\u200b\u200d\ufeff\u00a0\s]/g, ""));
+/**
+ * Whether a sanitised child list still carries real inline content. Spaces
+ * (including NBSP) and line breaks are content: selecting a space to colour or
+ * bold must never make it disappear, and a soft break inside a formatted run
+ * must survive a save. Zero-width-only nodes are reduced to empty text nodes
+ * by the sanitiser, so they do not count.
+ */
+function hasInlineContent(fragment: Node): boolean {
+  for (const child of Array.from(fragment.childNodes)) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      if ((child.nodeValue ?? "").length > 0) return true;
+    } else if (child.nodeType === Node.ELEMENT_NODE) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export const sanitizeInlineHtml = (html: string): string => {
@@ -654,7 +668,7 @@ export const sanitizeInlineHtml = (html: string): string => {
     }
 
     if (tag === "SPAN" && el.classList.contains("rt-seed")) {
-      if (!meaningfulInlineFragment(fragment)) return null;
+      if (!hasInlineContent(fragment)) return null;
       const seedLineHeight = safeInlineLineHeightValue(
         el.getAttribute("data-rt-lh") || el.style.lineHeight,
       );
@@ -668,7 +682,7 @@ export const sanitizeInlineHtml = (html: string): string => {
 
     const semantic = SAFE_INLINE_TEXT_TAGS[tag];
     if (semantic) {
-      if (!meaningfulInlineFragment(fragment)) return null;
+      if (!hasInlineContent(fragment)) return null;
       const out = document.createElement(semantic);
       out.appendChild(fragment);
       return out;
@@ -682,7 +696,7 @@ export const sanitizeInlineHtml = (html: string): string => {
     }
 
     if (tag === "SPAN") {
-      if (!meaningfulInlineFragment(fragment)) return null;
+      if (!hasInlineContent(fragment)) return null;
       const color = safeInlineColorValue(el.style.color);
       const backgroundColor = safeInlineColorValue(el.style.backgroundColor);
       const lineHeight = safeInlineLineHeightValue(el.style.lineHeight);

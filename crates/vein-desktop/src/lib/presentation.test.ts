@@ -134,6 +134,7 @@ test("stale or corrupted rich presentation never decorates a changed note", () =
   assert.ok(recordKey);
   store[recordKey][0].indent = 99;
   store[recordKey][0].lineHeight = 99;
+  store[recordKey].push(null, "not-a-record");
   localStorage.setItem(key, JSON.stringify(store));
   const clamped = applyStoredPresentation("note-d", [{ type: "p", id: "y", html: "原始" }]);
   assert.equal(clamped[0].indent, 4);

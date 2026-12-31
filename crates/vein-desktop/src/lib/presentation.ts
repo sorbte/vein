@@ -184,8 +184,11 @@ function richFields(block: { indent?: unknown; lineHeight?: unknown }): {
 }
 
 export function applyStoredPresentation(noteId: string, blocks: Block[]): Block[] {
-  const records = readStore()[scopedKey(noteId)];
-  if (!Array.isArray(records) || records.length === 0) return blocks;
+  const stored = readStore()[scopedKey(noteId)];
+  const records = Array.isArray(stored)
+    ? stored.filter((item): item is PresentationRecord => Boolean(item) && typeof item === "object")
+    : [];
+  if (records.length === 0) return blocks;
   const richQueues = new Map<string, Array<Extract<PresentationRecord, { type: "rich-block" | "rich-list-item" }>>>();
   for (const record of records) {
     if (record.type !== "rich-block" && record.type !== "rich-list-item") continue;

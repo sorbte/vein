@@ -7783,6 +7783,7 @@ test("line height seeds an empty paragraph, wraps typed text, and never rewrites
 
 test("rich block presentation survives save and Markdown reload in a native-backed note", async () => {
   const mockSource = await readFile(path.join(packageRoot, "tests", "desktop-ui-backend-mock.js"), "utf8");
+  const inlineStorageKey = "vein-ui-rich-layout-markdown-v1";
   const fixtureMarkdown = [
     "第一段正文，用于验证块级呈现。",
     "",
@@ -7795,6 +7796,23 @@ test("rich block presentation survives save and Markdown reload in a native-back
     .replace('id: "backend-secret-note",', 'id: "backend-rich-layout",')
     .replace('title: "保存流程测试",', 'title: "呈现持久化测试",')
     .replace('markdown: "保存前的正文，用于后端保存与延迟清理回归。",', `markdown: ${JSON.stringify(fixtureMarkdown)},`);
+  customSource += `
+    (() => {
+      const key = ${JSON.stringify(inlineStorageKey)};
+      const savedMarkdown = localStorage.getItem(key);
+      if (savedMarkdown) {
+        window.__backend.notes[0].markdown = savedMarkdown;
+        window.__backend.fullMarkdown.set(window.__backend.notes[0].id, savedMarkdown);
+      }
+      const originalInvoke = window.__TAURI_INTERNALS__.invoke;
+      window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        const result = await originalInvoke(cmd, args);
+        if (cmd === "vein_save" && args && args.request && typeof args.request.markdown === "string") {
+          localStorage.setItem(key, args.request.markdown);
+        }
+        return result;
+      };
+    })();`;
   assert.notEqual(customSource, mockSource);
   assert.ok(customSource.includes("backend-rich-layout"));
   assert.ok(customSource.includes("第一段正文，用于验证块级呈现。"));
@@ -7875,6 +7893,36 @@ test("rich block presentation survives save and Markdown reload in a native-back
     assert.deepEqual(lists.map((list) => list.marker), ["1.", "2."]);
     assert.deepEqual(lists.map((list) => list.style), ["classic", "classic"]);
 
+    // Inline rich-text commands must mark the note dirty on their own: apply a
+    // colour before any block-level command and wait for its autosave first.
+    await selectLeadPrefix(4);
+    await waitFor(`!document.getElementById("rtTextColorBtn")?.disabled`, {
+      label: "text colour enabled in native mock",
+    });
+    await evaluate(`document.querySelector("#rtTextColorBtn").click()`);
+    await waitFor(`Boolean(document.querySelector("#rtTextColorPop"))`, {
+      label: "text colour palette in native mock",
+    });
+    await evaluate(`document.querySelector('#rtTextColorPop [data-rt-color-value="#dc2626"]').click()`);
+    await waitFor(`!document.querySelector("#rtTextColorPop")`, { label: "text colour picked in native mock" });
+    await sleep(220);
+    const inlineColour = await evaluate(`(() => {
+      const lead = document.querySelector("#blocks .doc-lede");
+      const span = Array.from(lead.querySelectorAll("span")).find(
+        (node) => node.style.color && !node.closest(".rt-seed"),
+      );
+      const blockId = lead.closest(".block-unit")?.dataset.blockId;
+      const model = window.VeinRichText.core.activeNote().blocks.find((block) => block.id === blockId);
+      return { text: span?.textContent || "", color: span?.style.color || "", model: model?.html || "" };
+    })()`);
+    assert.equal(inlineColour.text, "第一段正", JSON.stringify(inlineColour));
+    assert.equal(inlineColour.color, "rgb(220, 38, 38)");
+    assert.ok(inlineColour.model.includes("color: rgb(220, 38, 38)"), inlineColour.model);
+    await waitFor(
+      `window.__backend.calls.some((entry) => entry.cmd === "vein_save" && typeof entry.args.request.markdown === "string" && entry.args.request.markdown.includes("color: rgb(220, 38, 38)"))`,
+      { timeout: 8000, label: "autosave of inline colour from the rich-text controller" },
+    );
+
     await placeCaretInOrdered(0);
     await waitFor(`!document.getElementById("rtListStyleBtn")?.disabled`, { label: "ordered style picker enabled" });
     await evaluate(`document.querySelector("#rtListStyleBtn").click()`);
@@ -7913,12 +7961,14 @@ test("rich block presentation survives save and Markdown reload in a native-back
     assert.equal((await readTrailingParagraph()).indent, "1");
 
     await waitFor(
-      `window.__backend.calls.some((entry) => entry.cmd === "vein_save" && typeof entry.args.request.markdown === "string" && entry.args.request.markdown.includes("第一段正文"))`,
-      { timeout: 8000, label: "autosave of rich layout fixture" },
-    );
-    await waitFor(
-      `JSON.stringify(JSON.parse(localStorage.getItem("vein.desktop.block-presentation.v1") || "{}")).includes("rich-list-item")`,
-      { timeout: 4000, label: "local presentation record written after durable save" },
+      `(() => {
+        const store = JSON.parse(localStorage.getItem("vein.desktop.block-presentation.v1") || "{}");
+        const records = Object.values(store).flat();
+        return records.some((entry) => entry && entry.type === "rich-list-item" && entry.listStyle === "chinese")
+          && records.some((entry) => entry && entry.type === "rich-list-item" && entry.depth === 1)
+          && records.some((entry) => entry && entry.type === "rich-block" && entry.indent === 1);
+      })()`,
+      { timeout: 8000, label: "local presentation records written after durable save" },
     );
     const saved = await evaluate(`(() => {
       const savedCall = [...window.__backend.calls].reverse().find((entry) => entry.cmd === "vein_save" && entry.args.request.markdown);
@@ -7964,8 +8014,220 @@ test("rich block presentation survives save and Markdown reload in a native-back
     assert.equal(paragraph.indent, "1");
     assert.equal(paragraph.modelIndent, 1);
     assert.equal(paragraph.paddingLeft, "24px");
+    const restoredColour = await evaluate(`(() => {
+      const lead = document.querySelector("#blocks .doc-lede");
+      const span = Array.from(lead.querySelectorAll("span")).find(
+        (node) => node.style.color && !node.closest(".rt-seed"),
+      );
+      return { text: span?.textContent || "", color: span?.style.color || "" };
+    })()`);
+    assert.deepEqual(restoredColour, { text: "第一段正", color: "rgb(220, 38, 38)" });
     await assertNoRuntimeErrors();
   } finally {
     await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
   }
+});
+
+test("a cross-block selection never reuses a stale single-block rich-text range", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  // Establish a saved single-block selection by opening and dismissing a rich
+  // palette while the lead prefix is selected.
+  await selectLeadPrefix(4);
+  await waitFor(`!document.getElementById("rtTextColorBtn")?.disabled`, { label: "text colour enabled for saved range" });
+  await evaluate(`document.querySelector("#rtTextColorBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtTextColorPop"))`, { label: "palette opened to capture a range" });
+  await keydown(null, "Escape");
+  await waitFor(`!document.querySelector("#rtTextColorPop")`, { label: "palette dismissed before cross-block selection" });
+  await sleep(180);
+  const leadBefore = await evaluate(`document.querySelector("#blocks .doc-lede")?.innerHTML || ""`);
+
+  const crossSelection = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    const heading = document.querySelector("#blocks .block-heading");
+    if (!heading) throw new Error("missing heading for cross-block selection");
+    const first = window.__veinTextNode(lead);
+    const last = window.__veinTextNode(heading);
+    const range = document.createRange();
+    range.setStart(first, 0);
+    range.setEnd(last, Math.min(2, last.nodeValue.length));
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return { text: range.toString().slice(0, 30), collapsed: selection.isCollapsed };
+  })()`);
+  assert.ok(crossSelection.text.length > 4, JSON.stringify(crossSelection));
+  assert.equal(crossSelection.collapsed, false);
+  await sleep(280);
+  const state = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    const selection = window.getSelection();
+    return {
+      boldDisabled: document.querySelector('#editorToolbar [data-tool-id="bold"]')?.disabled,
+      colorDisabled: document.querySelector("#rtTextColorBtn")?.disabled,
+      selection: selection?.toString() || "",
+      collapsed: selection?.isCollapsed,
+      lead: lead?.innerHTML || "",
+    };
+  })()`);
+  assert.equal(state.boldDisabled, true, "inline formatting must be disabled without a single editable selection");
+  assert.equal(state.colorDisabled, true);
+  assert.equal(state.lead, leadBefore);
+  const rejected = await evaluate(`window.VeinRichText.toggleInlineFormat("bold")`);
+  assert.equal(rejected, false);
+  await sleep(120);
+  const after = await evaluate(`(() => ({
+    lead: document.querySelector("#blocks .doc-lede")?.innerHTML || "",
+    selection: window.getSelection()?.toString() || "",
+    collapsed: window.getSelection()?.isCollapsed,
+  }))()`);
+  assert.equal(after.lead, leadBefore, "the stale range must not be formatted instead");
+  assert.equal(after.selection, state.selection, "the live cross-block selection must remain intact");
+  assert.equal(after.collapsed, false);
+  await assertNoRuntimeErrors();
+});
+
+test("opening the overflow menu does not poison cached picker widths after widening", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  try {
+    await send("Emulation.setDeviceMetricsOverride", { width: 1101, height: 640, deviceScaleFactor: 1, mobile: false });
+    await waitFor(`window.innerWidth === 1101 && window.innerHeight === 640`, { label: "narrow viewport for overflow menu" });
+    await sleep(450);
+    await waitFor(
+      `Boolean(document.querySelector("#toolbarOverflowBtn")) && !document.querySelector("#toolbarOverflowBtn").hidden`,
+      { label: "toolbar overflow trigger at narrow width" },
+    );
+    await evaluate(`document.querySelector("#toolbarOverflowBtn").click()`);
+    await waitFor(`!document.querySelector("#toolbarMoreMenu")?.hidden`, { label: "overflow menu opens at narrow width" });
+    await sleep(180);
+    const narrow = await evaluate(`(() => ({
+      pickerRows: Array.from(document.querySelectorAll("#toolbarMoreMenu [data-tool-id]"))
+        .map((button) => button.dataset.toolId)
+        .filter((id) => ["textStyle", "textColor", "bgColor", "ol", "indent", "lineHeight"].includes(id)),
+      menuWidth: document.querySelector("#toolbarMoreMenu")?.getBoundingClientRect().width || 0,
+    }))()`);
+    assert.ok(narrow.pickerRows.length > 0, `expected rich pickers in the overflow menu, got ${JSON.stringify(narrow)}`);
+    await evaluate(`document.querySelector("#toolbarOverflowBtn").click()`);
+    await waitFor(`document.querySelector("#toolbarMoreMenu")?.hidden`, { label: "overflow menu closes before widening" });
+
+    await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await waitFor(`window.innerWidth === 1440 && window.innerHeight === 900`, { label: "wide viewport restored after overflow probe" });
+    await sleep(450);
+    const wide = await evaluate(`(() => {
+      const toolbar = document.querySelector("#editorToolbar");
+      const overflow = document.querySelector("#toolbarOverflowBtn");
+      const pickers = ["textStyle", "textColor", "bgColor", "ol", "indent", "lineHeight"].map((id) => {
+        const main = Array.from(toolbar.querySelectorAll('[data-tool-id="' + id + '"]')).find(
+          (button) => !button.closest("#toolbarMoreMenu"),
+        );
+        return { id, present: Boolean(main), width: main ? Math.round(main.getBoundingClientRect().width) : 0 };
+      });
+      return {
+        overflowHidden: !overflow || overflow.hidden || overflow.getClientRects().length === 0,
+        pickers,
+        mainTools: Array.from(toolbar.querySelectorAll("[data-tool-id]")).filter(
+          (button) => !button.closest("#toolbarMoreMenu"),
+        ).length,
+        scrollOverflow: toolbar.scrollWidth > toolbar.clientWidth + 1,
+      };
+    })()`);
+    assert.equal(wide.overflowHidden, true, `toolbar should fit again at 1440px: ${JSON.stringify(wide)}`);
+    assert.deepEqual(wide.pickers.map((picker) => picker.present), [true, true, true, true, true, true], JSON.stringify(wide));
+    assert.ok(
+      wide.pickers.every((picker) => picker.width >= 30 && picker.width <= 70),
+      `picker widths should stay compact, not menu-row width: ${JSON.stringify(wide.pickers)}`,
+    );
+    assert.equal(wide.mainTools, 18);
+    assert.equal(wide.scrollOverflow, false);
+  } finally {
+    await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await waitFor(`window.innerWidth === 1440 && window.innerHeight === 900`, { label: "1440 viewport restored" });
+    await sleep(320);
+  }
+  await assertNoRuntimeErrors();
+});
+
+test("collapsed clear formatting preserves an encrypted field and its payload", async () => {
+  const payload = Buffer.from(
+    '{"v":1,"id":"sec_clear_ui","alg":"chacha20-poly1305","nonce":"bm9uY2U","ciphertext":"Y2lwaGVy"}',
+  ).toString("base64url");
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .doc-lede");
+    editor.innerHTML = '前文 <strong>加粗</strong> <span style="color: rgb(29, 78, 216);">蓝色</span> ';
+    const field = document.createElement("span");
+    field.className = "vein-secret-field";
+    field.dataset.secret = ${JSON.stringify(payload)};
+    const mark = document.createElement("span");
+    mark.className = "vein-secret-mark";
+    mark.setAttribute("aria-hidden", "true");
+    mark.setAttribute("contenteditable", "false");
+    const label = document.createElement("span");
+    label.className = "vein-secret-label";
+    label.textContent = "敏感字段";
+    field.append(mark, label);
+    const trailing = document.createTextNode(" 后文");
+    editor.append(field, trailing);
+    editor.focus();
+    const range = document.createRange();
+    range.setStart(trailing, trailing.nodeValue.length);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await waitFor(`Boolean(document.querySelector("#blocks .doc-lede .vein-secret-field .vein-secret-label"))`, {
+    label: "field fixture before collapsed clear formatting",
+  });
+  await sleep(200);
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .doc-lede");
+    const trailing = editor.lastChild;
+    if (!trailing || trailing.nodeType !== Node.TEXT_NODE) throw new Error("missing trailing text for collapsed clear");
+    editor.focus();
+    const range = document.createRange();
+    range.setStart(trailing, trailing.nodeValue.length);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await sleep(160);
+  await evaluate(`document.querySelector('#editorToolbar [data-tool-id="clearFormat"]').click()`);
+  await sleep(280);
+  const state = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    const field = lead.querySelector(".vein-secret-field");
+    const label = field?.querySelector(".vein-secret-label");
+    const block = window.VeinRichText.core.activeNote().blocks.find((entry) => entry.id === lead.closest(".block-unit")?.dataset.blockId);
+    return {
+      fieldCount: lead.querySelectorAll(".vein-secret-field").length,
+      label: label?.textContent || "",
+      payloadIntact: field?.dataset.secret === ${JSON.stringify(payload)},
+      markPresent: Boolean(field?.querySelector(".vein-secret-mark")),
+      text: lead.textContent || "",
+      strongCount: lead.querySelectorAll("strong, em, u, s, sup, sub").length,
+      styledSpanCount: Array.from(lead.querySelectorAll("span")).filter(
+        (span) => !span.closest(".vein-secret-field") && span.getAttribute("style"),
+      ).length,
+      model: block?.html || "",
+    };
+  })()`);
+  assert.equal(state.fieldCount, 1, JSON.stringify({ ...state, model: "" }));
+  assert.equal(state.label, "敏感字段");
+  assert.equal(state.payloadIntact, true, "clear formatting must not flatten the encrypted payload into text");
+  assert.equal(state.markPresent, true);
+  assert.equal(state.text, "前文 加粗 蓝色 敏感字段 后文");
+  assert.equal(state.strongCount, 0, "surrounding bold/formatting wrappers are cleared");
+  assert.equal(state.styledSpanCount, 0);
+  assert.ok(state.model.includes(`data-secret="${payload}"`), "saved inline HTML keeps the encrypted field");
+  assert.equal(state.model.includes("<strong>"), false);
+  assert.equal(state.model.includes("color:"), false);
+  await assertNoRuntimeErrors();
 });

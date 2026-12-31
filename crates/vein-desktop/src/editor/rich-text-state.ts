@@ -371,14 +371,20 @@
     const selection = window.getSelection();
     let editable = null;
     let range = null;
+    let liveSelection = null;
     if (selection?.rangeCount) {
       const live = selection.getRangeAt(0);
+      liveSelection = live;
       const candidate = elementOf(live.commonAncestorContainer)?.closest?.('[contenteditable="true"]');
       if (candidate && dom.blocks.contains(candidate)) {
         editable = candidate;
         range = live.cloneRange();
       }
     }
+    // A real non-collapsed selection outside one editable (for example a
+    // cross-block selection) must be rejected instead of silently replacing
+    // the old saved range and formatting the wrong text.
+    if (!editable && liveSelection && !liveSelection.collapsed) return null;
     if (!editable) {
       const saved = state.editorSelection;
       if (saved?.editable?.isConnected && dom.blocks.contains(saved.editable) && saved.range?.commonAncestorContainer?.isConnected) {

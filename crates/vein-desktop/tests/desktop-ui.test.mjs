@@ -84,6 +84,18 @@ async function gotoFresh() {
     `document.fonts.ready.then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))`,
   );
   await sleep(280);
+  // Inline entities carry real, non-editable icon nodes before their labels in
+  // edit mode. Test gestures target the first visible text node, not child 0.
+  await evaluate(`window.__veinTextNode = (root) => {
+    if (!root) return null;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+      if ((node.nodeValue || "").replace(/[\\u200b]/g, "").length > 0) return node;
+      node = walker.nextNode();
+    }
+    return null;
+  }`);
 }
 
 async function enterEdit() {
@@ -129,7 +141,7 @@ async function clickPoint(x, y) {
 async function setInput(selector, value) {
   await evaluate(`(() => {
     const input = document.querySelector(${JSON.stringify(selector)});
-    if (!input) throw new Error("missing input ${selector}");
+    if (!input) throw new Error(${JSON.stringify(`missing input ${selector}`)});
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
     setter.call(input, ${JSON.stringify(value)});
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -140,7 +152,7 @@ async function setInput(selector, value) {
 async function setTextarea(selector, value) {
   await evaluate(`(() => {
     const input = document.querySelector(${JSON.stringify(selector)});
-    if (!input) throw new Error("missing textarea ${selector}");
+    if (!input) throw new Error(${JSON.stringify(`missing textarea ${selector}`)});
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
     setter.call(input, ${JSON.stringify(value)});
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -153,7 +165,16 @@ async function selectLeadPrefix(length = 4) {
     const editor = document.querySelector("#blocks .doc-lede");
     if (!editor) throw new Error("missing lead paragraph");
     editor.focus();
-    const text = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT).nextNode();
+    let text = null;
+    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+      if ((node.nodeValue || "").replace(/[\\u200b]/g, "").length > 0) {
+        text = node;
+        break;
+      }
+      node = walker.nextNode();
+    }
     if (!text) throw new Error("missing lead text");
     const range = document.createRange();
     range.setStart(text, 0);
@@ -165,12 +186,49 @@ async function selectLeadPrefix(length = 4) {
   })()`);
 }
 
+async function placeCaret(selector, position = "end") {
+  await evaluate(`(() => {
+    const host = document.querySelector(${JSON.stringify(selector)});
+    if (!host) throw new Error("missing caret host");
+    host.focus();
+    const text = window.__veinTextNode(host);
+    const range = document.createRange();
+    if (!text) {
+      range.selectNodeContents(host);
+      range.collapse(${JSON.stringify(position)} === "start");
+    } else if (${JSON.stringify(position)} === "start") {
+      range.setStart(text, 0);
+      range.collapse(true);
+    } else {
+      range.setStart(text, text.nodeValue.length);
+      range.collapse(true);
+    }
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await sleep(180);
+}
+
 async function keydown(selector, key, options = {}) {
   await evaluate(`(() => {
     const element = ${selector === null ? "document.activeElement" : `document.querySelector(${JSON.stringify(selector)})`};
-    if (!element) throw new Error("missing key target ${selector ?? "(activeElement)"}");
+    if (!element) throw new Error(${JSON.stringify(`missing key target ${selector ?? "(activeElement)"}`)});
     element.dispatchEvent(new KeyboardEvent("keydown", Object.assign({ key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }, ${JSON.stringify(options)})));
   })()`);
+}
+
+async function pressNativeKey(key, code, virtualKeyCode) {
+  for (const type of ["rawKeyDown", "keyUp"]) {
+    await send("Input.dispatchKeyEvent", {
+      type,
+      key,
+      code,
+      windowsVirtualKeyCode: virtualKeyCode,
+      nativeVirtualKeyCode: virtualKeyCode,
+    });
+  }
+  await sleep(160);
 }
 
 async function openFormFromHover() {
@@ -508,7 +566,7 @@ test("insert-link rejects a selection inside an existing link without nesting or
   const original = await evaluate(`(() => {
     const link = document.querySelector("#blocks a.wikilink");
     const editor = link?.closest("[contenteditable='true']");
-    const text = link?.firstChild;
+    const text = window.__veinTextNode(link);
     if (!link || !editor || !text) throw new Error("missing existing link fixture");
     editor.focus();
     const range = document.createRange();
@@ -1729,7 +1787,11 @@ test("inline encrypted fields insert, edit/copy, update Markdown, edit outer tex
   assert.ok(exported.includes(edited.label), "exported HTML keeps only the visible outer label");
   assert.equal(exported.includes("data-secret"), false, "exported HTML drops the secret attribute");
   assert.equal(exported.includes(payloadBeforeLabelEdit), false, "exported HTML never carries the ciphertext payload");
-  assert.equal(exported.includes("vein-secret"), false);
+  assert.equal(
+    /class=["'][^"']*vein-secret-(?:field|label|mark)\b/i.test(exported),
+    false,
+    "exported HTML contains no encrypted-field elements",
+  );
   assert.equal(exported.includes("new-pass-2"), false);
   assert.equal(exported.includes("s3cr3t!"), false);
   await evaluate(`(() => {
@@ -1935,8 +1997,8 @@ test("secret field sanitising strips injected markup, protects cross-field selec
   const sanitizedAgain = await readSanitized();
   assert.equal(sanitizedAgain.outerHTML, sanitized.outerHTML, "sanitising/remounting must be idempotent");
 
-  // Visual styling comes from secrets.css: red outer text, no visible lock
-  // mark, no underline and no card background on the field itself.
+  // Visual styling comes from secrets.css: a red capsule with a visible lock
+  // glyph, thin inset ring, generous horizontal padding and no underline.
   const visual = await evaluate(`(() => {
     const field = document.querySelector("#blocks .vein-secret-field");
     const markStyle = getComputedStyle(field.querySelector(".vein-secret-mark"));
@@ -1947,23 +2009,41 @@ test("secret field sanitising strips injected markup, protects cross-field selec
       display: fieldStyle.display,
       background: fieldStyle.backgroundColor,
       color: fieldStyle.color,
+      radius: fieldStyle.borderRadius,
+      paddingLeft: fieldStyle.paddingLeft,
+      boxShadow: fieldStyle.boxShadow,
       markDisplay: markStyle.display,
       markWidth: Math.round(mark.width),
+      markOpacity: markStyle.opacity,
       labelUnderline: labelStyle.textDecorationLine,
       labelCursor: labelStyle.cursor,
     };
   })()`);
   assert.equal(visual.display, "inline");
-  assert.equal(visual.background, "rgba(0, 0, 0, 0)");
+  assert.match(visual.background, /^(?:color\(srgb .+ \/ 0\.07\)|rgba\(220, 38, 38, 0\.07\))$/);
   assert.equal(visual.color, "rgb(220, 38, 38)");
-  assert.equal(visual.markDisplay, "none");
-  assert.equal(visual.markWidth, 0);
+  assert.equal(visual.radius, "6px");
+  assert.equal(visual.paddingLeft, "6.16px");
+  assert.notEqual(visual.boxShadow, "none", "the capsule draws a thin inset ring");
+  assert.equal(visual.markDisplay, "inline-block");
+  assert.ok(visual.markWidth >= 10, `lock glyph should be visible, got ${visual.markWidth}px`);
+  assert.equal(visual.markOpacity, "0.82");
   assert.equal(visual.labelUnderline, "none");
   assert.equal(visual.labelCursor, "text");
 
   // Edit in demo mode: decryptSecret rejects and the failure stays inline.
   let fieldRect = await rect("#blocks .vein-secret-field");
   await movePointer(fieldRect.cx, fieldRect.cy, 3);
+  await sleep(220);
+  const hovered = await evaluate(`(() => {
+    const field = document.querySelector("#blocks .vein-secret-field");
+    const fieldStyle = getComputedStyle(field);
+    const markStyle = getComputedStyle(field.querySelector(".vein-secret-mark"));
+    return { background: fieldStyle.backgroundColor, boxShadow: fieldStyle.boxShadow, markOpacity: markStyle.opacity };
+  })()`);
+  assert.notEqual(hovered.background, visual.background, "hover deepens the capsule tint");
+  assert.notEqual(hovered.boxShadow, visual.boxShadow, "hover strengthens the inset ring");
+  assert.equal(hovered.markOpacity, "1");
   await waitFor(`Boolean(document.getElementById("secretHoverBar"))`, { label: "hover toolbar for failing edit" });
   const editButton = await rect("#secretHoverEdit");
   await movePointer(editButton.cx, editButton.cy, 3);
@@ -2002,10 +2082,10 @@ test("secret field sanitising strips injected markup, protects cross-field selec
     await evaluate(`(() => {
       const editor = document.querySelector("#blocks .doc-lede");
       editor.focus();
-      const range = document.createRange();
-      range.selectNodeContents(editor);
-      const selection = window.getSelection();
-      selection.removeAllRanges();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
       selection.addRange(range);
     })()`);
     const selected = await evaluate(`window.getSelection()?.toString() ?? ""`);
@@ -3949,29 +4029,47 @@ test("wikilinks and inline encryption use the token colors, no underline, and ta
     evaluate(`(() => {
       const link = document.querySelector("#blocks a.wikilink");
       const ls = getComputedStyle(link);
+      const icon = link?.querySelector(".rt-entity-icon");
       const field = document.querySelector("#blocks .vein-secret-field");
       const fs = field ? getComputedStyle(field) : null;
       const mark = field?.querySelector(".vein-secret-mark");
+      const markStyle = mark ? getComputedStyle(mark) : null;
       return {
         linkColor: ls.color,
         linkDecoration: ls.textDecorationLine,
         linkBackground: ls.backgroundColor,
+        linkRadius: ls.borderRadius,
+        linkPaddingLeft: ls.paddingLeft,
+        iconDisplay: icon ? getComputedStyle(icon).display : null,
+        iconWidth: icon ? Math.round(icon.getBoundingClientRect().width) : null,
+        iconOpacity: icon ? getComputedStyle(icon).opacity : null,
         fieldColor: fs?.color,
         fieldDecoration: fs?.textDecorationLine,
         fieldBackground: fs?.backgroundColor,
-        markDisplay: mark ? getComputedStyle(mark).display : null,
+        fieldRadius: fs?.borderRadius,
+        fieldPaddingLeft: fs?.paddingLeft,
+        fieldBoxShadow: fs?.boxShadow,
+        fieldCursor: fs?.cursor,
+        fieldCaretColor: fs?.caretColor,
+        markDisplay: markStyle?.display ?? null,
         markWidth: mark ? Math.round(mark.getBoundingClientRect().width) : null,
+        markOpacity: markStyle?.opacity ?? null,
       };
     })()`);
   let style = await readStyle();
   assert.equal(style.linkColor, "rgb(31, 111, 235)");
   assert.equal(style.linkDecoration, "none");
-  assert.equal(style.linkBackground, "rgba(0, 0, 0, 0)");
+  assert.match(style.linkBackground, /^(?:color\(srgb .+ \/ 0\.08\)|rgba\(31, 111, 235, 0\.08\))$/);
+  assert.equal(style.linkRadius, "6px");
+  assert.equal(style.linkPaddingLeft, "6.16px");
+  assert.equal(style.iconDisplay, "inline-block");
+  assert.ok(style.iconWidth >= 10, `link glyph should be visible, got ${style.iconWidth}px`);
+  assert.equal(style.iconOpacity, "0.78");
   const linkBox = await rect("#blocks a.wikilink");
   await movePointer(linkBox.cx, linkBox.cy, 2);
   await sleep(220);
   style = await readStyle();
-  assert.equal(style.linkBackground, "rgba(31, 111, 235, 0.1)");
+  assert.match(style.linkBackground, /^(?:color\(srgb .+ \/ 0\.14\)|rgba\(31, 111, 235, 0\.14\))$/);
   assert.equal(style.linkDecoration, "none");
   await movePointer(40, 700, 3);
   await sleep(220);
@@ -4002,14 +4100,22 @@ test("wikilinks and inline encryption use the token colors, no underline, and ta
   style = await readStyle();
   assert.equal(style.fieldColor, "rgb(220, 38, 38)");
   assert.equal(style.fieldDecoration, "none");
-  assert.equal(style.fieldBackground, "rgba(0, 0, 0, 0)");
-  assert.equal(style.markDisplay, "none");
-  assert.equal(style.markWidth, 0);
+  assert.match(style.fieldBackground, /^(?:color\(srgb .+ \/ 0\.07\)|rgba\(220, 38, 38, 0\.07\))$/);
+  assert.equal(style.fieldRadius, "6px");
+  assert.equal(style.fieldPaddingLeft, "6.16px");
+  assert.notEqual(style.fieldBoxShadow, "none");
+  assert.equal(style.markDisplay, "inline-block");
+  assert.ok(style.markWidth >= 10, `lock glyph should be visible, got ${style.markWidth}px`);
+  assert.equal(style.markOpacity, "0.82");
+  const restingFieldBackground = style.fieldBackground;
+  const restingFieldShadow = style.fieldBoxShadow;
   const fieldBox = await rect("#blocks .vein-secret-field");
   await movePointer(fieldBox.cx, fieldBox.cy, 2);
   await sleep(220);
   style = await readStyle();
-  assert.equal(style.fieldBackground, "rgba(220, 38, 38, 0.1)");
+  assert.notEqual(style.fieldBackground, restingFieldBackground, "hover deepens the capsule tint");
+  assert.notEqual(style.fieldBoxShadow, restingFieldShadow, "hover strengthens the inset ring");
+  assert.equal(style.markOpacity, "1");
   assert.equal(style.fieldDecoration, "none");
   await movePointer(40, 700, 3);
   await sleep(220);
@@ -4017,7 +4123,7 @@ test("wikilinks and inline encryption use the token colors, no underline, and ta
   // Link tail (inside the anchor's text) and parent boundary after it.
   const linkTail = await evaluate(`(() => {
     const link = document.querySelector("#blocks a.wikilink");
-    const text = link.firstChild;
+    const text = window.__veinTextNode(link);
     const range = document.createRange();
     range.setStart(text, text.nodeValue.length);
     range.collapse(true);
@@ -4064,7 +4170,7 @@ test("wikilinks and inline encryption use the token colors, no underline, and ta
   // Typing in the middle of the link label still edits that label inline.
   await evaluate(`(() => {
     const link = document.querySelector("#blocks a.wikilink");
-    const text = link.firstChild;
+    const text = window.__veinTextNode(link);
     const range = document.createRange();
     range.setStart(text, 2);
     range.collapse(true);
@@ -4080,7 +4186,7 @@ test("wikilinks and inline encryption use the token colors, no underline, and ta
   // Encrypted label tail (inside the label) and parent boundary after the field.
   await evaluate(`(() => {
     const label = document.querySelector("#blocks .vein-secret-label");
-    const text = label.firstChild;
+    const text = window.__veinTextNode(label);
     const range = document.createRange();
     range.setStart(text, text.nodeValue.length);
     range.collapse(true);
@@ -4119,7 +4225,7 @@ test("wikilinks and inline encryption use the token colors, no underline, and ta
   assert.ok(afterSecretBoundary.parent?.includes("敏感字段 789 456 后文"), afterSecretBoundary.parent);
   await evaluate(`(() => {
     const label = document.querySelector("#blocks .vein-secret-label");
-    const text = label.firstChild;
+    const text = window.__veinTextNode(label);
     const range = document.createRange();
     range.setStart(text, 2);
     range.collapse(true);
@@ -4132,12 +4238,39 @@ test("wikilinks and inline encryption use the token colors, no underline, and ta
   await waitFor(`document.querySelector("#blocks .vein-secret-label")?.textContent.includes("X")`, { label: "secret label middle edit" });
   assert.equal(await evaluate(`document.querySelector("#blocks .vein-secret-label")?.textContent`), "敏感X字段");
 
+  // The caret is still inside the label, so the capsule stays in its active
+  // edit state; leaving the entity restores the resting token colour.
+  assert.equal(
+    await evaluate(`document.querySelector("#blocks .vein-secret-field")?.getAttribute("data-rt-editing")`),
+    "1",
+  );
   await evaluate(`document.documentElement.dataset.theme = "dark"`);
   await sleep(160);
-  const darkStyle = await readStyle();
+  let darkStyle = await readStyle();
   assert.equal(darkStyle.linkColor, "rgb(122, 170, 255)");
   assert.equal(darkStyle.linkDecoration, "none");
+  assert.equal(darkStyle.fieldColor, "rgb(255, 128, 128)");
+  assert.equal(darkStyle.fieldDecoration, "none");
+  assert.match(darkStyle.fieldBackground, /^(?:color\(srgb .+ \/ 0\.15\)|rgba\(242, 90, 90, 0\.15\))$/);
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .doc-lede");
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    editor.focus();
+  })()`);
+  await sleep(220);
+  assert.equal(
+    await evaluate(`document.querySelector("#blocks .vein-secret-field")?.getAttribute("data-rt-editing")`),
+    null,
+  );
+  darkStyle = await readStyle();
+  assert.equal(darkStyle.linkColor, "rgb(122, 170, 255)");
   assert.equal(darkStyle.fieldColor, "rgb(242, 90, 90)");
+  assert.match(darkStyle.fieldBackground, /^(?:color\(srgb .+ \/ 0\.07\)|rgba\(242, 90, 90, 0\.07\))$/);
   assert.equal(darkStyle.fieldDecoration, "none");
   await assertNoRuntimeErrors();
 });
@@ -4212,7 +4345,7 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
   await evaluate(`(() => {
     const link = document.querySelector("#blocks a.wikilink");
     const editor = link.closest('[contenteditable="true"]');
-    const text = link.firstChild;
+    const text = window.__veinTextNode(link);
     const range = document.createRange();
     range.setStart(text, text.nodeValue.length);
     range.collapse(true);
@@ -4286,7 +4419,7 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
   await evaluate(`(() => {
     const field = document.querySelector("#blocks .vein-secret-field");
     const label = field.querySelector(".vein-secret-label");
-    const text = label.firstChild;
+    const text = window.__veinTextNode(label);
     const range = document.createRange();
     range.setStart(text, text.nodeValue.length);
     range.collapse(true);
@@ -4365,7 +4498,7 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
   await evaluate(`(() => {
     const field = document.querySelector("#blocks .vein-secret-field");
     const label = field.querySelector(".vein-secret-label");
-    const text = label.firstChild;
+    const text = window.__veinTextNode(label);
     const range = document.createRange();
     range.setStart(text, 2);
     range.collapse(true);
@@ -4387,7 +4520,7 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
     task.focus();
     task.dispatchEvent(new Event("input", { bubbles: true }));
     const link = task.querySelector("a.wikilink");
-    const text = link.firstChild;
+    const text = window.__veinTextNode(link);
     const range = document.createRange();
     range.setStart(text, text.nodeValue.length);
     range.collapse(true);
@@ -4424,7 +4557,7 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
     item.focus();
     item.dispatchEvent(new Event("input", { bubbles: true }));
     const link = item.querySelector("a.wikilink");
-    const text = link.firstChild;
+    const text = window.__veinTextNode(link);
     const range = document.createRange();
     range.setStart(text, text.nodeValue.length);
     range.collapse(true);
@@ -4456,7 +4589,7 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
 
   await evaluate(`(() => {
     const link = document.querySelector("#blocks a.wikilink");
-    const text = link.firstChild;
+    const text = window.__veinTextNode(link);
     const range = document.createRange();
     range.setStart(text, 2);
     range.collapse(true);
@@ -4505,7 +4638,7 @@ test("delayed Chinese IME composition records one edit and undo keeps the direct
   await enterEdit();
   await evaluate(`(() => {
     const link = document.querySelector("#blocks a.wikilink");
-    const text = link.firstChild;
+    const text = window.__veinTextNode(link);
     const range = document.createRange();
     range.setStart(text, text.nodeValue.length);
     range.collapse(true);
@@ -6463,5 +6596,1376 @@ test("wide editor keeps equal paper gutters while the floating drag handle stays
     await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await sleep(250);
     await evaluate(`document.querySelector('[data-follow-global="pageWidth"]')?.click()`);
+  }
+});
+
+test("rich-text controller formats, colors, pending seeds and block styles", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+
+  await selectLeadPrefix(4);
+  await evaluate(`window.VeinRichText.toggleInlineFormat("underline")`);
+  await sleep(180);
+  let info = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    return {
+      html: lead.innerHTML.slice(0, 260),
+      uText: lead.querySelector("u")?.textContent || "",
+      model: window.VeinRichText.core.activeNote().blocks[0].html?.slice(0, 260) || "",
+    };
+  })()`);
+  assert.equal(info.uText, "这一页把", JSON.stringify(info));
+  assert.ok(info.model.includes("<u>这一页把</u>"), info.model);
+
+  await selectLeadPrefix(4);
+  await evaluate(`window.VeinRichText.applyColor("color", "#dc2626")`);
+  await sleep(180);
+  info = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    const colored = Array.from(lead.querySelectorAll("span")).find((span) => span.style.color);
+    return { html: lead.innerHTML.slice(0, 320), color: colored?.style.color || "", text: colored?.textContent || "" };
+  })()`);
+  assert.equal(info.color, "rgb(220, 38, 38)", JSON.stringify(info));
+  assert.equal(info.text, "这一页把");
+
+  await selectLeadPrefix(4);
+  await evaluate(`window.VeinRichText.applyColor("background", "#fef3c7")`);
+  await sleep(180);
+  info = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    const bg = Array.from(lead.querySelectorAll("span")).find((span) => span.style.backgroundColor);
+    return {
+      html: lead.innerHTML.slice(0, 380),
+      bg: bg?.style.backgroundColor || "",
+      color: bg?.style.color || "",
+      auto: Boolean(bg?.classList.contains("rt-auto-color")),
+      text: bg?.textContent || "",
+    };
+  })()`);
+  assert.equal(info.bg, "rgb(254, 243, 199)", JSON.stringify(info));
+  assert.equal(info.auto, false, JSON.stringify(info));
+
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  info = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    lead.focus();
+    const walker = document.createTreeWalker(lead, NodeFilter.SHOW_TEXT);
+    let last = null;
+    while (walker.nextNode()) last = walker.currentNode;
+    const range = document.createRange();
+    range.setStart(last, last.nodeValue.length);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    window.VeinRichText.toggleInlineFormat("bold");
+    return { seed: Boolean(lead.querySelector(".rt-seed")), html: lead.innerHTML.slice(-200) };
+  })()`);
+  assert.equal(info.seed, true, JSON.stringify(info));
+  await send("Input.insertText", { text: "AB" });
+  await sleep(180);
+  info = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    return { html: lead.innerHTML.slice(-260), model: window.VeinRichText.core.activeNote().blocks[0].html?.slice(-260) };
+  })()`);
+  assert.ok(info.html.includes("AB"), JSON.stringify(info));
+  assert.ok(/<strong>AB<\/strong>/.test(info.model), JSON.stringify(info));
+
+  await evaluate(`window.VeinRichText.toggleInlineFormat("italic")`);
+  await sleep(80);
+  await send("Input.insertText", { text: "CD" });
+  await sleep(180);
+  info = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    return { html: lead.innerHTML.slice(-320), model: window.VeinRichText.core.activeNote().blocks[0].html?.slice(-320), seeds: lead.querySelectorAll(".rt-seed").length };
+  })()`);
+  assert.ok(info.html.includes("<em>CD</em>") || (info.html.includes("<em>") && info.html.includes("CD")), JSON.stringify(info));
+  assert.ok(/<em>CD<\/em>/.test(info.model), JSON.stringify(info));
+
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  await selectLeadPrefix(4);
+  await evaluate(`window.VeinRichText.toggleInlineFormat("bold")`);
+  await sleep(120);
+  await selectLeadPrefix(3);
+  await evaluate(`window.VeinRichText.toggleInlineFormat("sup")`);
+  await sleep(150);
+  info = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    return { html: lead.innerHTML.slice(0, 320), sup: lead.querySelector("sup")?.textContent || "", model: window.VeinRichText.core.activeNote().blocks[0].html?.slice(0, 320) };
+  })()`);
+  assert.equal(info.sup, "这一页", JSON.stringify(info));
+  assert.ok(info.model.includes("<sup>这一页</sup>"), JSON.stringify(info));
+
+  await assertNoRuntimeErrors();
+});
+
+test("ordered and unordered list markers render across split Markdown list blocks", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  const read = () =>
+    evaluate(`(() => ({
+      ordered: Array.from(document.querySelectorAll("#blocks ol.block-list")).map((list) => ({
+        id: list.dataset.id,
+        start: list.getAttribute("start"),
+        style: list.dataset.rtListStyle,
+        items: Array.from(list.querySelectorAll(":scope > .block-list-item")).map((item) => ({
+          html: item.innerHTML.slice(0, 80),
+          marker: item.dataset.rtMarker,
+          depth: item.dataset.rtDepth,
+          before: getComputedStyle(item, "::before").content,
+        })),
+      })),
+      unordered: Array.from(document.querySelectorAll("#blocks ul.block-list")).map((list) => ({
+        id: list.dataset.id,
+        style: list.dataset.rtListStyle,
+        markers: Array.from(list.querySelectorAll(":scope > .block-list-item")).map((item) => item.dataset.rtMarker),
+      })),
+      model: window.VeinRichText.core.activeNote().blocks.filter((block) => block.type === "list").map((block) => ({
+        id: block.id,
+        ordered: block.ordered,
+        listStyle: block.listStyle,
+        items: block.items,
+      })),
+    }))()`);
+  const initial = await read();
+  assert.deepEqual(initial.ordered.map((list) => list.start), [null, "2"]);
+  assert.deepEqual(initial.ordered.map((list) => list.items[0].marker), ["1.", "2."]);
+  assert.deepEqual(initial.unordered.map((list) => list.markers[0]), ["•", "•"]);
+
+  const placeCaretIn = async (selector) => {
+    await evaluate(`(() => {
+      const host = document.querySelector(${JSON.stringify(selector)});
+      if (!host) throw new Error("missing caret host");
+      host.focus();
+      const text = window.__veinTextNode(host);
+      if (!text) throw new Error("missing caret text");
+      const range = document.createRange();
+      range.setStart(text, text.nodeValue.length);
+      range.collapse(true);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    })()`);
+    await sleep(180);
+  };
+
+  // The style picker applies to the contiguous ordered run, not only the
+  // clicked Markdown line, and markers switch to the chosen numbering system.
+  const firstOrderedItem = '#blocks ol.block-list[data-id="sc-ol-1"] > .block-list-item';
+  const secondOrderedItem = '#blocks ol.block-list[data-id="sc-ol-2"] > .block-list-item';
+  await placeCaretIn(firstOrderedItem);
+  await evaluate(`document.querySelector("#rtListStyleBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtListStylePop"))`, { label: "ordered list style popover" });
+  assert.equal(await evaluate(`document.querySelector("#rtListStyleBtn")?.getAttribute("aria-expanded")`), "true");
+  assert.equal(await evaluate(`document.querySelectorAll("#rtListStylePop .rt-list-card").length`), 3);
+  await evaluate(`document.querySelector('#rtListStylePop [data-rt-list-style="chinese"]').click()`);
+  await waitFor(
+    `document.querySelector('#blocks ol.block-list[data-id="sc-ol-2"]')?.dataset.rtListStyle === "chinese"`,
+    { label: "ordered list style applied to the run" },
+  );
+  await sleep(180);
+  let styled = await read();
+  assert.deepEqual(styled.ordered.map((list) => list.style), ["chinese", "chinese"]);
+  assert.deepEqual(styled.ordered.map((list) => list.items[0].marker), ["一、", "二、"]);
+  assert.deepEqual(styled.ordered.map((list) => list.items[0].before), ['"一、"', '"二、"']);
+  assert.deepEqual(
+    styled.model.filter((block) => block.ordered).map((block) => block.listStyle),
+    ["chinese", "chinese"],
+  );
+  assert.equal(await evaluate(`Boolean(document.querySelector("#rtListStylePop"))`), false);
+
+  // Indenting a legacy one-item Markdown list block materialises its item,
+  // deepens the marker and keeps the run's numbering context.
+  await placeCaretIn(secondOrderedItem);
+  await evaluate(`document.querySelector("#rtIndentBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtIndentPop"))`, { label: "indent popover for list item" });
+  assert.deepEqual(
+    await evaluate(`Array.from(document.querySelectorAll("#rtIndentPop .menu-label")).map((el) => el.textContent)`),
+    ["增加缩进", "减少缩进"],
+  );
+  assert.equal(
+    await evaluate(`document.querySelector('#rtIndentPop [data-rt-indent-action="-1"]')?.disabled`),
+    true,
+    "depth 0 cannot decrease indentation",
+  );
+  await evaluate(`document.querySelector('#rtIndentPop [data-rt-indent-action="1"]').click()`);
+  await waitFor(
+    `document.querySelector('#blocks ol.block-list[data-id="sc-ol-2"] > .block-list-item')?.dataset.rtDepth === "1"`,
+    { label: "nested ordered list item" },
+  );
+  await sleep(200);
+  styled = await read();
+  assert.equal(styled.ordered[1].items[0].marker, "（一）");
+  assert.equal(styled.ordered[1].items[0].depth, "1");
+  assert.equal(styled.ordered[1].style, "chinese", "indent keeps the run's list style");
+  const nestedModel = styled.model.find((block) => block.id === "sc-ol-2");
+  assert.equal(nestedModel.items[0].id, "sc-ol-2-item-1");
+  assert.equal(nestedModel.items[0].depth, 1);
+  assert.equal(nestedModel.items[0].html, styled.ordered[1].items[0].html || nestedModel.items[0].html);
+  assert.equal(await evaluate(`document.querySelector("#rtIndentBtn")?.getAttribute("aria-pressed")`), "true");
+
+  // Ordinary paragraphs use the same picker for block-level indentation and
+  // return to the unindented layout when decreased.
+  const paragraph = await evaluate(`(() => {
+    const block = window.VeinRichText.core.activeNote().blocks.find(
+      (entry) => entry.type === "p" && (entry.html || "").includes("普通段落"),
+    );
+    if (!block) throw new Error("missing ordinary paragraph fixture");
+    return { id: block.id, unit: document.querySelector(\`.block-unit[data-block-id="\${block.id}"]\`).dataset.rtIndent || "" };
+  })()`);
+  const paragraphSelector = `.block-unit[data-block-id="${paragraph.id}"] > .block-p`;
+  await placeCaretIn(paragraphSelector);
+  const baseParagraph = await evaluate(`(() => {
+    const block = document.querySelector(${JSON.stringify(paragraphSelector)});
+    return { padding: getComputedStyle(block).paddingLeft, indent: block.closest(".block-unit").dataset.rtIndent || "" };
+  })()`);
+  assert.equal(baseParagraph.indent, "");
+  await evaluate(`document.querySelector("#rtIndentBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtIndentPop"))`, { label: "indent popover for paragraph" });
+  await evaluate(`document.querySelector('#rtIndentPop [data-rt-indent-action="1"]').click()`);
+  await waitFor(
+    `document.querySelector('.block-unit[data-block-id=${JSON.stringify(paragraph.id)}]')?.dataset.rtIndent === "1"`,
+    { label: "ordinary paragraph indentation" },
+  );
+  await sleep(180);
+  const indentedParagraph = await evaluate(`(() => ({
+    padding: getComputedStyle(document.querySelector(${JSON.stringify(paragraphSelector)})).paddingLeft,
+    indent: document.querySelector('.block-unit[data-block-id=${JSON.stringify(paragraph.id)}]').dataset.rtIndent,
+    model: window.VeinRichText.core.activeNote().blocks.find((entry) => entry.id === ${JSON.stringify(paragraph.id)})?.indent,
+  }))()`);
+  assert.equal(indentedParagraph.indent, "1");
+  assert.equal(indentedParagraph.model, 1);
+  assert.notEqual(indentedParagraph.padding, baseParagraph.padding);
+  assert.equal(indentedParagraph.padding, "24px");
+
+  await evaluate(`document.querySelector("#rtIndentBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtIndentPop"))`, { label: "indent popover reopen" });
+  await evaluate(`document.querySelector('#rtIndentPop [data-rt-indent-action="-1"]').click()`);
+  await waitFor(
+    `!document.querySelector('.block-unit[data-block-id=${JSON.stringify(paragraph.id)}]')?.dataset.rtIndent`,
+    { label: "ordinary paragraph indentation removed" },
+  );
+  await sleep(120);
+  assert.equal(
+    await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(paragraphSelector)})).paddingLeft`),
+    baseParagraph.padding,
+  );
+  await assertNoRuntimeErrors();
+});
+
+test("rich-text toolbar exposes the approved groups and the text-style menu", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await sleep(320);
+  const layout = await evaluate(`(() => {
+    const toolbar = document.querySelector("#editorToolbar");
+    const actions = document.querySelector(".editor-actions").getBoundingClientRect();
+    const overflow = document.querySelector("#toolbarOverflowBtn");
+    const tools = Array.from(toolbar.querySelectorAll("[data-tool-id]"))
+      .filter((button) => !button.closest("#toolbarMoreMenu"))
+      .map((button) => button.dataset.toolId);
+    const visible = Array.from(toolbar.querySelectorAll("button")).filter(
+      (button) => !button.hidden && button.offsetParent !== null,
+    );
+    const groups = Array.from(toolbar.querySelectorAll(":scope > .editor-tool-group")).map(
+      (group) => group.getAttribute("aria-label") || "",
+    );
+    return {
+      tools,
+      groups,
+      clientWidth: toolbar.clientWidth,
+      scrollWidth: toolbar.scrollWidth,
+      overflowHidden: overflow ? overflow.hidden : true,
+      overflowRect: overflow && !overflow.hidden ? overflow.getBoundingClientRect().toJSON() : null,
+      actionsLeft: actions.left,
+      lastVisibleRight: visible.length ? visible[visible.length - 1].getBoundingClientRect().right : 0,
+      spacerGrow: toolbar.querySelector(".editor-overflow-spacer")
+        ? getComputedStyle(toolbar.querySelector(".editor-overflow-spacer")).flexGrow
+        : null,
+    };
+  })()`);
+  assert.deepEqual(layout.tools, [
+    "undo",
+    "redo",
+    "clearFormat",
+    "bold",
+    "italic",
+    "underline",
+    "strike",
+    "textStyle",
+    "textColor",
+    "bgColor",
+    "ul",
+    "ol",
+    "indent",
+    "lineHeight",
+    "link",
+    "insertTable",
+    "insertDivider",
+    "insertSecret",
+  ]);
+  assert.deepEqual(layout.groups, ["编辑历史", "", "文字格式", "文字样式", "列表与段落", "插入"]);
+  assert.equal(layout.clientWidth, layout.scrollWidth, "the default toolbar must not scroll horizontally");
+  assert.equal(layout.overflowHidden, true, "all 18 tools fit at 1440px");
+  assert.ok(layout.lastVisibleRight <= layout.actionsLeft, "the toolbar must not run under the edit/read switch");
+  assert.equal(layout.spacerGrow, "1");
+  assert.equal(await evaluate(`Boolean(document.getElementById("rtCodeStyleBtn"))`), false);
+  assert.equal(await evaluate(`Boolean(document.getElementById("rtCodeStylePop"))`), false);
+
+  await selectLeadPrefix(4);
+  await waitFor(
+    `!document.getElementById("rtTextStyleBtn")?.disabled && !document.querySelector('#editorToolbar [data-tool-id="bold"]')?.disabled`,
+    { label: "inline controls enable for a text selection" },
+  );
+  await evaluate(`document.querySelector('#editorToolbar [data-tool-id="bold"]').click()`);
+  await waitFor(`Boolean(document.querySelector("#blocks .doc-lede strong"))`, { label: "toolbar bold applied" });
+  await sleep(200);
+  let state = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    return {
+      boldText: lead.querySelector("strong")?.textContent || "",
+      pressed: document.querySelector('#editorToolbar [data-tool-id="bold"]')?.getAttribute("aria-pressed"),
+      model: window.VeinRichText.core.activeNote().blocks[0].html?.slice(0, 120) || "",
+    };
+  })()`);
+  assert.equal(state.boldText, "这一页把", JSON.stringify(state));
+  assert.ok(state.model.includes("<strong>这一页把</strong>"), state.model);
+  assert.equal(state.pressed, "true");
+
+  // Native execCommand collapses the selection after applying, so select the
+  // same characters again before toggling the mark off.
+  await selectLeadPrefix(4);
+  await evaluate(`document.querySelector('#editorToolbar [data-tool-id="bold"]').click()`);
+  await waitFor(`!document.querySelector("#blocks .doc-lede strong")`, { label: "toolbar bold toggled off" });
+  await sleep(160);
+  assert.equal(
+    await evaluate(`window.VeinRichText.core.activeNote().blocks[0].html?.includes("<strong>")`),
+    false,
+  );
+  await selectLeadPrefix(4);
+  await evaluate(`document.querySelector("#rtTextStyleBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtTextStylePop"))`, { label: "text style popover" });
+  const menu = await evaluate(`(() => {
+    const popover = document.querySelector("#rtTextStylePop");
+    const rect = popover.getBoundingClientRect();
+    return {
+      labels: Array.from(popover.querySelectorAll("button .menu-label")).map((el) => el.textContent),
+      role: popover.getAttribute("role"),
+      withinViewport:
+        rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight,
+      expanded: document.querySelector("#rtTextStyleBtn")?.getAttribute("aria-expanded"),
+    };
+  })()`);
+  assert.deepEqual(menu.labels, ["上标", "下标", "行内代码"]);
+  assert.equal(menu.role, "menu");
+  assert.equal(menu.withinViewport, true);
+  assert.equal(menu.expanded, "true");
+  await evaluate(`document.querySelector('#rtTextStylePop [data-rt-format="sup"]').click()`);
+  await waitFor(`Boolean(document.querySelector("#blocks .doc-lede sup"))`, { label: "toolbar superscript applied" });
+  await sleep(160);
+  state = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    return {
+      sup: lead.querySelector("sup")?.textContent || "",
+      popoverClosed: !document.querySelector("#rtTextStylePop"),
+      model: window.VeinRichText.core.activeNote().blocks[0].html?.slice(0, 160) || "",
+      pressed: document.querySelector("#rtTextStyleBtn")?.getAttribute("aria-pressed"),
+    };
+  })()`);
+  assert.equal(state.sup, "这一页把", JSON.stringify(state));
+  assert.ok(state.model.includes("<sup>这一页把</sup>"), state.model);
+  assert.equal(state.popoverClosed, true);
+  assert.equal(state.pressed, "true");
+  await assertNoRuntimeErrors();
+});
+
+test("rich-text color popovers, automatic foreground and custom picker update the selection", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  await selectLeadPrefix(4);
+  await waitFor(`!document.getElementById("rtTextColorBtn")?.disabled`, { label: "text color enabled" });
+  await evaluate(`document.querySelector("#rtTextColorBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtTextColorPop"))`, { label: "text color palette" });
+  let palette = await evaluate(`(() => {
+    const popover = document.querySelector("#rtTextColorPop");
+    const rect = popover.getBoundingClientRect();
+    return {
+      swatches: popover.querySelectorAll(".rt-swatch-grid .rt-swatch").length,
+      resets: popover.querySelectorAll('[data-rt-color-value=""]').length,
+      withinViewport:
+        rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight,
+      expanded: document.querySelector("#rtTextColorBtn")?.getAttribute("aria-expanded"),
+    };
+  })()`);
+  assert.deepEqual(palette, { swatches: 32, resets: 1, withinViewport: true, expanded: "true" });
+  await evaluate(`document.querySelector('#rtTextColorPop [data-rt-color-value="#dc2626"]').click()`);
+  await waitFor(`!document.querySelector("#rtTextColorPop")`, { label: "text color palette closes after picking" });
+  await sleep(200);
+  let colored = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    const span = Array.from(lead.querySelectorAll("span")).find(
+      (node) => node.style.color && !node.closest(".rt-seed"),
+    );
+    return {
+      color: span?.style.color || "",
+      text: span?.textContent || "",
+      model: window.VeinRichText.core.activeNote().blocks[0].html?.slice(0, 180) || "",
+      pressed: document.querySelector("#rtTextColorBtn")?.getAttribute("aria-pressed"),
+    };
+  })()`);
+  assert.equal(colored.color, "rgb(220, 38, 38)", JSON.stringify(colored));
+  assert.equal(colored.text, "这一页把", JSON.stringify(colored));
+  assert.ok(colored.model.includes("color: rgb(220, 38, 38)"), colored.model);
+  assert.equal(colored.pressed, "true");
+
+  await selectLeadPrefix(4);
+  await waitFor(`!document.getElementById("rtBgColorBtn")?.disabled`, { label: "background color enabled" });
+  await evaluate(`document.querySelector("#rtBgColorBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtBgColorPop"))`, { label: "background palette" });
+  assert.equal(
+    await evaluate(`document.querySelectorAll("#rtBgColorPop .rt-swatch-grid .rt-swatch").length`),
+    40,
+  );
+  await evaluate(`document.querySelector('#rtBgColorPop [data-rt-color-value="#fef3c7"]').click()`);
+  await waitFor(`!document.querySelector("#rtBgColorPop")`, { label: "background palette closes after picking" });
+  await sleep(200);
+  colored = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    const span = Array.from(lead.querySelectorAll("span")).find(
+      (node) => node.style.backgroundColor && !node.closest(".rt-seed"),
+    );
+    return {
+      background: span?.style.backgroundColor || "",
+      color: span?.style.color || "",
+      computedColor: span ? getComputedStyle(span).color : "",
+      computedBackground: span ? getComputedStyle(span).backgroundColor : "",
+      auto: Boolean(span?.classList.contains("rt-auto-color")),
+      text: span?.textContent || "",
+      model: window.VeinRichText.core.activeNote().blocks[0].html?.slice(0, 240) || "",
+    };
+  })()`);
+  assert.equal(colored.background, "rgb(254, 243, 199)", JSON.stringify(colored));
+  assert.equal(colored.auto, false, "an explicit red foreground must not be replaced by automatic dark ink");
+  assert.equal(colored.text, "这一页把");
+  assert.equal(colored.computedColor, "rgb(220, 38, 38)");
+  assert.equal(colored.computedBackground, "rgb(254, 243, 199)");
+  assert.ok(colored.model.includes("background-color: rgb(254, 243, 199)"), colored.model);
+
+  // A fresh highlight without a custom text colour gets readable dark ink.
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  await selectLeadPrefix(4);
+  await waitFor(`!document.getElementById("rtBgColorBtn")?.disabled`, { label: "background color enabled on fresh page" });
+  await evaluate(`document.querySelector("#rtBgColorBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtBgColorPop"))`, { label: "background palette on fresh page" });
+  await evaluate(`document.querySelector('#rtBgColorPop [data-rt-color-value="#fef3c7"]').click()`);
+  await waitFor(`!document.querySelector("#rtBgColorPop")`, { label: "background picked on fresh page" });
+  await sleep(200);
+  colored = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    const span = Array.from(lead.querySelectorAll("span")).find(
+      (node) => node.style.backgroundColor && !node.closest(".rt-seed"),
+    );
+    const parentSpan = span?.parentElement?.closest("span");
+    return {
+      background: span?.style.backgroundColor || "",
+      color: span?.style.color || "",
+      auto: Boolean(span?.classList.contains("rt-auto-color") || parentSpan?.classList.contains("rt-auto-color")),
+      autoAnywhere: Boolean(lead.querySelector(".rt-auto-color")),
+      computedColor: span ? getComputedStyle(span).color : "",
+      text: span?.textContent || "",
+      model: window.VeinRichText.core.activeNote().blocks[0].html?.slice(0, 260) || "",
+    };
+  })()`);
+  assert.equal(colored.background, "rgb(254, 243, 199)", JSON.stringify(colored));
+  assert.equal(colored.autoAnywhere, true);
+  assert.equal(colored.computedColor, "rgb(23, 24, 26)");
+  assert.ok(colored.model.includes("rt-auto-color"), JSON.stringify(colored));
+  assert.ok(colored.model.includes("background-color: rgb(254, 243, 199)"), colored.model);
+
+  // Custom picker: live HEX/RGBA input, invalid feedback, main palette stays
+  // behind, and Esc closes only the secondary picker first.
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  await selectLeadPrefix(4);
+  await waitFor(`!document.getElementById("rtTextColorBtn")?.disabled`, { label: "text color enabled for custom picker" });
+  await evaluate(`document.querySelector("#rtTextColorBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtTextColorPop"))`, { label: "main text palette for custom picker" });
+  await evaluate(`document.querySelector('#rtTextColorPop [data-rt-color-custom="color"]').click()`);
+  await waitFor(`!document.querySelector("#rtCustomColorPop")?.hidden`, { label: "custom color picker opens" });
+  await sleep(80);
+  const picker = await evaluate(`(() => {
+    const node = document.querySelector("#rtCustomColorPop");
+    const rect = node.getBoundingClientRect();
+    return {
+      inputs: Array.from(node.querySelectorAll("input")).map((input) => input.id || input.dataset.rtChannel),
+      sliders: Array.from(node.querySelectorAll("[role=slider]")).map((slider) => slider.getAttribute("aria-label")),
+      mainPaletteOpen: Boolean(document.querySelector("#rtTextColorPop")),
+      withinViewport:
+        rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight,
+      activeId: document.activeElement?.id || "",
+    };
+  })()`);
+  assert.deepEqual(picker.inputs, ["rtCustomHex", "a", "r", "g", "b"]);
+  assert.deepEqual(picker.sliders, ["色相", "饱和度与明度", "透明度"]);
+  assert.equal(picker.mainPaletteOpen, true);
+  assert.equal(picker.withinViewport, true);
+  assert.equal(picker.activeId, "rtCustomHex");
+
+  await setInput("#rtCustomHex", "0EA5E9");
+  await waitFor(
+    `Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.color === "rgb(14, 165, 233)")`,
+    { label: "custom hex colour applies live" },
+  );
+  assert.equal(await evaluate(`document.querySelector("#rtTextColorPop") !== null`), true);
+  assert.equal(await evaluate(`document.querySelector("#rtCustomHex")?.getAttribute("aria-invalid")`), null);
+  await setInput("#rtCustomHex", "ZZ");
+  await sleep(100);
+  assert.equal(await evaluate(`document.querySelector("#rtCustomHex")?.getAttribute("aria-invalid")`), "true");
+  assert.equal(
+    await evaluate(`Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.color === "rgb(14, 165, 233)")`),
+    true,
+    "invalid hex leaves the last valid colour applied",
+  );
+  await setInput("#rtCustomHex", "0EA5E9");
+  await sleep(60);
+  await setInput('#rtCustomColorPop [data-rt-channel="a"]', "50");
+  await waitFor(
+    `Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.color === "rgba(14, 165, 233, 0.5)")`,
+    { label: "custom alpha applies live" },
+  );
+  const customModel = await evaluate(`window.VeinRichText.core.activeNote().blocks[0].html?.slice(0, 200) || ""`);
+  assert.ok(customModel.includes("rgba(14, 165, 233, 0.5)"), customModel);
+
+  await keydown('#rtCustomColorPop [data-rt-channel="a"]', "Escape");
+  await waitFor(`document.querySelector("#rtCustomColorPop")?.hidden === true`, { label: "Esc closes custom picker" });
+  assert.equal(await evaluate(`Boolean(document.querySelector("#rtTextColorPop"))`), true, "Esc must leave the main palette open");
+  assert.equal(
+    await evaluate(`document.activeElement?.matches?.('#rtTextColorPop [data-rt-color-custom="color"]')`),
+    true,
+    "closing the picker restores focus to its trigger",
+  );
+  await keydown(null, "Escape");
+  await waitFor(`!document.querySelector("#rtTextColorPop")`, { label: "second Esc closes main palette" });
+  assert.equal(await evaluate(`document.querySelector("#rtCustomColorPop")?.hidden === true`), true);
+  assert.equal(
+    await evaluate(`Boolean(document.activeElement?.closest?.("#blocks .doc-lede"))`),
+    true,
+    "closing the main palette with Esc returns keyboard focus to the editor selection",
+  );
+  await assertNoRuntimeErrors();
+});
+
+test("inline code placeholder stays a compact pill, keeps typing inside, and cleans up in read mode", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  const originalModel = await evaluate(`window.VeinRichText.core.activeNote().blocks[0].html || ""`);
+  await placeCaret("#blocks .doc-lede");
+  await waitFor(`!document.getElementById("rtTextStyleBtn")?.disabled`, { label: "text style enabled at caret" });
+  await evaluate(`document.querySelector("#rtTextStyleBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtTextStylePop"))`, { label: "text style popover for inline code" });
+  await evaluate(`document.querySelector('#rtTextStylePop [data-rt-action="inline-code"]').click()`);
+  await waitFor(`Boolean(document.querySelector("#blocks .doc-lede code.inline-code.rt-code-empty"))`, {
+    label: "empty inline-code placeholder",
+  });
+  await sleep(200);
+  const describe = () =>
+    evaluate(`(() => {
+      const lead = document.querySelector("#blocks .doc-lede");
+      const code = lead.querySelector("code.inline-code");
+      const anchor = code?.querySelector(".rt-caret-anchor");
+      const selection = window.getSelection();
+      const selectionHost =
+        selection?.anchorNode?.nodeType === Node.ELEMENT_NODE
+          ? selection.anchorNode
+          : selection?.anchorNode?.parentElement;
+      const box = code?.getBoundingClientRect();
+      const style = code ? getComputedStyle(code) : null;
+      return {
+        codeCount: lead.querySelectorAll("code.inline-code").length,
+        codeHtml: code?.innerHTML.slice(0, 180) || "",
+        text: code?.textContent.replaceAll("\\u200b", "") || "",
+        empty: Boolean(code?.classList.contains("rt-code-empty")),
+        anchorCount: lead.querySelectorAll(".rt-caret-anchor").length,
+        anchorFirst: Boolean(anchor && code.firstChild === anchor),
+        anchorEditable: anchor?.getAttribute("contenteditable") || "",
+        anchorWidth: anchor ? anchor.getBoundingClientRect().width : null,
+        width: box ? Math.round(box.width) : null,
+        height: box ? Math.round(box.height) : null,
+        paddingLeft: style?.paddingLeft || "",
+        background: style?.backgroundColor || "",
+        radius: style?.borderRadius || "",
+        typing: code?.dataset.rtTyping || "",
+        selectionInCode: Boolean(selectionHost?.closest?.("code.inline-code")),
+        selectionText: selection?.toString() || "",
+        model: window.VeinRichText.core.activeNote().blocks[0].html || "",
+      };
+    })()`);
+  let state = await describe();
+  assert.equal(state.codeCount, 1, JSON.stringify(state));
+  assert.equal(state.empty, true);
+  assert.equal(state.text, "");
+  assert.equal(state.anchorCount, 1, JSON.stringify(state));
+  assert.equal(state.anchorFirst, true, "the real zero-width anchor leads the code content");
+  assert.equal(state.anchorEditable, "false");
+  assert.equal(state.anchorWidth, 0, JSON.stringify(state));
+  assert.ok(state.width >= 10 && state.width <= 34, `empty pill must stay compact, got ${state.width}px`);
+  assert.ok(state.height >= 16 && state.height <= 30, `empty pill height out of range: ${state.height}px`);
+  assert.equal(state.paddingLeft, "6.16px");
+  assert.notEqual(state.background, "rgba(0, 0, 0, 0)");
+  assert.equal(state.radius, "5px");
+  assert.equal(state.typing, "1");
+  assert.equal(state.selectionInCode, true, "caret starts inside the placeholder pill");
+  assert.equal(state.model, originalModel, "an empty placeholder never enters the saved model");
+
+  await send("Input.insertText", { text: "abc" });
+  await waitFor(`document.querySelector("#blocks .doc-lede code.inline-code")?.textContent.includes("abc")`, {
+    label: "typing stays inside inline code",
+  });
+  await sleep(220);
+  state = await describe();
+  assert.equal(state.codeCount, 1, JSON.stringify(state));
+  assert.equal(state.text, "abc");
+  assert.equal(state.empty, false);
+  assert.equal(state.anchorCount, 1, "the real caret anchor remains after typing");
+  assert.equal(state.anchorFirst, true);
+  assert.equal(state.selectionInCode, true, "the caret remains in the code pill after typing");
+  assert.ok(state.model.includes('<code class="inline-code">abc</code>'), state.model);
+  assert.equal(state.model.includes("rt-caret-anchor"), false, "the caret anchor never enters the saved model");
+  assert.equal(state.model.includes("\u200b"), false);
+
+  // Toggling from a caret inside non-empty code unwraps it back to plain text.
+  await waitFor(`!document.getElementById("rtTextStyleBtn")?.disabled`, { label: "text style enabled inside code" });
+  assert.equal(await evaluate(`document.querySelector("#rtTextStyleBtn")?.getAttribute("aria-pressed")`), "true");
+  await evaluate(`document.querySelector("#rtTextStyleBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtTextStylePop"))`, { label: "text style popover inside code" });
+  await evaluate(`document.querySelector('#rtTextStylePop [data-rt-action="inline-code"]').click()`);
+  await waitFor(`!document.querySelector("#blocks .doc-lede code.inline-code")`, { label: "inline code unwrapped" });
+  await sleep(180);
+  state = await describe();
+  assert.equal(state.codeCount, 0);
+  assert.ok(state.model.endsWith("abc"), state.model);
+  assert.equal(state.model.includes("<code"), false);
+
+  // A content selection becomes code with the anchor in edit mode; read mode
+  // strips the edit-only anchor and typing marker while keeping the pill.
+  await selectLeadPrefix(4);
+  await waitFor(`!document.getElementById("rtTextStyleBtn")?.disabled`, { label: "text style enabled for selection" });
+  await evaluate(`document.querySelector("#rtTextStyleBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtTextStylePop"))`, { label: "text style popover for code selection" });
+  await evaluate(`document.querySelector('#rtTextStylePop [data-rt-action="inline-code"]').click()`);
+  await waitFor(`document.querySelector("#blocks .doc-lede code.inline-code")?.textContent === "这一页把"`, {
+    label: "selected text wrapped as inline code",
+  });
+  await sleep(200);
+  state = await describe();
+  assert.ok(state.model.startsWith('<code class="inline-code">这一页把</code>'), state.model);
+  assert.equal(state.anchorCount, 1);
+  await evaluate(`document.querySelector('.mode-btn[data-mode="read"]').click()`);
+  await waitFor(`document.querySelector(".paper")?.getAttribute("data-mode") === "read"`, { label: "read mode after code" });
+  await sleep(260);
+  const readState = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    const code = lead.querySelector("code.inline-code");
+    return {
+      codeCount: lead.querySelectorAll("code.inline-code").length,
+      text: code?.textContent || "",
+      anchorCount: lead.querySelectorAll(".rt-caret-anchor").length,
+      typing: code?.dataset.rtTyping || "",
+      backgroundColor: code ? getComputedStyle(code).backgroundColor : "",
+      paddingLeft: code ? getComputedStyle(code).paddingLeft : "",
+    };
+  })()`);
+  assert.equal(readState.codeCount, 1);
+  assert.equal(readState.text, "这一页把");
+  assert.equal(readState.anchorCount, 0);
+  assert.equal(readState.typing, "");
+  assert.notEqual(readState.backgroundColor, "rgba(0, 0, 0, 0)");
+  assert.equal(readState.paddingLeft, "6.16px");
+  await assertNoRuntimeErrors();
+});
+
+test("link capsule clamps icon and right-padding clicks, keeps margins outside, and restores read glyphs", async () => {
+  const linkGeometry = () =>
+    evaluate(`(() => {
+      const link = document.querySelector("#blocks a.wikilink");
+      const r = link.getBoundingClientRect();
+      const style = getComputedStyle(link);
+      return {
+        x: r.x,
+        right: r.right,
+        cy: r.y + r.height / 2,
+        paddingLeft: style.paddingLeft,
+        paddingRight: style.paddingRight,
+        marginLeft: style.marginLeft,
+        marginRight: style.marginRight,
+        text: link.textContent,
+        target: link.dataset.link,
+      };
+    })()`);
+  const selectionState = () =>
+    evaluate(`(() => {
+      const link = document.querySelector("#blocks a.wikilink");
+      const selection = window.getSelection();
+      const anchor = selection?.anchorNode;
+      const host = anchor?.nodeType === Node.ELEMENT_NODE ? anchor : anchor?.parentElement;
+      const style = getComputedStyle(link);
+      const icon = link?.querySelector(".rt-entity-icon");
+      const blockId = link?.closest(".block-unit")?.dataset.blockId;
+      const block = window.VeinRichText.core.activeNote().blocks.find((entry) => entry.id === blockId);
+      return {
+        inLink: Boolean(host?.closest?.("a.wikilink")),
+        collapsed: selection?.isCollapsed,
+        text: link?.textContent || "",
+        target: link?.dataset.link || "",
+        active: link?.getAttribute("data-rt-editing") || null,
+        background: style.backgroundColor,
+        boxShadow: style.boxShadow,
+        iconCount: link?.querySelectorAll(".rt-entity-icon").length ?? 0,
+        iconOpacity: icon ? getComputedStyle(icon).opacity : null,
+        parentText: link?.parentElement?.textContent || "",
+        model: block?.html || "",
+      };
+    })()`);
+
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  await evaluate(`document.documentElement.dataset.theme = "light"`);
+  await sleep(120);
+  let geo = await linkGeometry();
+  assert.equal(geo.paddingLeft, "6.16px");
+  assert.equal(geo.paddingRight, "6.16px");
+  assert.equal(geo.marginLeft, "4px");
+  assert.equal(geo.marginRight, "4px");
+  assert.equal(geo.text, LINK_TEXT);
+  assert.equal(geo.target, LINK_TEXT);
+
+  // Clicking the real link glyph clamps the caret to the label start and the
+  // first typed character stays inside the capsule.
+  const icon = await rect("#blocks a.wikilink .rt-entity-icon");
+  await movePointer(icon.cx, icon.cy, 2);
+  await clickPoint(icon.cx, icon.cy);
+  await sleep(220);
+  let state = await selectionState();
+  assert.equal(state.inLink, true, JSON.stringify(state));
+  assert.equal(state.collapsed, true);
+  assert.equal(state.active, "1", "the capsule shows its active editing state");
+  assert.match(state.background, /^(?:color\(srgb .+ \/ 0\.22\)|rgba\(31, 111, 235, 0\.22\))$/);
+  assert.equal(state.iconCount, 1);
+  assert.equal(state.iconOpacity, "1");
+  await send("Input.insertText", { text: "新" });
+  await waitFor(`document.querySelector("#blocks a.wikilink")?.textContent.startsWith("新")`, {
+    label: "first character typed inside the link",
+  });
+  await sleep(180);
+  state = await selectionState();
+  assert.equal(state.text, `新${LINK_TEXT}`);
+  assert.equal(state.target, LINK_TEXT, "editing the visible label keeps the link target");
+  assert.ok(state.model.includes(`data-link="${LINK_TEXT}"`), state.model);
+
+  // Clicking the transparent left margin places a plain-text caret before the
+  // capsule: typing adds text outside and never changes the link label.
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  geo = await linkGeometry();
+  await movePointer(geo.x - 2, geo.cy, 2);
+  await clickPoint(geo.x - 2, geo.cy);
+  await sleep(220);
+  state = await selectionState();
+  assert.equal(state.inLink, false, JSON.stringify(state));
+  assert.equal(state.active, null);
+  await send("Input.insertText", { text: "左" });
+  await sleep(180);
+  state = await selectionState();
+  assert.equal(state.text, LINK_TEXT);
+  const beforeLink = await evaluate(`document.querySelector("#blocks a.wikilink")?.previousSibling?.nodeValue || ""`);
+  assert.ok(beforeLink.endsWith("左"), `typed text must precede the capsule, got ${JSON.stringify(beforeLink)}`);
+
+  // The right margin likewise resolves after the capsule.
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  geo = await linkGeometry();
+  await movePointer(geo.right + 2, geo.cy, 2);
+  await clickPoint(geo.right + 2, geo.cy);
+  await sleep(220);
+  state = await selectionState();
+  assert.equal(state.inLink, false, JSON.stringify(state));
+  assert.equal(state.active, null);
+  await send("Input.insertText", { text: "右" });
+  await sleep(180);
+  state = await selectionState();
+  assert.equal(state.text, LINK_TEXT);
+  assert.ok(state.parentText.includes(`${LINK_TEXT}右`), state.parentText);
+
+  // A click in the right inner padding keeps the caret at the label tail;
+  // typing there still flows into ordinary text after the capsule.
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  geo = await linkGeometry();
+  await movePointer(geo.right - 1.5, geo.cy, 2);
+  await clickPoint(geo.right - 1.5, geo.cy);
+  await sleep(220);
+  state = await selectionState();
+  assert.equal(state.inLink, true, JSON.stringify(state));
+  assert.equal(state.active, "1");
+  await send("Input.insertText", { text: "尾" });
+  await sleep(220);
+  state = await selectionState();
+  assert.equal(state.text, LINK_TEXT, "tail typing must leave the link label unchanged");
+  assert.ok(state.parentText.includes(`${LINK_TEXT}尾`), state.parentText);
+
+  // Backspace at the label start deletes the preceding plain character and
+  // leaves the capsule and its target intact.
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  const preceding = await evaluate(`document.querySelector("#blocks a.wikilink")?.previousSibling?.nodeValue || ""`);
+  assert.ok(preceding.length > 0);
+  const linkIcon = await rect("#blocks a.wikilink .rt-entity-icon");
+  await movePointer(linkIcon.cx, linkIcon.cy, 2);
+  await clickPoint(linkIcon.cx, linkIcon.cy);
+  await sleep(220);
+  await pressNativeKey("Backspace", "Backspace", 8);
+  state = await selectionState();
+  const remaining = await evaluate(`document.querySelector("#blocks a.wikilink")?.previousSibling?.nodeValue || ""`);
+  assert.equal(state.text, LINK_TEXT);
+  assert.equal(state.target, LINK_TEXT);
+  assert.equal(state.active, null);
+  assert.equal(remaining, preceding.slice(0, -1), "one preceding plain character should be deleted");
+
+  // Edit mode uses the real non-editable icon; read mode swaps to the
+  // ::before glyph and keeps the resting capsule with no editing marker.
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  await evaluate(`document.documentElement.dataset.theme = "light"`);
+  await sleep(120);
+  assert.equal((await selectionState()).iconCount, 1);
+  await evaluate(`document.querySelector('.mode-btn[data-mode="read"]').click()`);
+  await waitFor(`document.querySelector(".paper")?.getAttribute("data-mode") === "read"`, { label: "read mode for link capsule" });
+  await sleep(240);
+  const readState = await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    const pseudo = getComputedStyle(link, "::before");
+    const style = getComputedStyle(link);
+    return {
+      iconCount: link.querySelectorAll(".rt-entity-icon").length,
+      pseudoContent: pseudo.content,
+      pseudoDisplay: pseudo.display,
+      pseudoWidth: parseFloat(pseudo.width),
+      active: link.getAttribute("data-rt-editing"),
+      background: style.backgroundColor,
+      color: style.color,
+      decoration: style.textDecorationLine,
+    };
+  })()`);
+  assert.equal(readState.iconCount, 0);
+  assert.notEqual(readState.pseudoContent, "none");
+  assert.equal(readState.pseudoDisplay, "inline-block");
+  assert.ok(readState.pseudoWidth > 8, `read-mode glyph width looks wrong: ${readState.pseudoWidth}`);
+  assert.equal(readState.active, null);
+  assert.match(readState.background, /^(?:color\(srgb .+ \/ 0\.08\)|rgba\(31, 111, 235, 0\.08\))$/);
+  assert.equal(readState.color, "rgb(31, 111, 235)");
+  assert.equal(readState.decoration, "none");
+  await evaluate(`document.querySelector('.mode-btn[data-mode="edit"]').click()`);
+  await waitFor(`document.querySelector(".paper")?.getAttribute("data-mode") === "edit"`, { label: "edit mode after link read check" });
+  await sleep(240);
+  const editAgain = await evaluate(`(() => {
+    const link = document.querySelector("#blocks a.wikilink");
+    return {
+      iconCount: link.querySelectorAll(".rt-entity-icon").length,
+      pseudoContent: getComputedStyle(link, "::before").content,
+    };
+  })()`);
+  assert.equal(editAgain.iconCount, 1);
+  assert.equal(editAgain.pseudoContent, "none");
+  await assertNoRuntimeErrors();
+});
+
+test("encrypted capsule clamps lock clicks, keeps margins outside, and protects its payload", async () => {
+  const payload = Buffer.from(
+    '{"v":1,"id":"sec_capsule_ui","alg":"chacha20-poly1305","nonce":"bm9uY2U","ciphertext":"Y2lwaGVy"}',
+  ).toString("base64url");
+  const injectField = async () => {
+    await evaluate(`(() => {
+      const editor = document.querySelector("#blocks .doc-lede");
+      editor.textContent = "前文 ";
+      const field = document.createElement("span");
+      field.className = "vein-secret-field";
+      field.dataset.secret = ${JSON.stringify(payload)};
+      const mark = document.createElement("span");
+      mark.className = "vein-secret-mark";
+      mark.setAttribute("aria-hidden", "true");
+      mark.setAttribute("contenteditable", "false");
+      const label = document.createElement("span");
+      label.className = "vein-secret-label";
+      label.textContent = "敏感字段";
+      field.append(mark, label);
+      editor.append(field, document.createTextNode(" 后文"));
+      editor.focus();
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await waitFor(`Boolean(document.querySelector("#blocks .doc-lede .vein-secret-field .vein-secret-label"))`, {
+      label: "injected encrypted capsule",
+    });
+    await sleep(120);
+  };
+  const geometry = () =>
+    evaluate(`(() => {
+      const field = document.querySelector("#blocks .doc-lede .vein-secret-field");
+      const style = getComputedStyle(field);
+      const r = field.getBoundingClientRect();
+      const mark = field.querySelector(".vein-secret-mark");
+      const markBox = mark.getBoundingClientRect();
+      return {
+        x: r.x,
+        right: r.right,
+        cy: r.y + r.height / 2,
+        paddingLeft: style.paddingLeft,
+        paddingRight: style.paddingRight,
+        marginLeft: style.marginLeft,
+        marginRight: style.marginRight,
+        radius: style.borderRadius,
+        markWidth: Math.round(markBox.width),
+        markHeight: Math.round(markBox.height),
+      };
+    })()`);
+  const describe = () =>
+    evaluate(`(() => {
+      const field = document.querySelector("#blocks .doc-lede .vein-secret-field");
+      const label = field?.querySelector(".vein-secret-label");
+      const mark = field?.querySelector(".vein-secret-mark");
+      const selection = window.getSelection();
+      const anchor = selection?.anchorNode;
+      const host = anchor?.nodeType === Node.ELEMENT_NODE ? anchor : anchor?.parentElement;
+      const style = field ? getComputedStyle(field) : null;
+      const block = window.VeinRichText.core.activeNote().blocks.find(
+        (entry) => entry.type === "lead" || entry.type === "p",
+      );
+      return {
+        exists: Boolean(field),
+        label: label?.textContent || "",
+        payloadIntact: field?.dataset.secret === ${JSON.stringify(payload)},
+        inLabel: Boolean(host?.closest?.(".vein-secret-label")),
+        collapsed: selection?.isCollapsed,
+        active: field?.getAttribute("data-rt-editing") || null,
+        background: style?.backgroundColor || "",
+        boxShadow: style?.boxShadow || "",
+        markOpacity: mark ? getComputedStyle(mark).opacity : null,
+        parentText: field?.parentElement?.textContent || "",
+        previousText: field?.previousSibling?.nodeType === Node.TEXT_NODE ? field.previousSibling.nodeValue : "",
+        model: block?.html || "",
+      };
+    })()`);
+
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  await injectField();
+  let geo = await geometry();
+  assert.equal(geo.paddingLeft, "6.16px");
+  assert.equal(geo.paddingRight, "6.16px");
+  assert.equal(geo.marginLeft, "4px");
+  assert.equal(geo.marginRight, "4px");
+  assert.equal(geo.radius, "6px");
+  assert.ok(geo.markWidth >= 10 && geo.markHeight >= 10, JSON.stringify(geo));
+  let state = await describe();
+  assert.equal(state.exists, true);
+  assert.equal(state.label, "敏感字段");
+  assert.equal(state.payloadIntact, true);
+  assert.equal(state.active, null);
+  assert.match(state.background, /^(?:color\(srgb .+ \/ 0\.07\)|rgba\(220, 38, 38, 0\.07\))$/);
+  assert.notEqual(state.boxShadow, "none");
+  assert.equal(state.markOpacity, "0.82");
+
+  // Clicking the lock glyph inside the capsule edits the label start; the
+  // first typed character stays inside the field and never changes the payload.
+  const lock = await rect("#blocks .doc-lede .vein-secret-mark");
+  await movePointer(lock.cx, lock.cy, 2);
+  await clickPoint(lock.cx, lock.cy);
+  await sleep(220);
+  state = await describe();
+  assert.equal(state.inLabel, true, JSON.stringify({ ...state, model: "" }));
+  assert.equal(state.active, "1", JSON.stringify({ ...state, model: "" }));
+  assert.match(state.background, /^(?:color\(srgb .+ \/ 0\.15\)|rgba\(220, 38, 38, 0\.15\))$/);
+  assert.equal(state.markOpacity, "1");
+  await send("Input.insertText", { text: "密" });
+  await waitFor(`document.querySelector("#blocks .doc-lede .vein-secret-label")?.textContent === "密敏感字段"`, {
+    label: "typing inside encrypted capsule",
+  });
+  await sleep(180);
+  state = await describe();
+  assert.equal(state.label, "密敏感字段");
+  assert.equal(state.payloadIntact, true);
+  assert.ok(state.model.includes(`data-secret="${payload}"`), "the saved field keeps its ciphertext reference");
+  assert.ok(state.model.includes("密敏感字段"), "the saved field keeps the edited visible label");
+
+  // The transparent 4px left margin is plain text: typing there prepends
+  // outside the field and leaves its label and payload untouched.
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  await injectField();
+  geo = await geometry();
+  await movePointer(geo.x - 2, geo.cy, 2);
+  await clickPoint(geo.x - 2, geo.cy);
+  await sleep(220);
+  state = await describe();
+  assert.equal(state.inLabel, false, JSON.stringify({ ...state, model: "" }));
+  assert.equal(state.active, null);
+  await send("Input.insertText", { text: "外" });
+  await sleep(180);
+  state = await describe();
+  assert.equal(state.label, "敏感字段");
+  assert.equal(state.payloadIntact, true);
+  assert.equal(state.parentText, "前文 外敏感字段 后文");
+
+  // Backspace at the label start removes the preceding plain character and
+  // never degrades or clones the encrypted field.
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  await injectField();
+  const lockAgain = await rect("#blocks .doc-lede .vein-secret-mark");
+  await movePointer(lockAgain.cx, lockAgain.cy, 2);
+  await clickPoint(lockAgain.cx, lockAgain.cy);
+  await sleep(220);
+  await pressNativeKey("Backspace", "Backspace", 8);
+  state = await describe();
+  assert.equal(state.label, "敏感字段");
+  assert.equal(state.payloadIntact, true);
+  assert.equal(state.previousText, "前文", "one preceding plain character should be deleted");
+  assert.equal(state.active, null);
+  await assertNoRuntimeErrors();
+});
+
+test("line height seeds an empty paragraph, wraps typed text, and never rewrites existing lines", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+
+  // Existing text is not rewritten by choosing a line height.
+  const before = await evaluate(`document.querySelector("#blocks .doc-lede").innerHTML`);
+  await selectLeadPrefix(4);
+  await waitFor(`!document.getElementById("rtLineHeightBtn")?.disabled`, { label: "line height enabled for selection" });
+  await evaluate(`document.querySelector("#rtLineHeightBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtLineHeightPop"))`, { label: "line height popover" });
+  assert.deepEqual(
+    await evaluate(`Array.from(document.querySelectorAll("#rtLineHeightPop .rt-value-number")).map((el) => el.textContent)`),
+    ["默认", "1.0", "1.15", "1.5", "1.75", "2.0", "2.5", "3.0"],
+  );
+  await evaluate(`document.querySelector('#rtLineHeightPop [data-rt-lineheight="2"]').click()`);
+  await waitFor(`!document.querySelector("#rtLineHeightPop")`, { label: "line height popover closes" });
+  await sleep(200);
+  const untouched = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    const model = window.VeinRichText.core.activeNote().blocks[0];
+    return {
+      html: lead.innerHTML,
+      hasLh: Boolean(lead.querySelector(".rt-lh")),
+      blockLineHeight: model.lineHeight ?? null,
+      modelHasLh: (model.html || "").includes("line-height"),
+    };
+  })()`);
+  assert.equal(untouched.html, before, "a line height picked on existing text must not rewrite it");
+  assert.equal(untouched.hasLh, false);
+  assert.equal(untouched.blockLineHeight, null);
+  assert.equal(untouched.modelHasLh, false);
+
+  // Split off a fresh empty paragraph, then apply line height at its caret.
+  await placeCaret("#blocks .doc-lede");
+  await keydown(null, "Enter", { ctrlKey: true, code: "Enter" });
+  await sleep(260);
+  const empty = await evaluate(`(() => {
+    const blocks = window.VeinRichText.core.activeNote().blocks;
+    const leadIndex = blocks.findIndex((block) => block.type === "lead");
+    const candidate = blocks.slice(leadIndex + 1).find(
+      (block) => (block.type === "p" || block.type === "lead" || block.type === "quote") &&
+        !String(block.html || "").replace(/<br\\s*\\/?>|\\s+/gi, ""),
+    );
+    return candidate ? { id: candidate.id, type: candidate.type, count: blocks.length } : null;
+  })()`);
+  assert.ok(empty, "Ctrl+Enter at the lead end should leave an empty paragraph");
+  const emptySelector = `.block-unit[data-block-id="${empty.id}"] .block-p, .block-unit[data-block-id="${empty.id}"] .doc-lede, .block-unit[data-block-id="${empty.id}"] .block-quote`;
+  await placeCaret(emptySelector);
+  await waitFor(`!document.getElementById("rtLineHeightBtn")?.disabled`, { label: "line height enabled on empty paragraph" });
+  await evaluate(`document.querySelector("#rtLineHeightBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtLineHeightPop"))`, { label: "line height popover for empty line" });
+  await evaluate(`document.querySelector('#rtLineHeightPop [data-rt-lineheight="1.5"]').click()`);
+  await waitFor(
+    `document.querySelector('.block-unit[data-block-id="${empty.id}"]')?.dataset.rtLineHeight === "1.5"`,
+    { label: "empty paragraph receives block line height" },
+  );
+  await sleep(220);
+  let state = await evaluate(`(() => {
+    const unit = document.querySelector('.block-unit[data-block-id="${empty.id}"]');
+    const editable = unit.querySelector('[contenteditable="true"]');
+    const model = window.VeinRichText.core.activeNote().blocks.find((block) => block.id === ${JSON.stringify(empty.id)});
+    return {
+      lineHeight: unit.dataset.rtLineHeight,
+      modelLineHeight: model?.lineHeight ?? null,
+      seed: Boolean(editable.querySelector(".rt-seed")),
+      seedLineHeight: editable.querySelector(".rt-seed")?.dataset.rtLh || "",
+      computed: getComputedStyle(editable).lineHeight,
+      fontSize: parseFloat(getComputedStyle(editable).fontSize),
+    };
+  })()`);
+  assert.equal(state.lineHeight, "1.5");
+  assert.equal(state.modelLineHeight, 1.5);
+  assert.equal(state.seed, true, "empty-line line height prepares a typed-input seed");
+  assert.equal(state.seedLineHeight, "1.5");
+  assert.ok(Math.abs(parseFloat(state.computed) - state.fontSize * 1.5) < 1.2, JSON.stringify(state));
+
+  await send("Input.insertText", { text: "高行距" });
+  await waitFor(`document.querySelector('.block-unit[data-block-id="${empty.id}"] .rt-seed')?.textContent === "高行距"`, {
+    label: "typed text inherits the seeded line height",
+  });
+  await sleep(180);
+  state = await evaluate(`(() => {
+    const unit = document.querySelector('.block-unit[data-block-id="${empty.id}"]');
+    const editable = unit.querySelector('[contenteditable="true"]');
+    const seed = editable.querySelector(".rt-seed");
+    const model = window.VeinRichText.core.activeNote().blocks.find((block) => block.id === ${JSON.stringify(empty.id)});
+    return {
+      seedText: seed?.textContent || "",
+      seedStyle: seed?.getAttribute("style") || "",
+      computed: seed ? getComputedStyle(seed).lineHeight : "",
+      fontSize: parseFloat(getComputedStyle(editable).fontSize),
+      model: model?.html || "",
+      modelLineHeight: model?.lineHeight ?? null,
+    };
+  })()`);
+  assert.equal(state.seedText, "高行距");
+  assert.equal(state.seedStyle, "line-height: 1.5;");
+  assert.ok(Math.abs(parseFloat(state.computed) - state.fontSize * 1.5) < 1.2, JSON.stringify(state));
+  assert.ok(state.model.includes("rt-lh"), state.model);
+  assert.ok(state.model.includes("line-height: 1.5"), state.model);
+  assert.equal(state.modelLineHeight, 1.5);
+
+  // The saved model's inline .rt-lh wrapper is what read mode remounts.
+  await evaluate(`document.querySelector('.mode-btn[data-mode="read"]').click()`);
+  await waitFor(`document.querySelector(".paper")?.getAttribute("data-mode") === "read"`, {
+    label: "read mode after line-height typing",
+  });
+  await sleep(260);
+  const readLine = await evaluate(`(() => {
+    const unit = document.querySelector('.block-unit[data-block-id="${empty.id}"]');
+    const editable = unit?.querySelector('[contenteditable="false"]') || unit?.querySelector(".block-p, .doc-lede");
+    const span = unit?.querySelector(".rt-lh");
+    return {
+      seedCount: unit?.querySelectorAll(".rt-seed").length ?? -1,
+      lhText: span?.textContent || "",
+      lhStyle: span?.getAttribute("style") || "",
+      computed: span ? getComputedStyle(span).lineHeight : "",
+      fontSize: editable ? parseFloat(getComputedStyle(editable).fontSize) : 0,
+    };
+  })()`);
+  assert.equal(readLine.seedCount, 0);
+  assert.equal(readLine.lhText, "高行距");
+  assert.equal(readLine.lhStyle, "line-height: 1.5;");
+  assert.ok(Math.abs(parseFloat(readLine.computed) - readLine.fontSize * 1.5) < 1.2, JSON.stringify(readLine));
+  await assertNoRuntimeErrors();
+});
+
+test("rich block presentation survives save and Markdown reload in a native-backed note", async () => {
+  const mockSource = await readFile(path.join(packageRoot, "tests", "desktop-ui-backend-mock.js"), "utf8");
+  const fixtureMarkdown = [
+    "第一段正文，用于验证块级呈现。",
+    "",
+    "1. 有序列表第一项",
+    "2. 有序列表第二项",
+    "",
+    "收尾段落。",
+  ].join("\n");
+  let customSource = mockSource
+    .replace('id: "backend-secret-note",', 'id: "backend-rich-layout",')
+    .replace('title: "保存流程测试",', 'title: "呈现持久化测试",')
+    .replace('markdown: "保存前的正文，用于后端保存与延迟清理回归。",', `markdown: ${JSON.stringify(fixtureMarkdown)},`);
+  assert.notEqual(customSource, mockSource);
+  assert.ok(customSource.includes("backend-rich-layout"));
+  assert.ok(customSource.includes("第一段正文，用于验证块级呈现。"));
+  const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", { source: customSource });
+  const readLists = () =>
+    evaluate(`Array.from(document.querySelectorAll("#blocks ol.block-list")).map((list) => {
+      const item = list.querySelector(":scope > .block-list-item");
+      return {
+        id: list.dataset.id,
+        style: list.dataset.rtListStyle || "",
+        marker: item?.dataset.rtMarker || "",
+        depth: item?.dataset.rtDepth || "",
+        text: item?.textContent || "",
+        start: list.getAttribute("start"),
+      };
+    })`);
+  const placeCaretInOrdered = async (index) => {
+    await evaluate(`(() => {
+      const list = document.querySelectorAll("#blocks ol.block-list")[${index}];
+      const item = list?.querySelector(":scope > .block-list-item");
+      if (!item) throw new Error("missing ordered list item");
+      item.focus();
+      const text = window.__veinTextNode(item);
+      const range = document.createRange();
+      range.setStart(text, text.nodeValue.length);
+      range.collapse(true);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    })()`);
+    await sleep(180);
+  };
+  const placeCaretInTrailingParagraph = async () => {
+    await evaluate(`(() => {
+      const paragraph = Array.from(document.querySelectorAll("#blocks .block-p")).find((node) =>
+        (node.textContent || "").includes("收尾段落"),
+      );
+      if (!paragraph) throw new Error("missing trailing paragraph");
+      paragraph.focus();
+      const text = window.__veinTextNode(paragraph);
+      const range = document.createRange();
+      range.setStart(text, text.nodeValue.length);
+      range.collapse(true);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    })()`);
+    await sleep(180);
+  };
+  const readTrailingParagraph = () =>
+    evaluate(`(() => {
+      const paragraph = Array.from(document.querySelectorAll("#blocks .block-p")).find((node) =>
+        (node.textContent || "").includes("收尾段落"),
+      );
+      const unit = paragraph?.closest(".block-unit");
+      const model = window.VeinRichText.core.activeNote().blocks.find((block) => block.id === unit?.dataset.blockId);
+      return {
+        blockId: unit?.dataset.blockId || "",
+        indent: unit?.dataset.rtIndent || "",
+        modelIndent: model?.indent ?? null,
+        paddingLeft: paragraph ? getComputedStyle(paragraph).paddingLeft : "",
+      };
+    })()`);
+
+  try {
+    await gotoFresh();
+    await waitFor(`Boolean(window.__backend) && Boolean(document.querySelector("#blocks .doc-lede"))`, {
+      timeout: 15000,
+      label: "native-backed fixture note",
+    });
+    await waitFor(`document.querySelector("#blocks .doc-lede")?.textContent.includes("第一段正文")`, {
+      label: "fixture note body loaded",
+    });
+    await enterEdit();
+    await sleep(220);
+    let lists = await readLists();
+    assert.equal(lists.length, 2, JSON.stringify(lists));
+    assert.deepEqual(lists.map((list) => list.marker), ["1.", "2."]);
+    assert.deepEqual(lists.map((list) => list.style), ["classic", "classic"]);
+
+    await placeCaretInOrdered(0);
+    await waitFor(`!document.getElementById("rtListStyleBtn")?.disabled`, { label: "ordered style picker enabled" });
+    await evaluate(`document.querySelector("#rtListStyleBtn").click()`);
+    await waitFor(`Boolean(document.querySelector("#rtListStylePop"))`, { label: "ordered style popover in native mock" });
+    await evaluate(`document.querySelector('#rtListStylePop [data-rt-list-style="chinese"]').click()`);
+    await waitFor(
+      `Array.from(document.querySelectorAll("#blocks ol.block-list")).every((list) => list.dataset.rtListStyle === "chinese")`,
+      { label: "ordered style propagated before save" },
+    );
+    await sleep(180);
+
+    await placeCaretInOrdered(1);
+    await waitFor(`!document.getElementById("rtIndentBtn")?.disabled`, { label: "indent picker enabled in native mock" });
+    await evaluate(`document.querySelector("#rtIndentBtn").click()`);
+    await waitFor(`Boolean(document.querySelector("#rtIndentPop"))`, { label: "indent popover in native mock" });
+    await evaluate(`document.querySelector('#rtIndentPop [data-rt-indent-action="1"]').click()`);
+    await waitFor(
+      `document.querySelectorAll("#blocks ol.block-list")[1]?.querySelector(":scope > .block-list-item")?.dataset.rtDepth === "1"`,
+      { label: "ordered depth applied before save" },
+    );
+    await sleep(180);
+    lists = await readLists();
+    assert.deepEqual(lists.map((list) => list.style), ["chinese", "chinese"]);
+    assert.deepEqual(lists.map((list) => list.marker), ["一、", "（一）"]);
+    assert.deepEqual(lists.map((list) => list.depth), ["0", "1"]);
+
+    await placeCaretInTrailingParagraph();
+    await waitFor(`!document.getElementById("rtIndentBtn")?.disabled`, { label: "paragraph indent picker enabled" });
+    await evaluate(`document.querySelector("#rtIndentBtn").click()`);
+    await waitFor(`Boolean(document.querySelector("#rtIndentPop"))`, { label: "paragraph indent popover in native mock" });
+    await evaluate(`document.querySelector('#rtIndentPop [data-rt-indent-action="1"]').click()`);
+    await waitFor(`Array.from(document.querySelectorAll("#blocks .block-p")).some((node) => node.closest(".block-unit")?.dataset.rtIndent === "1")`, {
+      label: "paragraph indent applied before save",
+    });
+    await sleep(180);
+    assert.equal((await readTrailingParagraph()).indent, "1");
+
+    await waitFor(
+      `window.__backend.calls.some((entry) => entry.cmd === "vein_save" && typeof entry.args.request.markdown === "string" && entry.args.request.markdown.includes("第一段正文"))`,
+      { timeout: 8000, label: "autosave of rich layout fixture" },
+    );
+    await waitFor(
+      `JSON.stringify(JSON.parse(localStorage.getItem("vein.desktop.block-presentation.v1") || "{}")).includes("rich-list-item")`,
+      { timeout: 4000, label: "local presentation record written after durable save" },
+    );
+    const saved = await evaluate(`(() => {
+      const savedCall = [...window.__backend.calls].reverse().find((entry) => entry.cmd === "vein_save" && entry.args.request.markdown);
+      const markdown = savedCall?.args.request.markdown || window.__backend.notes[0].markdown || "";
+      const record = JSON.parse(localStorage.getItem("vein.desktop.block-presentation.v1") || "{}");
+      const records = Object.values(record).flat();
+      return {
+        markdown,
+        hasListStyleRecord: records.some((entry) => entry.type === "rich-list-item" && entry.listStyle === "chinese"),
+        hasDepthRecord: records.some((entry) => entry.type === "rich-list-item" && entry.depth === 1),
+        hasIndentRecord: records.some((entry) => entry.type === "rich-block" && entry.indent === 1),
+      };
+    })()`);
+    assert.ok(saved.markdown.includes("1. 有序列表第一项"), saved.markdown);
+    assert.ok(saved.markdown.includes("2. 有序列表第二项"), saved.markdown);
+    assert.ok(saved.markdown.includes("收尾段落。"), saved.markdown);
+    assert.equal(saved.markdown.includes("chinese"), false, "list style stays out of Markdown semantics");
+    assert.equal(saved.hasListStyleRecord, true);
+    assert.equal(saved.hasDepthRecord, true);
+    assert.equal(saved.hasIndentRecord, true);
+
+    // Reopen the same Markdown fixture from a fresh backend document. The
+    // note id and vault scope stay stable, so local presentation restores the
+    // split Markdown list blocks and paragraph indentation.
+    await gotoFresh();
+    await waitFor(`Boolean(window.__backend) && Boolean(document.querySelector("#blocks .doc-lede"))`, {
+      timeout: 15000,
+      label: "reloaded native-backed fixture note",
+    });
+    await waitFor(`document.querySelector("#blocks .doc-lede")?.textContent.includes("第一段正文")`, {
+      label: "fixture note body reloaded from Markdown",
+    });
+    await enterEdit();
+    await sleep(240);
+    lists = await readLists();
+    assert.equal(lists.length, 2, JSON.stringify(lists));
+    assert.deepEqual(lists.map((list) => list.text), ["有序列表第一项", "有序列表第二项"]);
+    assert.deepEqual(lists.map((list) => list.style), ["chinese", "chinese"]);
+    assert.deepEqual(lists.map((list) => list.marker), ["一、", "（一）"]);
+    assert.deepEqual(lists.map((list) => list.depth), ["0", "1"]);
+    assert.deepEqual(lists.map((list) => list.start), [null, "2"]);
+    const paragraph = await readTrailingParagraph();
+    assert.equal(paragraph.indent, "1");
+    assert.equal(paragraph.modelIndent, 1);
+    assert.equal(paragraph.paddingLeft, "24px");
+    await assertNoRuntimeErrors();
+  } finally {
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
   }
 });

@@ -1,11 +1,13 @@
 import {
+  safeInlineColorValue,
+  safeInlineLineHeightValue,
   sanitizeInlineHtml,
   stripMarkup,
   type Block,
   type CodeLanguage,
   type HeadingLevel,
-} from "../data/workspace";
-import { listItemsOf } from "./listModel";
+} from "../data/workspace.ts";
+import { listItemsOf } from "./listModel.ts";
 import {
   buildSecretMarkdownFromPayload,
   decodeSecretPayload,
@@ -16,7 +18,7 @@ import {
   SECRET_FIELD_CLASS,
   secretFieldHtml,
   secretFieldLabelText,
-} from "./secretMarkdown";
+} from "./secretMarkdown.ts";
 
 /** Placeholder shown by empty paragraph-like blocks in edit mode. */
 export const EMPTY_BLOCK_PLACEHOLDER = "输入 / 唤起更多";
@@ -137,6 +139,34 @@ function serializeInlineCode(raw: string): string {
   return `${fence}${body}${fence}`;
 }
 
+interface InlineStyleParts {
+  color: string;
+  backgroundColor: string;
+  lineHeight: string;
+}
+
+function readSafeInlineStyle(rawStyle: string | null | undefined): InlineStyleParts {
+  const result: InlineStyleParts = { color: "", backgroundColor: "", lineHeight: "" };
+  for (const declaration of String(rawStyle || "").split(";")) {
+    const colon = declaration.indexOf(":");
+    if (colon < 0) continue;
+    const property = declaration.slice(0, colon).trim().toLowerCase();
+    const rawValue = declaration.slice(colon + 1).trim();
+    if (!rawValue) continue;
+    if (property === "color") {
+      const value = safeInlineColorValue(rawValue);
+      if (value) result.color = value;
+    } else if (property === "background-color") {
+      const value = safeInlineColorValue(rawValue);
+      if (value) result.backgroundColor = value;
+    } else if (property === "line-height") {
+      const value = safeInlineLineHeightValue(rawValue);
+      if (value) result.lineHeight = value;
+    }
+  }
+  return result;
+}
+
 export function inlineHtmlToMarkdown(html: string): string {
   if (!hasDom()) return stripMarkup(html ?? "");
   const template = document.createElement("template");
@@ -177,6 +207,25 @@ export function inlineHtmlToMarkdown(html: string): string {
         const label = inner.trim();
         return label && label !== target ? `[[${target}|${label}]]` : `[[${target}]]`;
       }
+      case "u":
+        return inner.trim() ? `<u>${inner}</u>` : inner;
+      case "sup":
+        return inner.trim() ? `<sup>${inner}</sup>` : inner;
+      case "sub":
+        return inner.trim() ? `<sub>${inner}</sub>` : inner;
+      case "span": {
+        const style = readSafeInlineStyle(el.getAttribute("style"));
+        const declarations: string[] = [];
+        if (style.color) declarations.push(`color: ${style.color}`);
+        if (style.backgroundColor) declarations.push(`background-color: ${style.backgroundColor}`);
+        if (style.lineHeight) declarations.push(`line-height: ${style.lineHeight}`);
+        const autoColor = el.classList.contains("rt-auto-color");
+        if (!declarations.length && !autoColor) return inner;
+        let attributes = "";
+        if (autoColor) attributes += ' class="rt-auto-color"';
+        if (declarations.length) attributes += ` style="${declarations.join("; ")}"`;
+        return `<span${attributes}>${inner}</span>`;
+      }
       case "div":
       case "p":
         return `\n${inner}`;
@@ -191,6 +240,124 @@ export function inlineHtmlToMarkdown(html: string): string {
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+const SAFE_RAW_INLINE_TAGS = new Set(["u", "sup", "sub", "span"]);
+const SAFE_RAW_INLINE_CLASSES = new Set(["rt-auto-color", "rt-lh"]);
+
+/**
+ * Only the exact inline HTML shapes emitted by inlineHtmlToMarkdown (plus
+ * harmless equivalent spacing/casing) are admitted back as tags. Everything
+ * else stays literal text after escaping.
+ */
+function safeRawInlineTag(candidate: string): string | null {
+  if (candidate.length < 3 || !candidate.startsWith("<") || !candidate.endsWith(">")) return null;
+  const body = candidate.slice(1, -1);
+  if (body.startsWith("/")) {
+    const name = body.slice(1).trim().toLowerCase();
+    return SAFE_RAW_INLINE_TAGS.has(name) ? `</${name}>` : null;
+  }
+  const opening = /^\s*([a-zA-Z][a-zA-Z0-9-]*)([\s\S]*)$/.exec(body);
+  if (!opening) return null;
+  const name = opening[1].toLowerCase();
+  if (!SAFE_RAW_INLINE_TAGS.has(name)) return null;
+  const attributeText = opening[2];
+  if (/\s*\/\s*$/.test(attributeText)) return null;
+  if (name !== "span") return attributeText.trim() === "" ? `<${name}>` : null;
+
+  let index = 0;
+  let className = "";
+  let style = "";
+  let sawClass = false;
+  let sawStyle = false;
+  const attributePattern = /\s*([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+  while (index < attributeText.length) {
+    if (/^\s*$/.test(attributeText.slice(index))) break;
+    attributePattern.lastIndex = index;
+    const match = attributePattern.exec(attributeText);
+    if (!match) return null;
+    index = attributePattern.lastIndex;
+    const attributeName = match[1].toLowerCase();
+    const value = match[2] !== undefined ? match[2] : match[3];
+    if (attributeName === "class" && !sawClass) {
+      sawClass = true;
+      const tokens = value.split(/\s+/).filter(Boolean);
+      if (!tokens.length || tokens.some((token) => !SAFE_RAW_INLINE_CLASSES.has(token))) return null;
+      className = tokens.filter((token, at) => tokens.indexOf(token) === at).join(" ");
+    } else if (attributeName === "style" && !sawStyle) {
+      sawStyle = true;
+      const declarations: string[] = [];
+      for (const declaration of value.split(";")) {
+        const trimmed = declaration.trim();
+        if (!trimmed) continue;
+        const colon = trimmed.indexOf(":");
+        if (colon <= 0) return null;
+        const property = trimmed.slice(0, colon).trim().toLowerCase();
+        const rawValue = trimmed.slice(colon + 1).trim();
+        if (property === "color") {
+          const safe = safeInlineColorValue(rawValue);
+          if (!safe) return null;
+          declarations.push(`color: ${safe}`);
+        } else if (property === "background-color") {
+          const safe = safeInlineColorValue(rawValue);
+          if (!safe) return null;
+          declarations.push(`background-color: ${safe}`);
+        } else if (property === "line-height") {
+          const safe = safeInlineLineHeightValue(rawValue);
+          if (!safe) return null;
+          declarations.push(`line-height: ${safe}`);
+        } else {
+          return null;
+        }
+      }
+      style = declarations.join("; ");
+    } else {
+      return null;
+    }
+  }
+  let normalized = "<span";
+  if (className) normalized += ` class="${className}"`;
+  if (style) normalized += ` style="${style}"`;
+  return normalized + ">";
+}
+
+function protectSafeRawInlineHtml(source: string, storage: string[]): string {
+  let output = "";
+  let index = 0;
+  const openTags: string[] = [];
+  while (index < source.length) {
+    if (source[index] !== "<") {
+      output += source[index];
+      index += 1;
+      continue;
+    }
+    const end = source.indexOf(">", index + 1);
+    if (end < 0) {
+      output += "<";
+      index += 1;
+      continue;
+    }
+    const normalized = safeRawInlineTag(source.slice(index, end + 1));
+    const closing = normalized?.startsWith("</") ? normalized.slice(2, -1) : null;
+    const opening = normalized && !closing
+      ? normalized.slice(1, normalized.indexOf(" ") === -1 ? -1 : normalized.indexOf(" "))
+      : null;
+    const validNesting = closing ? openTags[openTags.length - 1] === closing : true;
+    if (!normalized || !validNesting) {
+      output += "<";
+      index += 1;
+      continue;
+    }
+    if (closing) {
+      openTags.pop();
+    } else if (opening) {
+      openTags.push(opening);
+    }
+    output += `\uE000TAG${storage.length}\uE001`;
+    storage.push(normalized);
+    index = end + 1;
+  }
+  return output;
 }
 
 export function inlineMarkdownToHtml(text: string): string {
@@ -219,6 +386,8 @@ export function inlineMarkdownToHtml(text: string): string {
       return marker;
     },
   );
+  const rawInlineTags: string[] = [];
+  value = protectSafeRawInlineHtml(value, rawInlineTags);
   value = escapeHtml(value)
     .split("\n")
     .map((line) =>
@@ -234,9 +403,13 @@ export function inlineMarkdownToHtml(text: string): string {
     .join(breakMarker);
   value = value
     .replace(
-      /\uE000(CODE|SECRET)(\d+)\uE001/g,
+      /\uE000(CODE|SECRET|TAG)(\d+)\uE001/g,
       (_match, kind: string, index: string) =>
-        (kind === "CODE" ? codeSpans[Number(index)] : secretFields[Number(index)]) ?? "",
+        (kind === "CODE"
+          ? codeSpans[Number(index)]
+          : kind === "SECRET"
+            ? secretFields[Number(index)]
+            : rawInlineTags[Number(index)]) ?? "",
     )
     .replaceAll(breakMarker, "<br>");
   return sanitizeInlineHtml(value);
@@ -855,8 +1028,12 @@ export function buildExportHtml(title: string, blocks: Block[]): string {
     "h2{font:650 17px/1.5 'Noto Serif SC','Songti SC',serif;color:#FEFFFF;margin:20px 0 6px;letter-spacing:.01em}",
     "h3,h4{font-family:'Noto Serif SC','Songti SC',serif;color:#FEFFFF;letter-spacing:.01em}h3{font-size:15px;line-height:1.55;margin:18px 0 6px}h4{font-size:14px;line-height:1.6;margin:16px 0 5px}",
     "p{margin:0 0 8px;white-space:pre-wrap}.lead{font-weight:400}",
+    "u{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.16em}sup,sub{position:relative;font-size:.72em;line-height:0;vertical-align:baseline}sup{top:-.42em}sub{bottom:-.28em}.rt-auto-color{color:#17181A!important}.rt-lh{display:inline}",
     "strong{color:#FEFFFF}a{color:#FEFFFF;text-decoration:underline;text-underline-offset:3px}.wikilink{color:#7aaaff;text-decoration:none;border-radius:3px}.wikilink:hover{color:#a9c9ff;background:rgba(122,170,255,.16)}",
     ".inline-code{font-family:Consolas,monospace;font-size:13px;padding:1px 5px;border-radius:4px;background:#2A2B2F;color:#FEFFFF}",
+    ".wikilink{display:inline;margin:0 4px;padding:2px 6px;border-radius:6px;background:rgba(122,170,255,.12)}.wikilink:hover{background:rgba(122,170,255,.2)}",
+    ".inline-code{display:inline;margin:0 4px;padding:2px 6px;border-radius:5px;background:#2A2B2F;color:#FEFFFF;font-weight:500}",
+    ".vein-secret-field{display:inline;margin:0 4px;padding:2px 6px;border-radius:6px;background:rgba(242,90,90,.12);box-shadow:inset 0 0 0 1px rgba(242,90,90,.34);color:#f25a5a;font-weight:500}.vein-secret-mark{display:none}",
     "pre{margin:14px 0 16px;padding:12px 14px;overflow:auto;border:1px solid #3F4248;border-radius:8px;background:#222327;color:#FEFFFF;font:13px/1.65 Consolas,ui-monospace,monospace}pre code{padding:0;background:none;color:inherit;font-size:inherit}",
     "ul,ol{margin:4px 0 12px;padding-left:24px}ul li,ol li{padding:2px 0}",
     ".tasks{list-style:none;margin:4px 0 12px;padding:0}.tasks li{display:flex;gap:8px;padding:2px 0;align-items:flex-start}.tasks input{flex:none;width:16px;height:16px;margin:3px 0 0;accent-color:#FEFFFF}",

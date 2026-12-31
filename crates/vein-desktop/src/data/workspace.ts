@@ -1,12 +1,12 @@
 import type { RuntimePatrolRun } from "../lib/backend";
-import { folderLabelForId } from "../lib/folders";
+import { folderLabelForId } from "../lib/folders.ts";
 import {
   canonicalizeSecretPayload,
   SECRET_FIELD_CLASS,
   SECRET_LABEL_CLASS,
   SECRET_MARK_CLASS,
   secretFieldLabelText,
-} from "../editor/secretMarkdown";
+} from "../editor/secretMarkdown.ts";
 
 export type HeadingLevel = 1 | 2 | 3;
 
@@ -36,11 +36,18 @@ export interface TaskItem {
  * so keeping the field populated (and in sync through the editor helpers)
  * makes newly added blocks searchable without touching that component.
  */
-export type Block =
+export type Block = (
   | { type: "lead" | "p" | "quote" | "callout"; id: string; html: string }
   | { type: "heading"; id: string; text: string; level: HeadingLevel }
   | { type: "tasks"; id: string; items: TaskItem[] }
-  | { type: "list"; id: string; ordered: boolean; html: string }
+  | {
+      type: "list";
+      id: string;
+      ordered: boolean;
+      html: string;
+      start?: number;
+      listStyle?: "classic" | "chinese" | "outline";
+    }
   | {
       type: "code";
       id: string;
@@ -70,7 +77,8 @@ export type Block =
       fit?: boolean;
       html: string;
     }
-  | { type: "hr"; id: string; html: string };
+  | { type: "hr"; id: string; html: string }
+) & { indent?: number; lineHeight?: number };
 
 export interface Backlink {
   source: string;
@@ -540,13 +548,53 @@ export const noteHeadings = (note: Note) =>
     block.type === "heading",
   );
 
+const SAFE_INLINE_COLOR =
+  /^(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|rgba?\([\d.%\s,/]+\)|hsla?\([\d.%\s,/]+\)|var\(--ink\)|transparent|currentcolor)$/i;
+const SAFE_INLINE_TEXT_TAGS: Record<string, string> = {
+  STRONG: "strong",
+  B: "strong",
+  EM: "em",
+  I: "em",
+  U: "u",
+  S: "s",
+  STRIKE: "s",
+  DEL: "s",
+  SUP: "sup",
+  SUB: "sub",
+};
+
+/**
+ * Colour values admitted in saved inline styles. Kept as a small pure helper so
+ * sanitising and Markdown round-tripping share exactly one whitelist.
+ */
+export function safeInlineColorValue(value: unknown): string {
+  const text = String(value ?? "").trim();
+  if (!text || !SAFE_INLINE_COLOR.test(text)) return "";
+  if (text.toLowerCase().startsWith("var(") && text.toLowerCase() !== "var(--ink)") return "";
+  return text;
+}
+
+/** Unitless line-height values only; CSS px/rem/% are intentionally rejected. */
+export function safeInlineLineHeightValue(value: unknown): string {
+  const raw = String(value ?? "").trim();
+  if (!raw || /px$/i.test(raw)) return "";
+  const number = Number(raw);
+  if (!Number.isFinite(number) || number < 0.8 || number > 4) return "";
+  return String(number);
+}
+
+function meaningfulInlineFragment(fragment: Node): boolean {
+  return Boolean(String(fragment.textContent || "").replace(/[\u200b\u200d\ufeff\u00a0\s]/g, ""));
+}
+
 export const sanitizeInlineHtml = (html: string): string => {
   if (typeof DOMParser === "undefined") return html;
   const template = document.createElement("template");
   template.innerHTML = html || "";
+
   const clean = (node: Node): Node | null => {
     if (node.nodeType === Node.TEXT_NODE) {
-      return document.createTextNode(node.nodeValue ?? "");
+      return document.createTextNode((node.nodeValue ?? "").replace(/\u200b/g, ""));
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return null;
     const el = node as HTMLElement;
@@ -567,9 +615,13 @@ export const sanitizeInlineHtml = (html: string): string => {
       return link;
     }
     if (tag === "CODE") {
+      const text = (el.textContent ?? "").replace(/[\u200b\ufeff]/g, "");
+      // An empty inline code is a transient editing placeholder, never saved
+      // content or a persistent empty capsule.
+      if (!text) return null;
       const code = document.createElement("code");
       code.className = "inline-code";
-      code.textContent = el.textContent ?? "";
+      code.textContent = text;
       return code;
     }
     if (tag === "SPAN" && el.classList.contains(SECRET_FIELD_CLASS)) {
@@ -594,51 +646,103 @@ export const sanitizeInlineHtml = (html: string): string => {
       field.append(mark, text);
       return field;
     }
+
     const fragment = document.createDocumentFragment();
     for (const child of Array.from(el.childNodes)) {
       const cleaned = clean(child);
       if (cleaned) fragment.appendChild(cleaned);
     }
-    if (tag === "STRONG" || tag === "B") {
-      const out = document.createElement("strong");
+
+    if (tag === "SPAN" && el.classList.contains("rt-seed")) {
+      if (!meaningfulInlineFragment(fragment)) return null;
+      const seedLineHeight = safeInlineLineHeightValue(
+        el.getAttribute("data-rt-lh") || el.style.lineHeight,
+      );
+      if (!seedLineHeight) return fragment;
+      const lineHeight = document.createElement("span");
+      lineHeight.className = "rt-lh";
+      lineHeight.style.lineHeight = seedLineHeight;
+      lineHeight.appendChild(fragment);
+      return lineHeight;
+    }
+
+    const semantic = SAFE_INLINE_TEXT_TAGS[tag];
+    if (semantic) {
+      if (!meaningfulInlineFragment(fragment)) return null;
+      const out = document.createElement(semantic);
       out.appendChild(fragment);
       return out;
     }
-    if (tag === "EM" || tag === "I") {
-      const out = document.createElement("em");
-      out.appendChild(fragment);
-      return out;
-    }
-    if (tag === "S" || tag === "STRIKE" || tag === "DEL") {
-      const out = document.createElement("s");
-      out.appendChild(fragment);
-      return out;
-    }
+
     if (tag === "DIV" || tag === "P") {
       const wrap = document.createDocumentFragment();
       wrap.appendChild(document.createElement("br"));
       wrap.appendChild(fragment);
       return wrap;
     }
+
     if (tag === "SPAN") {
-      const style = (el.getAttribute("style") || "").toLowerCase();
-      const weight = el.style.fontWeight || "";
-      const isBold =
-        style.includes("font-weight:bold") ||
-        style.includes("font-weight: bold") ||
-        Number(weight) >= 600;
-      const isItalic =
-        style.includes("font-style:italic") ||
-        style.includes("font-style: italic") ||
-        el.style.fontStyle === "italic";
-      if (isBold || isItalic) {
-        const out = document.createElement(isBold ? "strong" : "em");
-        out.appendChild(fragment);
-        return out;
+      if (!meaningfulInlineFragment(fragment)) return null;
+      const color = safeInlineColorValue(el.style.color);
+      const backgroundColor = safeInlineColorValue(el.style.backgroundColor);
+      const lineHeight = safeInlineLineHeightValue(el.style.lineHeight);
+      let result: Node = fragment;
+      if (color || backgroundColor || lineHeight) {
+        const span = document.createElement("span");
+        const classes: string[] = [];
+        if (lineHeight) {
+          classes.push("rt-lh");
+          span.style.lineHeight = lineHeight;
+        }
+        if (el.classList.contains("rt-auto-color")) classes.push("rt-auto-color");
+        if (classes.length) span.className = classes.join(" ");
+        if (color) span.style.color = color;
+        if (backgroundColor) span.style.backgroundColor = backgroundColor;
+        span.appendChild(result);
+        result = span;
       }
+
+      // Keep legacy execCommand-style spans meaningful without retaining their
+      // arbitrary inline style attribute.
+      const rawStyle = (el.getAttribute("style") || "").toLowerCase();
+      const weight = String(el.style.fontWeight || "").trim().toLowerCase();
+      const isBold =
+        weight === "bold" ||
+        Number(weight) >= 600 ||
+        rawStyle.includes("font-weight:bold") ||
+        rawStyle.includes("font-weight: bold");
+      const isItalic =
+        el.style.fontStyle === "italic" ||
+        rawStyle.includes("font-style: italic") ||
+        rawStyle.includes("font-style:italic");
+      const decoration = `${el.style.textDecorationLine || ""} ${el.style.textDecoration || ""} ${rawStyle}`;
+      if (isItalic || isBold || /line-through/.test(decoration) || /underline/.test(decoration)) {
+        if (isItalic) {
+          const wrap = document.createElement("em");
+          wrap.appendChild(result);
+          result = wrap;
+        }
+        if (isBold) {
+          const wrap = document.createElement("strong");
+          wrap.appendChild(result);
+          result = wrap;
+        }
+        if (/line-through/.test(decoration)) {
+          const wrap = document.createElement("s");
+          wrap.appendChild(result);
+          result = wrap;
+        }
+        if (/underline/.test(decoration)) {
+          const wrap = document.createElement("u");
+          wrap.appendChild(result);
+          result = wrap;
+        }
+      }
+      return result;
     }
     return fragment;
   };
+
   const output = document.createElement("div");
   for (const child of Array.from(template.content.childNodes)) {
     const cleaned = clean(child);

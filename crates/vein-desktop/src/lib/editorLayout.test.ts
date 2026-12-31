@@ -13,26 +13,35 @@ import {
   toolbarRequiredWidth,
 } from "./editorLayout.ts";
 
-const pickerWidths = { blockPicker: 79, headingPicker: 79 };
+const pickerWidths = {
+  blockPicker: 83,
+  textStyle: 44,
+  textColor: 42,
+  bgColor: 42,
+  listStyle: 40,
+  indent: 42,
+  lineHeight: 42,
+};
 
 test("overflow moves trailing tools first and clamps invalid counts", () => {
   assert.deepEqual([...overflowedToolbarTools(0)], []);
-  assert.deepEqual([...overflowedToolbarTools(1)], ["insertDivider"]);
+  assert.deepEqual([...overflowedToolbarTools(1)], ["insertSecret"]);
   assert.deepEqual(
     [...overflowedToolbarTools(2)].sort(),
-    ["insertDivider", "insertTable"].sort(),
+    ["insertDivider", "insertSecret"].sort(),
   );
   assert.deepEqual(
     [...overflowedToolbarTools(4)].sort(),
-    ["insertDivider", "insertSecret", "insertTable", "ol"].sort(),
+    ["insertDivider", "insertSecret", "insertTable", "link"].sort(),
   );
-  assert.equal(overflowedToolbarTools(14).size, 14);
-  assert.equal(overflowedToolbarTools(99).size, 14);
+  assert.deepEqual([...overflowedToolbarTools(5)].sort(), ["insertDivider", "insertSecret", "insertTable", "link", "lineHeight"].sort());
+  assert.equal(overflowedToolbarTools(18).size, 18);
+  assert.equal(overflowedToolbarTools(99).size, 18);
   assert.deepEqual([...overflowedToolbarTools(-3)], []);
   assert.deepEqual([...overflowedToolbarTools(Number.NaN)], []);
 });
 
-test("toolbar natural widths cover full, compact and worst-label layouts", () => {
+test("toolbar natural widths cover the five movable groups and the fixed block picker", () => {
   assert.deepEqual(DEFAULT_TOOLBAR_METRICS, {
     toolWidth: 32,
     groupGap: 2,
@@ -41,61 +50,76 @@ test("toolbar natural widths cover full, compact and worst-label layouts", () =>
     overflowTriggerWidth: 32,
     overflowTriggerMargin: 2,
   });
-  assert.equal(toolbarRequiredWidth(0, pickerWidths), 698);
-  assert.equal(toolbarRequiredWidth(4, pickerWidths), 596);
-  assert.equal(toolbarRequiredWidth(13, pickerWidths), 276);
-  assert.equal(toolbarRequiredWidth(14, pickerWidths), 236);
-  // Moving just the divider adds the overflow trigger exactly in exchange.
-  assert.equal(toolbarRequiredWidth(1, pickerWidths), 698);
-  assert.equal(toolbarRequiredWidth(2, pickerWidths), 664);
-  assert.equal(toolbarRequiredWidth(3, pickerWidths), 630);
-  assert.ok(toolbarRequiredWidth(14, { blockPicker: 103, headingPicker: 79 }) <= EDITOR_TOOLBAR_MIN_WIDTH);
+  assert.equal(toolbarRequiredWidth(0, pickerWidths), 789);
+  assert.equal(toolbarRequiredWidth(1, pickerWidths), 789, "the first moved icon is replaced by the trigger with no net width change");
+  assert.equal(toolbarRequiredWidth(2, pickerWidths), 755);
+  assert.equal(toolbarRequiredWidth(4, pickerWidths), 681);
+  assert.equal(toolbarRequiredWidth(9, pickerWidths), 467);
+  assert.equal(toolbarRequiredWidth(15, pickerWidths), 229);
+  assert.equal(toolbarRequiredWidth(18, pickerWidths), 121);
+  // All groups can overflow while the fixed block picker and the trigger remain.
+  assert.ok(toolbarRequiredWidth(18, { ...pickerWidths, blockPicker: 103 }) <= EDITOR_TOOLBAR_MIN_WIDTH);
 });
 
-test("overflow uses the measured 32px buttons so the trigger never overlaps the mode switch", () => {
-  // Regression: the previous 28px estimate reported count 0 at 642px while
-  // the real toolbar needs 698px and the overflow trigger would sit beneath
-  // the trailing edit/read actions.
+test("overflow uses measured 32px buttons so the trigger never overlaps the mode switch", () => {
+  // Moving one icon is absorbed by the overflow trigger; the next move makes
+  // the insert group disappear along with another icon.
+  assert.equal(chooseToolbarOverflow(790, pickerWidths).overflowCount, 0);
+  assert.equal(chooseToolbarOverflow(789, pickerWidths).overflowCount, 0);
+  assert.equal(chooseToolbarOverflow(788, pickerWidths).overflowCount, 2);
+  assert.equal(chooseToolbarOverflow(755, pickerWidths).overflowCount, 2);
+  assert.equal(chooseToolbarOverflow(754, pickerWidths).overflowCount, 3);
+  assert.equal(chooseToolbarOverflow(721, pickerWidths).overflowCount, 3);
+  assert.equal(chooseToolbarOverflow(720, pickerWidths).overflowCount, 4);
+  assert.equal(chooseToolbarOverflow(681, pickerWidths).overflowCount, 4);
+  assert.equal(chooseToolbarOverflow(680, pickerWidths).overflowCount, 5);
+  assert.equal(chooseToolbarOverflow(637, pickerWidths).overflowCount, 5);
+  assert.equal(chooseToolbarOverflow(636, pickerWidths).overflowCount, 6);
+  assert.equal(chooseToolbarOverflow(593, pickerWidths).overflowCount, 6);
+  assert.equal(chooseToolbarOverflow(592, pickerWidths).overflowCount, 7);
+  assert.equal(chooseToolbarOverflow(551, pickerWidths).overflowCount, 7);
+  assert.equal(chooseToolbarOverflow(550, pickerWidths).overflowCount, 8);
+  assert.equal(chooseToolbarOverflow(511, pickerWidths).overflowCount, 8);
+  assert.equal(chooseToolbarOverflow(510, pickerWidths).overflowCount, 9);
+  assert.equal(chooseToolbarOverflow(467, pickerWidths).overflowCount, 9);
+  assert.equal(chooseToolbarOverflow(466, pickerWidths).overflowCount, 10);
+  assert.equal(chooseToolbarOverflow(423, pickerWidths).overflowCount, 10);
+  assert.equal(chooseToolbarOverflow(422, pickerWidths).overflowCount, 11);
+  assert.equal(chooseToolbarOverflow(371, pickerWidths).overflowCount, 11);
+  assert.equal(chooseToolbarOverflow(370, pickerWidths).overflowCount, 12);
+  assert.equal(chooseToolbarOverflow(337, pickerWidths).overflowCount, 12);
+  assert.equal(chooseToolbarOverflow(336, pickerWidths).overflowCount, 13);
+  assert.equal(chooseToolbarOverflow(303, pickerWidths).overflowCount, 13);
+  assert.equal(chooseToolbarOverflow(302, pickerWidths).overflowCount, 14);
+  assert.equal(chooseToolbarOverflow(269, pickerWidths).overflowCount, 14);
+  assert.equal(chooseToolbarOverflow(268, pickerWidths).overflowCount, 15);
+  assert.equal(chooseToolbarOverflow(229, pickerWidths).overflowCount, 15);
+  assert.equal(chooseToolbarOverflow(228, pickerWidths).overflowCount, 16);
+  assert.equal(chooseToolbarOverflow(195, pickerWidths).overflowCount, 16);
+  assert.equal(chooseToolbarOverflow(194, pickerWidths).overflowCount, 17);
+  assert.equal(chooseToolbarOverflow(161, pickerWidths).overflowCount, 17);
+  assert.equal(chooseToolbarOverflow(160, pickerWidths).overflowCount, 18);
+  assert.equal(chooseToolbarOverflow(121, pickerWidths).overflowCount, 18);
+  assert.equal(chooseToolbarOverflow(0, pickerWidths).overflowCount, 18);
+
+  // A stale 28px-button estimate understates the real 32px requirement and
+  // would leave tools hidden under the trailing edit/read switch.
   const legacyMetrics = {
+    ...DEFAULT_TOOLBAR_METRICS,
     toolWidth: 28,
-    groupGap: 2,
-    separatorWidth: 8,
     paddingX: 8,
     overflowTriggerWidth: 28,
-    overflowTriggerMargin: 2,
   };
-  assert.equal(toolbarRequiredWidth(0, pickerWidths, legacyMetrics), 642);
-  assert.equal(chooseToolbarOverflow(642, pickerWidths, legacyMetrics).overflowCount, 0);
-  assert.equal(toolbarRequiredWidth(0, pickerWidths), 698);
-  assert.equal(chooseToolbarOverflow(642, pickerWidths).overflowCount, 3);
-
-  assert.equal(chooseToolbarOverflow(700, pickerWidths).overflowCount, 0);
-  assert.equal(chooseToolbarOverflow(698, pickerWidths).overflowCount, 0);
-  assert.equal(chooseToolbarOverflow(697, pickerWidths).overflowCount, 2);
-  assert.equal(chooseToolbarOverflow(670, pickerWidths).overflowCount, 2);
-  assert.equal(chooseToolbarOverflow(664, pickerWidths).overflowCount, 2);
-  assert.equal(chooseToolbarOverflow(663, pickerWidths).overflowCount, 3);
-  assert.equal(chooseToolbarOverflow(640, pickerWidths).overflowCount, 3);
-  assert.equal(chooseToolbarOverflow(612, pickerWidths).overflowCount, 4);
-  assert.equal(chooseToolbarOverflow(611, pickerWidths).overflowCount, 4);
-  assert.equal(chooseToolbarOverflow(596, pickerWidths).overflowCount, 4);
-  assert.equal(chooseToolbarOverflow(595, pickerWidths).overflowCount, 5);
-  assert.equal(chooseToolbarOverflow(582, pickerWidths).overflowCount, 5);
-  assert.equal(chooseToolbarOverflow(581, pickerWidths).overflowCount, 5);
-  assert.equal(chooseToolbarOverflow(562, pickerWidths).overflowCount, 5);
-  assert.equal(chooseToolbarOverflow(561, pickerWidths).overflowCount, 6);
-  assert.equal(chooseToolbarOverflow(552, pickerWidths).overflowCount, 6);
-  assert.equal(chooseToolbarOverflow(521, pickerWidths).overflowCount, 7);
-  assert.equal(chooseToolbarOverflow(260, pickerWidths).overflowCount, 14);
-  assert.equal(chooseToolbarOverflow(236, pickerWidths).overflowCount, 14);
-  assert.equal(chooseToolbarOverflow(232, pickerWidths).overflowCount, 14);
-  assert.equal(chooseToolbarOverflow(0, pickerWidths).overflowCount, 14);
+  const legacyWidth = toolbarRequiredWidth(0, pickerWidths, legacyMetrics);
+  assert.ok(legacyWidth < toolbarRequiredWidth(0, pickerWidths));
+  assert.equal(chooseToolbarOverflow(legacyWidth, pickerWidths, legacyMetrics).overflowCount, 0);
+  assert.ok(chooseToolbarOverflow(legacyWidth, pickerWidths).overflowCount > 0);
 });
 
 test("toolbar calculations accept runtime metrics from computed style", () => {
   const wide = { ...DEFAULT_TOOLBAR_METRICS, toolWidth: 40, paddingX: 10 };
-  assert.equal(toolbarRequiredWidth(0, pickerWidths, wide), 824);
-  assert.equal(toolbarRequiredWidth(14, pickerWidths, wide), 250);
+  assert.equal(toolbarRequiredWidth(0, pickerWidths, wide), 891);
+  assert.equal(toolbarRequiredWidth(18, pickerWidths, wide), 127);
   const spaced = {
     ...DEFAULT_TOOLBAR_METRICS,
     separatorWidth: 12,
@@ -103,13 +127,22 @@ test("toolbar calculations accept runtime metrics from computed style", () => {
     overflowTriggerWidth: 40,
     overflowTriggerMargin: 4,
   };
-  assert.equal(toolbarRequiredWidth(4, pickerWidths, spaced), 638);
-  assert.equal(toolbarRequiredWidth(14, pickerWidths, spaced), 250);
+  assert.equal(toolbarRequiredWidth(2, pickerWidths, spaced), 807);
+  assert.equal(toolbarRequiredWidth(18, pickerWidths, spaced), 131);
   // A smaller available width still picks the compact toolbar for these
   // measured values rather than falling back to fixed literals.
-  assert.equal(chooseToolbarOverflow(838, pickerWidths, wide).overflowCount, 0);
-  assert.equal(chooseToolbarOverflow(823, pickerWidths, wide).overflowCount, 1);
-  assert.equal(chooseToolbarOverflow(815, pickerWidths, wide).overflowCount, 2);
+  assert.equal(chooseToolbarOverflow(891, pickerWidths, wide).overflowCount, 0);
+  assert.equal(chooseToolbarOverflow(890, pickerWidths, wide).overflowCount, 1);
+  assert.equal(chooseToolbarOverflow(883, pickerWidths, wide).overflowCount, 1);
+  assert.equal(chooseToolbarOverflow(882, pickerWidths, wide).overflowCount, 2);
+  assert.equal(chooseToolbarOverflow(841, pickerWidths, wide).overflowCount, 2);
+  assert.equal(chooseToolbarOverflow(840, pickerWidths, wide).overflowCount, 3);
+  assert.equal(chooseToolbarOverflow(837, pickerWidths, wide).overflowCount, 3);
+  assert.equal(chooseToolbarOverflow(835, pickerWidths, spaced).overflowCount, 0);
+  assert.equal(chooseToolbarOverflow(834, pickerWidths, spaced).overflowCount, 2);
+  assert.equal(chooseToolbarOverflow(806, pickerWidths, spaced).overflowCount, 3);
+  assert.equal(chooseToolbarOverflow(681, pickerWidths, spaced).overflowCount, 5);
+  assert.equal(chooseToolbarOverflow(131, pickerWidths, spaced).overflowCount, 18);
 });
 
 test("rail budget uses final gutters and the compact/regular header measurements", () => {

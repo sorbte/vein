@@ -16,8 +16,8 @@
 | 层次 | 范围与关键场景 | 入口 |
 |---|---|---|
 | Rust 单元与集成 | 领域模型、frontmatter `schema` 版本与非法/未来版本拒写、存储/锁/租约/乐观并发与幂等、索引/增量待处理队列/崩溃恢复、搜索过滤与遮罩、加密秘密/密钥库/恢复备份、CLI 命令与 stdio MCP、MCP 协议/权限/HTTP/TLS、运行时导出/巡检/监听/HTTP 宿主、桌面后端与保存信任语义 | `cargo test --workspace --all-targets --locked -- --test-threads=1` |
-| 前端纯逻辑 | 图谱、布局、笔记样式、权限映射、写权限、反向链接、链接编辑、加密字段 Markdown、待清理队列、桌面按需正文状态等 16 个 `.test.ts` | [DEVELOPMENT.md §前端纯逻辑测试](DEVELOPMENT.md#前端纯逻辑测试) |
-| 前端真实浏览器交互 | Chrome 无头 + DevTools 协议下的块编辑/阅读、链接与 IME、加密字段显示/复制/移除/导出、书库/弹窗/设置/权限、启动页、通知、更新与按需正文加载后的界面状态 | `pnpm build && pnpm test:ui`（`crates/vein-desktop`） |
+| 前端纯逻辑 | 图谱、布局、笔记样式、权限映射、写权限、反向链接、链接编辑、加密字段 Markdown、富文本行内净化与往返、块级呈现记忆、待清理队列、桌面按需正文状态等 18 个 `.test.ts` | [DEVELOPMENT.md §前端纯逻辑测试](DEVELOPMENT.md#前端纯逻辑测试) |
+| 前端真实浏览器交互 | Chrome 无头 + DevTools 协议下的块编辑/阅读、富文本工具栏/取色器/列表/行高、行内代码与胶囊点击边界、链接与 IME、加密字段显示/复制/移除/导出、书库/弹窗/设置/权限、启动页、通知、更新与按需正文加载后的界面状态 | `pnpm build && pnpm test:ui`（`crates/vein-desktop`） |
 | 桌面后端数据流 | bootstrap 只返回元数据、打开时读取正文与 revision、保存前正文保护、链接/图谱按需获取、1k/10k 启动基准、跨进程/版本冲突 | `cargo test -p vein-desktop --all-targets --locked -- --test-threads=1`；`cargo run --release -p vein-desktop --example bootstrap_bench -- 1000 10000` |
 
 ### 2.2 能力矩阵与安全模拟

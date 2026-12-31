@@ -11,6 +11,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type UIEvent as ReactUIEvent,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -180,6 +181,22 @@ import {
   sliceHtmlBetween,
   type DragRect,
 } from "../editor/selection";
+import { getRichText } from "../editor/rich-text";
+import {
+  BackgroundColorGlyph,
+  IndentGlyph,
+  LineHeightGlyph,
+  TextColorGlyph,
+  TextStyleGlyph,
+  UnderlineGlyph,
+} from "./editor/RichTextGlyphs";
+import {
+  RICH_BACKGROUND_COLORS,
+  RICH_LINE_HEIGHTS,
+  RICH_LIST_CARDS,
+  RICH_TEXT_COLORS,
+  richColorIsLight,
+} from "./editor/richTextData";
 import "../styles/editor.css";
 
 export type { BlockTransform } from "../editor/blocks";
@@ -455,9 +472,55 @@ interface CodeOptionsState {
 interface InlineFormatState {
   bold: boolean;
   italic: boolean;
+  underline: boolean;
   strike: boolean;
   code: boolean;
 }
+
+type RichListStyle = "classic" | "chinese" | "outline";
+type RichMenuKind = "textStyle" | "textColor" | "bgColor" | "listStyle" | "indent" | "lineHeight";
+
+interface RichToolState {
+  inlineActive: boolean;
+  hasContext: boolean;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  sup: boolean;
+  sub: boolean;
+  color: string | null;
+  background: string | null;
+  inlineCode: boolean;
+  ordered: boolean;
+  unordered: boolean;
+  listStyle: RichListStyle;
+  indentCurrent: number;
+  indentMax: number;
+  lineHeight: number | null;
+  canStyleBlock: boolean;
+}
+
+const NO_RICH_TOOL_STATE: RichToolState = {
+  inlineActive: false,
+  hasContext: false,
+  bold: false,
+  italic: false,
+  underline: false,
+  strike: false,
+  sup: false,
+  sub: false,
+  color: null,
+  background: null,
+  inlineCode: false,
+  ordered: false,
+  unordered: false,
+  listStyle: "classic",
+  indentCurrent: 0,
+  indentMax: 4,
+  lineHeight: null,
+  canStyleBlock: false,
+};
 
 interface SoftEnterChain {
   blockId: string;
@@ -480,7 +543,7 @@ interface SelectionMenuState {
   pressed: InlineFormatState;
 }
 
-const NO_FORMAT: InlineFormatState = { bold: false, italic: false, strike: false, code: false };
+const NO_FORMAT: InlineFormatState = { bold: false, italic: false, underline: false, strike: false, code: false };
 const INLINE_EDITABLE_SELECTOR = ".block-p, .doc-lede, .block-quote, .block-callout, .task-text, .block-list-item";
 const SLASH_EDITABLE_SELECTOR = ".block-p, .doc-lede, .block-quote, .block-callout";
 const WIKI_EDITABLE_SELECTOR = ".block-p, .doc-lede, .block-quote, .block-callout, .block-list-item, .task-text";
@@ -1099,7 +1162,6 @@ export function PaperEditor({
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const [blockMenuOpen, setBlockMenuOpen] = useState(false);
   const [blockHeadingSubmenuOpen, setBlockHeadingSubmenuOpen] = useState(false);
-  const [headingMenuOpen, setHeadingMenuOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [linkInsert, setLinkInsert] = useState<PendingLinkInsertState | null>(null);
   const [inlineEditableActive, setInlineEditableActive] = useState(false);
@@ -1123,15 +1185,62 @@ export function PaperEditor({
   const [context, setContext] = useState<ContextMenuState | null>(null);
   const [selectionMenu, setSelectionMenu] = useState<SelectionMenuState | null>(null);
   const [inlinePressed, setInlinePressed] = useState<InlineFormatState>(NO_FORMAT);
+  const [richTools, setRichTools] = useState<RichToolState>(NO_RICH_TOOL_STATE);
+  const [richMenu, setRichMenu] = useState<{
+    kind: RichMenuKind;
+    anchor: HTMLElement;
+  } | null>(null);
   const [dragging, setDragging] = useState<{ blockId: string; left: number; top: number; width: number } | null>(null);
   const [dragRects, setDragRects] = useState<DragRect[]>([]);
   const [customSelection, setCustomSelection] = useState(false);
+  const [, setRichRevision] = useState(0);
+
+  const rich = getRichText();
+  const rtStateRef = useRef<{ mode: string; editorSelection: { editable: HTMLElement; range: Range } | null }>({
+    mode,
+    editorSelection: null,
+  });
+  rtStateRef.current.mode = mode;
+  const rtOpsRef = useRef<Record<string, (...args: any[]) => any>>({});
+  const rtCoreRef = useRef<Record<string, unknown> | null>(null);
+  const richSelectionRef = useRef<{ editable: HTMLElement; range: Range } | null>(null);
+
+  if (!rtCoreRef.current) {
+    const dom = {
+      get blocks(): HTMLElement | null {
+        return blocksRef.current;
+      },
+      get sheet(): HTMLElement | null {
+        return document.getElementById("sheet");
+      },
+      get editorToolbar(): HTMLElement | null {
+        return toolbarRef.current;
+      },
+    };
+    rtCoreRef.current = {
+      state: rtStateRef.current,
+      dom,
+      activeNote: () => rtOpsRef.current.activeNote?.(),
+      blockUnitFor: (blockId: string) => rtOpsRef.current.blockUnitFor?.(blockId) ?? null,
+      syncFromDOM: (...args: unknown[]) => rtOpsRef.current.syncFromDOM?.(...args),
+      settleInlineEdit: (...args: unknown[]) => rtOpsRef.current.settleInlineEdit?.(...args),
+      settleBlockStructure: (...args: unknown[]) => rtOpsRef.current.settleBlockStructure?.(...args),
+      updateDirtyUI: () => rtOpsRef.current.updateDirtyUI?.(),
+      updateEditorToolbar: () => rtOpsRef.current.updateEditorToolbar?.(),
+      changeBlockType: (...args: unknown[]) => rtOpsRef.current.changeBlockType?.(...args),
+      focusBlockById: (...args: unknown[]) => rtOpsRef.current.focusBlockById?.(...args),
+      focusListItemById: (...args: unknown[]) => rtOpsRef.current.focusListItemById?.(...args),
+      rememberEditorSelection: () => rtOpsRef.current.rememberEditorSelection?.(),
+      restoreSavedEditorSelection: () => rtOpsRef.current.restoreSavedEditorSelection?.(),
+      showToast: (message: string) => rtOpsRef.current.showToast?.(message),
+    };
+  }
 
   const toolbarRef = useRef<HTMLDivElement>(null);
   const overflowBtnRef = useRef<HTMLButtonElement>(null);
+  const toolbarPickerWidthsRef = useRef<Record<string, number>>({});
   const repositionOverflowMenuRef = useRef<(sync?: boolean) => void>(() => {});
   const blockPickerRef = useRef<HTMLButtonElement>(null);
-  const headingPickerRef = useRef<HTMLButtonElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const blocksRef = useRef<HTMLDivElement>(null);
   const linkInsertRef = useRef<PendingLinkInsertState | null>(null);
@@ -1155,7 +1264,7 @@ export function PaperEditor({
   const secretReadOverFieldRef = useRef(false);
   const secretReadOverPreviewRef = useRef(false);
   const secretReadSeqRef = useRef(0);
-  const headingMenuRef = useRef<HTMLDivElement>(null);
+  const richMenuRef = useRef<HTMLDivElement>(null);
   const blockHeadingSubmenuRef = useRef<HTMLDivElement>(null);
   const blockHeadingParentRef = useRef<HTMLButtonElement>(null);
   const blockHeadingCloseTimer = useRef<number | null>(null);
@@ -1910,13 +2019,14 @@ export function PaperEditor({
   function closeToolbarPopovers(): void {
     setBlockMenuOpen(false);
     closeBlockHeadingSubmenuNow();
-    setHeadingMenuOpen(false);
     setOverflowOpen(false);
     setTableSizePicker(null);
     setMoreOpen(false);
     closeLinkPopover(false);
     closeSecretInsertPopover(false);
     closeEditSecretForm(false);
+    rich.colorPicker?.close?.();
+    setRichMenu(null);
   }
 
   function closeSlashMenu(): void {
@@ -1988,6 +2098,229 @@ export function PaperEditor({
     focusTargetFor(target);
     scheduleEditorCaretReveal();
   }, [epoch]);
+
+  /* ───────────────────────── Approved rich-text controller bridge ───────────────────────── */
+
+  function rtSyncFromDom(): void {
+    const snapshot = collectSnapshot();
+    const previous = noteRef.current;
+    const oldById = new Map(previous.blocks.map((block) => [block.id, block] as const));
+    const nextBlocks = snapshot.blocks.map((fresh) => {
+      const old = oldById.get(fresh.id);
+      if (!old || old.type !== fresh.type) return fresh;
+      if (fresh.type === "list" && old.type === "list") {
+        const oldItems = listItemsOf(old as any);
+        const freshItems = listItemsOf(fresh as any);
+        if (oldItems.length === freshItems.length) {
+          freshItems.forEach((item, index) => Object.assign(oldItems[index], item));
+          Object.assign(old, fresh, { items: oldItems });
+          return old;
+        }
+      }
+      Object.assign(old, fresh);
+      return old;
+    });
+    const changed = JSON.stringify(previous.blocks) !== JSON.stringify(nextBlocks);
+    noteRef.current = { ...previous, title: snapshot.title, blocks: nextBlocks };
+    if (changed) onReplaceBlocks(cloneBlocks(nextBlocks));
+  }
+
+  function rtSettleInlineEdit(): void {
+    rtSyncFromDom();
+    recordEdit();
+    setRichRevision((value) => value + 1);
+  }
+
+  function rtSettleBlockStructure(): void {
+    rtSyncFromDom();
+    onReplaceBlocks(cloneBlocks(noteRef.current.blocks));
+    setEpoch((value) => value + 1);
+    setRichRevision((value) => value + 1);
+  }
+
+  function rtChangeBlockType(
+    blockId: string,
+    target: string,
+    options: { focus?: boolean } = {},
+  ): boolean {
+    if (mode !== "edit") return false;
+    const base = prepareStructural();
+    const index = base.blocks.findIndex((block) => block.id === blockId);
+    if (index < 0) return false;
+    const converted = convertBlock(base.blocks[index], target as BlockTransform, false);
+    if (converted === base.blocks[index]) return false;
+    const next = base.blocks.map((block, at) => (at === index ? converted : block));
+    let focus: FocusTarget | undefined;
+    if (converted.type === "hr") focus = focusAroundInsertedDivider(next, index);
+    else if (converted.type === "table") {
+      focus = { blockId: converted.id, cell: { row: 0, col: 0 }, position: "start" };
+    } else if (options.focus !== false) focus = { blockId: converted.id, position: "end" };
+    commitBlocks(base, next, focus);
+    noteRef.current = { ...noteRef.current, title: base.title, blocks: cloneBlocks(next) };
+    return true;
+  }
+
+  function rtFocusRequest(blockId: string, editableId?: string, position: "start" | "end" = "end"): boolean {
+    pendingFocusRef.current = { blockId, editableId, position };
+    setEpoch((value) => value + 1);
+    return true;
+  }
+
+  function rtRememberSelection(): void {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    const editable = elementForNode(range.commonAncestorContainer)?.closest<HTMLElement>(
+      '#blocks [contenteditable="true"]',
+    );
+    if (!editable) return;
+    rtStateRef.current.editorSelection = { editable, range: range.cloneRange() };
+    richSelectionRef.current = { editable, range: range.cloneRange() };
+  }
+
+  /** Reapply the selection captured when the rich-text popover opened. */
+  function rtRestoreRichSelection(): boolean {
+    const saved = richSelectionRef.current;
+    if (!saved?.editable?.isConnected || !saved.range?.commonAncestorContainer?.isConnected) return false;
+    try {
+      saved.editable.focus({ preventScroll: true });
+      const selection = window.getSelection();
+      if (!selection) return false;
+      selection.removeAllRanges();
+      selection.addRange(saved.range.cloneRange());
+      rtStateRef.current.editorSelection = { editable: saved.editable, range: saved.range.cloneRange() };
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function rtRestoreSelection(): boolean {
+    const saved = rtStateRef.current.editorSelection;
+    if (!saved?.editable?.isConnected || !saved.range) return false;
+    const selection = window.getSelection();
+    if (!selection) return false;
+    try {
+      saved.editable.focus({ preventScroll: true });
+      selection.removeAllRanges();
+      selection.addRange(saved.range.cloneRange());
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  useLayoutEffect(() => {
+    rtOpsRef.current = {
+      activeNote: () => noteRef.current,
+      blockUnitFor: (blockId: string) => unitFor(blockId),
+      syncFromDOM: rtSyncFromDom,
+      settleInlineEdit: rtSettleInlineEdit,
+      settleBlockStructure: rtSettleBlockStructure,
+      updateDirtyUI: () => {},
+      updateEditorToolbar: () => {
+        setRichRevision((value) => value + 1);
+        window.setTimeout(() => updateInlineStateFromSelection(), 0);
+      },
+      changeBlockType: rtChangeBlockType,
+      focusBlockById: (blockId: string, options?: { position?: "start" | "end" }) =>
+        rtFocusRequest(blockId, undefined, options?.position ?? "end"),
+      focusListItemById: (blockId: string, itemId: string, position: "start" | "end" = "end") =>
+        rtFocusRequest(blockId, itemId, position),
+      rememberEditorSelection: rtRememberSelection,
+      restoreSavedEditorSelection: rtRestoreSelection,
+      showToast: (message: string) => onToast?.(message),
+      activeNoteId: () => noteRef.current.id,
+    };
+    if (rich && rtCoreRef.current) {
+      rich.attachCore(rtCoreRef.current);
+      rich.colorPicker?.mount?.();
+    }
+  });
+
+  useEffect(() => {
+    if (!rich) return;
+    if (mode === "read") {
+      rich.colorPicker?.close?.();
+      rich.resetPending?.();
+      rich.cleanupTransientForRead?.();
+      rich.clearInlineEditAnchors?.(blocksRef.current);
+      setRichMenu(null);
+    } else {
+      rich.syncInlineEditAnchors?.(blocksRef.current);
+    }
+    setRichRevision((value) => value + 1);
+    // The bridge is a stable singleton; only the mode/epoch decision matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, epoch, note.id]);
+
+  useEffect(
+    () => () => {
+      if (!rich) return;
+      rich.colorPicker?.close?.();
+      rich.resetPending?.();
+      if (rich.core === rtCoreRef.current) rich.core = null;
+    },
+    [rich],
+  );
+
+  useLayoutEffect(() => {
+    if (!richMenu) return;
+    const node = richMenuRef.current;
+    const anchor = richMenu.anchor;
+    if (!node || !anchor?.isConnected) {
+      setRichMenu(null);
+      return;
+    }
+    const rect = anchor.getBoundingClientRect();
+    const width = node.offsetWidth || 240;
+    const height = node.offsetHeight || 220;
+    let left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
+    let top = rect.bottom + 6;
+    if (top + height > window.innerHeight - 8) top = rect.top - height - 6;
+    left = Math.round(left);
+    top = Math.round(Math.min(Math.max(8, top), Math.max(8, window.innerHeight - height - 8)));
+    node.style.left = `${left}px`;
+    node.style.top = `${top}px`;
+  }, [richMenu, richTools, mode]);
+
+  useEffect(() => {
+    if (!richMenu) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(".rt-popover") || target?.closest(".rt-picker")) return;
+      closeRichMenu();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      const anchor = richMenu?.anchor ?? null;
+      closeRichMenu();
+      // Escape should leave keyboard focus usable. Return to the captured
+      // editor selection; only fall back to the trigger when it cannot be
+      // restored (for example the note was re-rendered while the menu was open).
+      if (!rtRestoreRichSelection()) anchor?.focus?.();
+    };
+    const onResize = () => closeRichMenu();
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest(".rt-popover")) return;
+      closeRichMenu();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+    // Closing helpers only use stable state setters and the rich-text singleton.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [richMenu]);
 
   useEffect(() => {
     if (activeBlockId && note.blocks.some((block) => block.id === activeBlockId)) return;
@@ -2795,7 +3128,76 @@ export function PaperEditor({
 
   /* ───────────────────────── Inline formatting ───────────────────────── */
 
+  function readRichToolState(): RichToolState {
+    if (mode !== "edit" || !rich?.core) return NO_RICH_TOOL_STATE;
+    const context = rich.context?.();
+    if (!context) return NO_RICH_TOOL_STATE;
+    const inlineActive = Boolean(rich.isInlineEditable?.(context.editable));
+    const effective = inlineActive ? rich.effectiveMarks?.(context) : null;
+    const marks = effective?.marks ?? rich.DEFAULT_MARKS ?? {};
+    const block = context.block;
+    const canStyleBlock = Boolean(rich.canStyleBlock?.(block));
+    const editable = context.editable as HTMLElement;
+    const range = context.range as Range;
+    const atNode = (node: Node): Element | null =>
+      node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+    const startCode = atNode(range.startContainer)?.closest("code.inline-code") ?? null;
+    const endCode = atNode(range.endContainer)?.closest("code.inline-code") ?? null;
+    const inlineCode = Boolean(
+      startCode &&
+        startCode === endCode &&
+        (!range.collapsed || startCode.contains(range.startContainer)) &&
+        editable.contains(startCode),
+    );
+    let ordered = false;
+    let unordered = false;
+    let listStyle: RichListStyle = "classic";
+    let indentCurrent = 0;
+    let indentMax = 4;
+    if (canStyleBlock) {
+      if (block.type === "list") {
+        ordered = Boolean(block.ordered);
+        unordered = !ordered;
+        listStyle = (rich.normalizeListStyle?.(block) as RichListStyle) ?? "classic";
+        const itemId = editable.dataset.listId;
+        const item = (block.items || []).find((entry: { id?: string }) => entry.id === itemId);
+        indentCurrent = Math.max(0, Math.min(3, Number((item as { depth?: number } | undefined)?.depth) || 0));
+        indentMax = 3;
+      } else {
+        indentCurrent = Math.max(0, Math.min(4, Number((block as { indent?: number }).indent) || 0));
+      }
+    }
+    return {
+      inlineActive,
+      hasContext: true,
+      bold: Boolean(marks.bold),
+      italic: Boolean(marks.italic),
+      underline: Boolean(marks.underline),
+      strike: Boolean(marks.strike),
+      sup: Boolean(marks.sup),
+      sub: Boolean(marks.sub),
+      color: marks.color || null,
+      background: marks.background || null,
+      inlineCode,
+      ordered,
+      unordered,
+      listStyle,
+      indentCurrent,
+      indentMax,
+      lineHeight: (rich.currentLineHeight?.(context) as number | null) ?? null,
+      canStyleBlock,
+    };
+  }
+
+  function updateRichToolsFromSelection(): void {
+    const next = readRichToolState();
+    setRichTools((previous) =>
+      JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
+    );
+  }
+
   function updateInlineStateFromSelection(): void {
+    updateRichToolsFromSelection();
     if (mode !== "edit") {
       setInlineEditableActive(false);
       setInlinePressed((previous) => (previous === NO_FORMAT ? previous : NO_FORMAT));
@@ -2844,6 +3246,7 @@ export function PaperEditor({
       pressed = {
         bold: safeCommandState("bold"),
         italic: safeCommandState("italic"),
+        underline: safeCommandState("underline"),
         strike: safeCommandState("strikeThrough"),
         code: Boolean(startCode && startCode === endCode),
       };
@@ -2851,6 +3254,7 @@ export function PaperEditor({
     setInlinePressed((previous) =>
       previous.bold === pressed.bold &&
       previous.italic === pressed.italic &&
+      previous.underline === pressed.underline &&
       previous.strike === pressed.strike &&
       previous.code === pressed.code
         ? previous
@@ -2892,6 +3296,12 @@ export function PaperEditor({
 
   function runInline(format: InlineFormat | "clear"): void {
     if (mode !== "edit") return;
+    if (rich?.core) {
+      if (format === "clear") rich.clearInlineFormatting?.();
+      else if (format === "code") rich.toggleInlineCode?.();
+      else rich.toggleInlineFormat?.(format);
+      return;
+    }
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) {
       onToast("先把光标放进可编辑的正文内容中");
@@ -5813,7 +6223,6 @@ export function PaperEditor({
         setBlockMenuOpen(false);
         closeBlockHeadingSubmenuNow();
       }
-      if (headingMenuOpen) setHeadingMenuOpen(false);
     };
     window.addEventListener("keydown", handleEscape);
     return () => window.removeEventListener("keydown", handleEscape);
@@ -5827,7 +6236,6 @@ export function PaperEditor({
         closeBlockHeadingSubmenuNow();
         setBlockMenuOpen(false);
       }
-      if (headingMenuOpen && !target.closest(".editor-heading-group")) setHeadingMenuOpen(false);
       if (overflowOpen && !target.closest(".editor-overflow-btn") && !target.closest("#toolbarMoreMenu")) {
         setOverflowOpen(false);
       }
@@ -5997,14 +6405,24 @@ export function PaperEditor({
     if (mode !== "edit") return;
     const toolbar = toolbarRef.current;
     const blockPicker = blockPickerRef.current;
-    const headingPicker = headingPickerRef.current;
-    if (!toolbar || !blockPicker || !headingPicker) return;
+    if (!toolbar || !blockPicker) return;
     const availableWidth = toolbar.clientWidth;
+    const pickerIds = ["textStyle", "textColor", "bgColor", "listStyle", "indent", "lineHeight"] as const;
+    for (const id of pickerIds) {
+      const trigger = toolbar.querySelector<HTMLElement>(`[data-tool-id="${id}"]`);
+      const measured = trigger?.getBoundingClientRect().width ?? 0;
+      if (measured > 0) toolbarPickerWidthsRef.current[id] = measured;
+    }
     const widths = {
       blockPicker: blockPicker.getBoundingClientRect().width,
-      headingPicker: headingPicker.getBoundingClientRect().width,
+      textStyle: toolbarPickerWidthsRef.current.textStyle,
+      textColor: toolbarPickerWidthsRef.current.textColor,
+      bgColor: toolbarPickerWidthsRef.current.bgColor,
+      listStyle: toolbarPickerWidthsRef.current.listStyle,
+      indent: toolbarPickerWidthsRef.current.indent,
+      lineHeight: toolbarPickerWidthsRef.current.lineHeight,
     };
-    if (availableWidth <= 0 || widths.blockPicker <= 0 || widths.headingPicker <= 0) return;
+    if (availableWidth <= 0 || widths.blockPicker <= 0) return;
     // Read the actual control metrics from the rendered toolbar instead of
     // estimating at 28px. Icon buttons are var(--control-height) (32px at
     // medium), so the old estimate let the overflow trigger drift under the
@@ -6297,6 +6715,10 @@ export function PaperEditor({
   const codeOptionsBlock = codeOptions && codeOptions.kind !== "table" && optionsBlock?.type === "code" ? optionsBlock : null;
   const tableOptionsBlock = codeOptions?.kind === "table" && optionsBlock?.type === "table" ? optionsBlock : null;
   const orderedListStarts = listDisplayStarts(note.blocks);
+  const richListMarkers = (rich.listMarkersForBlocks?.(note.blocks) ?? new Map()) as Map<
+    string,
+    { depth: number; label: string; width: number }[]
+  >;
 
   const blockHandlers: BlockHandlers = {
     onActivateBlock: (blockId) => {
@@ -6462,8 +6884,292 @@ export function PaperEditor({
     if (focus) commitBlocks(base, next, focus);
   }
 
+  const richColorCss = (value: string | null): string => {
+    if (!value) return "";
+    return String(rich.colorToCss?.(value) ?? value).toLowerCase();
+  };
+
+  function closeRichMenu(): void {
+    rich.colorPicker?.close?.();
+    setRichMenu(null);
+  }
+
+  function finishRichMenu(): void {
+    const fromOverflow = Boolean(richMenu?.anchor?.closest?.("#toolbarMoreMenu"));
+    closeRichMenu();
+    if (fromOverflow) setOverflowOpen(false);
+  }
+
+  function toggleRichMenu(kind: RichMenuKind, anchor: HTMLElement): void {
+    if (richMenu?.kind === kind && richMenu.anchor === anchor) {
+      closeRichMenu();
+      return;
+    }
+    rtRememberSelection();
+    if (anchor.closest("#toolbarMoreMenu")) {
+      rich.colorPicker?.close?.();
+      setBlockMenuOpen(false);
+      closeBlockHeadingSubmenuNow();
+    } else {
+      closeToolbarPopovers();
+    }
+    setRichMenu({ kind, anchor });
+  }
+
+  function runRichFormat(kind: string): void {
+    finishRichMenu();
+    rtRestoreRichSelection();
+    if (kind === "inline-code") rich.toggleInlineCode?.();
+    else rich.toggleInlineFormat?.(kind);
+  }
+
+  function runRichColor(prop: "color" | "background", value: string | null): void {
+    finishRichMenu();
+    rtRestoreRichSelection();
+    rich.applyColor?.(prop, value);
+  }
+
+  function runRichListStyle(style: RichListStyle): void {
+    finishRichMenu();
+    rtRestoreRichSelection();
+    rich.setListStyle?.(style, { ordered: true });
+  }
+
+  function runRichIndent(delta: number): void {
+    finishRichMenu();
+    rtRestoreRichSelection();
+    rich.changeIndent?.(delta);
+  }
+
+  function runRichLineHeight(value: number | null): void {
+    finishRichMenu();
+    rtRestoreRichSelection();
+    rich.setLineHeight?.(value);
+  }
+
+  function renderRichMenu(): ReactNode {
+    if (!richMenu) return null;
+    const { kind } = richMenu;
+    let id = "";
+    let label = "";
+    let widthClass = "";
+    let content: ReactNode = null;
+
+    if (kind === "textStyle") {
+      id = "rtTextStylePop";
+      label = "文本样式";
+      widthClass = "rt-popover--text-style";
+      content = (
+        <>
+          <button
+            className="menu-item rt-menu-item"
+            type="button"
+            role="menuitemradio"
+            aria-checked={richTools.sup}
+            data-rt-format="sup"
+            onClick={() => runRichFormat("sup")}
+          >
+            <span className="rt-style-sample rt-style-sup" aria-hidden="true">
+              x<sup>2</sup>
+            </span>
+            <span className="menu-label">上标</span>
+            <Icon name="ic-tabler-check-outline" className="icon rt-item-check" />
+          </button>
+          <button
+            className="menu-item rt-menu-item"
+            type="button"
+            role="menuitemradio"
+            aria-checked={richTools.sub}
+            data-rt-format="sub"
+            onClick={() => runRichFormat("sub")}
+          >
+            <span className="rt-style-sample rt-style-sub" aria-hidden="true">
+              x<sub>2</sub>
+            </span>
+            <span className="menu-label">下标</span>
+            <Icon name="ic-tabler-check-outline" className="icon rt-item-check" />
+          </button>
+          <button
+            className="menu-item rt-menu-item"
+            type="button"
+            role="menuitemradio"
+            aria-checked={richTools.inlineCode}
+            data-rt-action="inline-code"
+            onClick={() => runRichFormat("inline-code")}
+          >
+            <span className="rt-style-sample rt-style-code" aria-hidden="true">
+              &lt;/&gt;
+            </span>
+            <span className="menu-label">行内代码</span>
+            <Icon name="ic-tabler-check-outline" className="icon rt-item-check" />
+          </button>
+        </>
+      );
+    } else if (kind === "textColor" || kind === "bgColor") {
+      const prop = kind === "textColor" ? "color" : "background";
+      id = prop === "color" ? "rtTextColorPop" : "rtBgColorPop";
+      label = prop === "color" ? "字体颜色" : "背景颜色";
+      widthClass = "rt-popover--color";
+      const colors = prop === "color" ? RICH_TEXT_COLORS : RICH_BACKGROUND_COLORS;
+      const current = prop === "color" ? richTools.color : richTools.background;
+      const currentValue = richColorCss(current);
+      const light = richColorIsLight;
+      content = (
+        <>
+          <button
+            className="menu-item rt-menu-item rt-color-default"
+            type="button"
+            role="menuitemradio"
+            aria-checked={!currentValue}
+            data-rt-color-prop={prop}
+            data-rt-color-value=""
+            onClick={() => runRichColor(prop, null)}
+          >
+            <span className="rt-swatch rt-swatch--reset" aria-hidden="true" />
+            <span className="menu-label">{prop === "color" ? "默认字体颜色" : "无背景颜色"}</span>
+            <Icon name="ic-tabler-check-outline" className="icon rt-item-check" />
+          </button>
+          <div className="rt-swatch-grid" role="group" aria-label={prop === "color" ? "字体色板" : "背景色板"}>
+            {colors.map((value) => (
+              <button
+                key={value}
+                className="rt-swatch"
+                type="button"
+                role="menuitemradio"
+                aria-checked={currentValue === richColorCss(value)}
+                data-rt-swatch-light={light(value) ? "true" : undefined}
+                data-rt-color-prop={prop}
+                data-rt-color-value={value}
+                aria-label={`${prop === "color" ? "字体颜色" : "背景颜色"} ${value}`}
+                title={value}
+                style={{ "--rt-swatch": value } as CSSProperties}
+                onClick={() => runRichColor(prop, value)}
+              />
+            ))}
+          </div>
+          <div className="rt-popover-divider" role="separator" />
+          <button
+            className="menu-item rt-menu-item rt-color-custom"
+            type="button"
+            role="menuitem"
+            aria-haspopup="dialog"
+            aria-controls="rtCustomColorPop"
+            data-rt-color-custom={prop}
+            onClick={(event) => {
+              rtRestoreRichSelection();
+              rich.colorPicker?.open?.(event.currentTarget, prop);
+            }}
+          >
+            <span className="rt-color-wheel" aria-hidden="true" />
+            <span className="menu-label">自定义颜色…</span>
+            <Icon name="ic-tabler-chevron-right-outline" className="icon rt-color-custom-arrow" />
+          </button>
+        </>
+      );
+    } else if (kind === "listStyle") {
+      id = "rtListStylePop";
+      label = "有序列表";
+      widthClass = "rt-popover--list";
+      content = (
+        <div className="rt-list-grid" role="group" aria-label="有序编号样式">
+          {RICH_LIST_CARDS.map((card) => (
+            <button
+              key={card.style}
+              className="rt-list-card"
+              type="button"
+              role="menuitemradio"
+              aria-checked={richTools.ordered && richTools.listStyle === card.style}
+              aria-label={card.label}
+              data-rt-list-style={card.style}
+              data-rt-ordered="true"
+              onClick={() => runRichListStyle(card.style)}
+            >
+              <span className="rt-list-preview" aria-hidden="true">
+                {card.rows.map(([marker, level, width], index) => (
+                  <span key={`${marker}-${index}`} className={`rt-card-row rt-card-row--${level}`}>
+                    <span className="rt-card-marker">{marker}</span>
+                    <span className="rt-card-line" style={{ width }} />
+                  </span>
+                ))}
+              </span>
+            </button>
+          ))}
+        </div>
+      );
+    } else if (kind === "indent") {
+      id = "rtIndentPop";
+      label = "缩进";
+      widthClass = "rt-popover--indent";
+      content = (
+        <>
+          <button
+            className="menu-item rt-menu-item"
+            type="button"
+            role="menuitem"
+            data-rt-indent-action="1"
+            disabled={richTools.indentCurrent >= richTools.indentMax}
+            onClick={() => runRichIndent(1)}
+          >
+            <Icon name="ic-tabler-chevron-right-outline" />
+            <span className="menu-label">增加缩进</span>
+          </button>
+          <button
+            className="menu-item rt-menu-item"
+            type="button"
+            role="menuitem"
+            data-rt-indent-action="-1"
+            disabled={richTools.indentCurrent <= 0}
+            onClick={() => runRichIndent(-1)}
+          >
+            <Icon name="ic-tabler-chevron-left-outline" />
+            <span className="menu-label">减少缩进</span>
+          </button>
+        </>
+      );
+    } else if (kind === "lineHeight") {
+      id = "rtLineHeightPop";
+      label = "行高";
+      widthClass = "rt-popover--lineheight";
+      content = RICH_LINE_HEIGHTS.map((item) => (
+        <button
+          key={item.label}
+          className="menu-item rt-menu-item rt-value-item"
+          type="button"
+          role="menuitemradio"
+          aria-checked={richTools.lineHeight === item.value}
+          data-rt-lineheight={item.value === null ? "" : String(item.value)}
+          onClick={() => runRichLineHeight(item.value)}
+        >
+          <span className="rt-value-number">{item.label}</span>
+          <Icon name="ic-tabler-check-outline" className="icon rt-item-check" />
+        </button>
+      ));
+    }
+
+    return createPortal(
+      <div
+        ref={richMenuRef}
+        id={id}
+        className={`popover rt-popover ${widthClass}`}
+        role="menu"
+        aria-label={label}
+        data-rt-menu={kind}
+        onMouseDown={(event) => {
+          if (event.target instanceof Element && event.target.closest("button")) event.preventDefault();
+        }}
+      >
+        {content}
+      </div>,
+      document.body,
+    );
+  }
+
   const overflowedToolIds = overflowedToolbarTools(overflowCount);
   const usesOverflow = overflowCount > 0;
+  const styleGroupVisible = TOOLBAR_OVERFLOW_GROUPS[2].tools.some((id) => !overflowedToolIds.has(id));
+  const paragraphGroupVisible =
+    TOOLBAR_OVERFLOW_GROUPS[3].tools.some((id) => !overflowedToolIds.has(id));
+  const insertGroupVisible = TOOLBAR_OVERFLOW_GROUPS[4].tools.some((id) => !overflowedToolIds.has(id));
   const visibleToolCount = (groupIndex: number) =>
     TOOLBAR_OVERFLOW_GROUPS[groupIndex].tools.filter((id) => !overflowedToolIds.has(id)).length;
   const historyToolCount = visibleToolCount(0);
@@ -6534,8 +7240,8 @@ export function PaperEditor({
     const tools = [
       ["bold", "粗体", "ic-tabler-bold-outline", "Ctrl+B"],
       ["italic", "斜体", "ic-tabler-italic-outline", "Ctrl+I"],
+      ["underline", "下划线", "", "Ctrl+U"],
       ["strike", "删除线", "ic-tabler-strikethrough-outline", "Ctrl+Shift+X"],
-      ["code", "行内代码", "ic-tabler-code-outline", "Ctrl+`"],
     ] as const;
     return tools
       .filter(([format]) => toolbarButtonVisible(format, inOverflow))
@@ -6548,74 +7254,172 @@ export function PaperEditor({
           aria-label={label}
           aria-pressed={pressedForToolbar[format]}
           title={inOverflow ? undefined : `${label} (${shortcut})`}
+          disabled={!richTools.inlineActive}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => runToolbarAction(() => runInline(format), inOverflow)}
         >
-          <Icon name={icon} />
+          {format === "underline" ? <UnderlineGlyph /> : <Icon name={icon} />}
         </button>
       ));
   };
 
-  const renderHeadingQuickButtons = (inOverflow: boolean) => {
-    const tools: {
-      id: ToolbarToolId;
-      label: string;
-      icon: string;
-      title: string;
-      pressed: boolean;
-    }[] = [
-      {
-        id: "quote",
-        label: "引用",
-        icon: "ic-tabler-blockquote-outline",
-        title: "转为引用（再点一次回到正文）",
-        pressed: activeBlock?.type === "quote",
-      },
-      {
-        id: "tasks",
-        label: "待办列表",
-        icon: "ic-tabler-list-check-outline",
-        title: "转为待办列表（再点一次回到正文）",
-        pressed: activeBlock?.type === "tasks",
-      },
-      {
-        id: "ul",
-        label: "无序列表",
-        icon: "ic-tabler-list-outline",
-        title: "转为无序列表（再点一次回到正文）",
-        pressed: activeBlock?.type === "list" && !activeBlock.ordered,
-      },
-      {
-        id: "ol",
-        label: "有序列表",
-        icon: "ic-tabler-list-numbers-outline",
-        title: "转为有序列表（再点一次回到正文）",
-        pressed: activeBlock?.type === "list" && activeBlock.ordered,
-      },
-    ];
-    return tools
-      .filter((tool) => toolbarButtonVisible(tool.id, inOverflow))
-      .map((tool) => (
+  const renderRichPicker = (
+    inOverflow: boolean,
+    id: ToolbarToolId,
+    buttonId: string,
+    kind: RichMenuKind,
+    label: string,
+    glyph: ReactNode,
+    pressed: boolean,
+    disabled: boolean,
+    extraClass = "",
+  ) =>
+    toolbarButtonVisible(id, inOverflow) ? (
+      <button
+        key={id}
+        data-tool-id={id}
+        className={`editor-tool-button rt-picker${extraClass ? ` ${extraClass}` : ""}`}
+        id={buttonId}
+        type="button"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={richMenu?.kind === kind}
+        aria-controls={
+          kind === "textStyle"
+            ? "rtTextStylePop"
+            : kind === "textColor"
+              ? "rtTextColorPop"
+              : kind === "bgColor"
+                ? "rtBgColorPop"
+                : kind === "listStyle"
+                  ? "rtListStylePop"
+                  : kind === "indent"
+                    ? "rtIndentPop"
+                    : "rtLineHeightPop"
+        }
+        aria-pressed={pressed}
+        title={inOverflow ? undefined : label}
+        disabled={disabled}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => toggleRichMenu(kind, event.currentTarget)}
+      >
+        {glyph}
+        <Icon name="ic-tabler-chevron-down-outline" className="icon rt-picker-caret" />
+      </button>
+    ) : null;
+
+  const renderStyleButtons = (inOverflow: boolean) => (
+    <>
+      {renderRichPicker(
+        inOverflow,
+        "textStyle",
+        "rtTextStyleBtn",
+        "textStyle",
+        "文本样式",
+        <TextStyleGlyph />,
+        richTools.sup || richTools.sub || richTools.inlineCode,
+        !richTools.inlineActive,
+      )}
+      {renderRichPicker(
+        inOverflow,
+        "textColor",
+        "rtTextColorBtn",
+        "textColor",
+        "字体颜色",
+        <TextColorGlyph color={richTools.color} />,
+        Boolean(richTools.color),
+        !richTools.inlineActive,
+        `rt-color-trigger${richTools.color ? "" : " is-default-color"}`,
+      )}
+      {renderRichPicker(
+        inOverflow,
+        "bgColor",
+        "rtBgColorBtn",
+        "bgColor",
+        "背景颜色",
+        <BackgroundColorGlyph color={richTools.background} />,
+        Boolean(richTools.background),
+        !richTools.inlineActive,
+        `rt-color-trigger${richTools.background ? "" : " is-default-color"}`,
+      )}
+    </>
+  );
+
+  const paragraphDisabled = !richTools.hasContext || !richTools.canStyleBlock;
+
+  const renderParagraphButtons = (inOverflow: boolean) => (
+    <>
+      {toolbarButtonVisible("ul", inOverflow) ? (
         <button
-          key={tool.id}
-          data-tool-id={tool.id}
-          className="editor-tool-button editor-icon-button"
+          key="ul"
+          data-tool-id="ul"
+          className="editor-tool-button editor-icon-button rt-list-mode-btn"
+          id="rtUnorderedListBtn"
           type="button"
-          aria-label={tool.label}
-          aria-pressed={tool.pressed}
-          title={inOverflow ? undefined : tool.title}
-          disabled={!activeBlock || structuralLock}
-          onClick={() =>
-            runToolbarAction(
-              () => applyTransform(tool.id as BlockTransform, true),
-              inOverflow,
-            )
-          }
+          aria-label="无序列表"
+          aria-pressed={richTools.unordered}
+          title={inOverflow ? undefined : "无序列表"}
+          disabled={paragraphDisabled}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => runToolbarAction(() => rich.toggleUnorderedList?.(), inOverflow)}
         >
-          <Icon name={tool.icon} />
+          <Icon name="ic-tabler-list-outline" />
         </button>
-      ));
-  };
+      ) : null}
+      {renderRichPicker(
+        inOverflow,
+        "ol",
+        "rtListStyleBtn",
+        "listStyle",
+        "有序列表",
+        <Icon name="ic-tabler-list-numbers-outline" className="icon rt-list-icon" />,
+        richTools.ordered,
+        paragraphDisabled,
+      )}
+      {renderRichPicker(
+        inOverflow,
+        "indent",
+        "rtIndentBtn",
+        "indent",
+        "缩进",
+        <IndentGlyph />,
+        richTools.indentCurrent > 0,
+        paragraphDisabled,
+      )}
+      {renderRichPicker(
+        inOverflow,
+        "lineHeight",
+        "rtLineHeightBtn",
+        "lineHeight",
+        "行高",
+        <LineHeightGlyph />,
+        richTools.lineHeight !== null,
+        paragraphDisabled,
+      )}
+    </>
+  );
+
+  const renderInsertLinkButton = (inOverflow: boolean) =>
+    toolbarButtonVisible("link", inOverflow) ? (
+      <button
+        key="link"
+        data-tool-id="link"
+        id="insertLinkBtn"
+        data-link-insert-trigger="true"
+        className="editor-tool-button editor-icon-button"
+        type="button"
+        aria-label="插入链接"
+        aria-haspopup="dialog"
+        aria-expanded={Boolean(linkInsert)}
+        aria-controls="insertLinkPopover"
+        title={inOverflow ? undefined : "插入指向其他笔记的链接"}
+        disabled={!inlineEditableActive && !linkInsert}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={openLinkPopoverFromToolbar}
+      >
+        <Icon name="ic-tabler-link-plus-outline" />
+      </button>
+    ) : null;
 
   const renderInsertSecretButton = (inOverflow: boolean) =>
     toolbarButtonVisible("insertSecret", inOverflow) ? (
@@ -6705,8 +7509,15 @@ export function PaperEditor({
           : index === 1
             ? renderFormatButtons(true)
             : index === 2
-              ? renderHeadingQuickButtons(true)
-              : renderInsertMovableButtons(true);
+              ? renderStyleButtons(true)
+              : index === 3
+                ? renderParagraphButtons(true)
+                : (
+                  <>
+                    {renderInsertLinkButton(true)}
+                    {renderInsertMovableButtons(true)}
+                  </>
+                );
       return (
         <Fragment key={group.label}>
           <p className="toolbar-more-heading">{group.label}</p>
@@ -6793,7 +7604,6 @@ export function PaperEditor({
                 onClick={() => {
                   const next = !blockMenuOpen;
                   setBlockMenuOpen(next);
-                  setHeadingMenuOpen(false);
                   setOverflowOpen(false);
                   setMoreOpen(false);
                   if (next) openBlockHeadingSubmenu(false);
@@ -6908,92 +7718,34 @@ export function PaperEditor({
                 <div className="editor-tool-group" role="group" aria-label="文字格式">
                   {renderFormatButtons(false)}
                 </div>
-                <span className="editor-tool-sep" aria-hidden="true" />
               </>
             ) : null}
-            <div className="editor-tool-group editor-heading-group" role="group" aria-label="块快捷操作">
-              <button
-                ref={headingPickerRef}
-                className="editor-tool-button editor-text-button editor-heading-picker"
-                type="button"
-                aria-haspopup="menu"
-                aria-expanded={headingMenuOpen}
-                aria-controls="headingLevelMenu"
-                aria-pressed={activeBlock?.type === "heading"}
-                aria-label={`标题级别：${activeBlock?.type === "heading" ? `H${activeBlock.level}` : "标题"}`}
-                title={`标题级别：${activeBlock?.type === "heading" ? `H${activeBlock.level}` : "标题"}`}
-                disabled={!activeBlock || structuralLock}
-                onClick={() => {
-                  const next = !headingMenuOpen;
-                  setHeadingMenuOpen(next);
-                  setBlockMenuOpen(false);
-                  closeBlockHeadingSubmenuNow();
-                  setOverflowOpen(false);
-                  if (next) {
-                    window.setTimeout(() => {
-                      const menu = headingMenuRef.current;
-                      if (!menu) return;
-                      const target =
-                        menu.querySelector<HTMLElement>('[aria-checked="true"]') ??
-                        menu.querySelector<HTMLElement>('[role^="menuitem"]');
-                      target?.focus({ preventScroll: true });
-                    }, 0);
-                  }
-                }}
-              >
-                <Icon name="ic-tabler-heading-outline" />
-                <span>{activeBlock?.type === "heading" ? `H${activeBlock.level}` : "标题"}</span>
-                <Icon name="ic-tabler-chevron-down-outline" className="icon editor-tool-caret" />
-              </button>
-              <div
-                className="popover heading-level-menu"
-                id="headingLevelMenu"
-                role="menu"
-                aria-label="标题级别"
-                hidden={!headingMenuOpen}
-                ref={headingMenuRef}
-                onKeyDown={(event) => {
-                  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-                  const items = Array.from(headingMenuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
-                  if (!items.length) return;
-                  event.preventDefault();
-                  const currentIndex = items.indexOf(document.activeElement as HTMLElement);
-                  const delta = event.key === "ArrowDown" ? 1 : -1;
-                  items[(currentIndex + delta + items.length) % items.length]?.focus({ preventScroll: true });
-                }}
-              >
-                {[1, 2, 3].map((level) => (
-                  <BlockMenuItem
-                    key={level}
-                    icon="ic-tabler-heading-outline"
-                    label={`标题 ${level}（H${level}）`}
-                    checked={activeBlock?.type === "heading" && activeBlock.level === level}
-                    onSelect={() => applyTransform(`heading-${level}` as BlockTransform, true)}
-                  />
-                ))}
-              </div>
-              {renderHeadingQuickButtons(false)}
-            </div>
-            <span className="editor-tool-sep" aria-hidden="true" />
-            <div className="editor-tool-group editor-insert-group editor-link-anchor" role="group" aria-label="插入">
-              <button
-                id="insertLinkBtn"
-                data-link-insert-trigger="true"
-                className="editor-tool-button editor-icon-button"
-                type="button"
-                aria-label="插入链接"
-                aria-haspopup="dialog"
-                aria-expanded={Boolean(linkInsert)}
-                aria-controls="insertLinkPopover"
-                title="插入指向其他笔记的链接"
-                disabled={!inlineEditableActive && !linkInsert}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={openLinkPopoverFromToolbar}
-              >
-                <Icon name="ic-tabler-link-plus-outline" />
-              </button>
-              {renderInsertMovableButtons(false)}
-            </div>
+            {styleGroupVisible ? (
+              <>
+                {formatToolCount > 0 ? <span className="editor-tool-sep" aria-hidden="true" /> : null}
+                <div className="editor-tool-group rt-style-group" role="group" aria-label="文字样式">
+                  {renderStyleButtons(false)}
+                </div>
+              </>
+            ) : null}
+            {paragraphGroupVisible ? (
+              <>
+                {styleGroupVisible ? <span className="editor-tool-sep" aria-hidden="true" /> : null}
+                <div className="editor-tool-group rt-paragraph-group" role="group" aria-label="列表与段落">
+                  {renderParagraphButtons(false)}
+                </div>
+              </>
+            ) : null}
+            {insertGroupVisible ? (
+              <>
+                {paragraphGroupVisible ? <span className="editor-tool-sep" aria-hidden="true" /> : null}
+                <div className="editor-tool-group editor-insert-group editor-link-anchor" role="group" aria-label="插入">
+                  {renderInsertLinkButton(false)}
+                  {renderInsertMovableButtons(false)}
+                </div>
+              </>
+            ) : null}
+            <span className="editor-overflow-spacer" aria-hidden="true" />
             {usesOverflow ? (
               <>
                 <button
@@ -7008,7 +7760,6 @@ export function PaperEditor({
                   onClick={(event) => {
                     if (!overflowOpen) placeOverflowMenu(event.currentTarget);
                     setOverflowOpen((open) => !open);
-                    setHeadingMenuOpen(false);
                     setBlockMenuOpen(false);
                     closeBlockHeadingSubmenuNow();
                     setMoreOpen(false);
@@ -7160,7 +7911,6 @@ export function PaperEditor({
               title="更多操作"
               onClick={() => {
                 setMoreOpen((open) => !open);
-                setHeadingMenuOpen(false);
                 setBlockMenuOpen(false);
                 closeBlockHeadingSubmenuNow();
                 setOverflowOpen(false);
@@ -7232,11 +7982,25 @@ export function PaperEditor({
             >
               {note.blocks.map((block) => {
                 const active = block.id === activeBlockId;
+                const styleable = Boolean(rich.canStyleBlock?.(block));
+                const richIndent = styleable
+                  ? Math.max(0, Math.min(4, Number((block as { indent?: number }).indent) || 0))
+                  : 0;
+                const richLineHeight = styleable
+                  ? ((rich.normalizeLineHeight?.((block as { lineHeight?: number }).lineHeight) as number | null) ?? null)
+                  : null;
+                const richStyle = {
+                  ...(richIndent > 0 ? { "--rt-indent": String(richIndent) } : {}),
+                  ...(richLineHeight ? { "--rt-line-height": String(richLineHeight) } : {}),
+                } as CSSProperties;
                 return (
                   <div
                     className={`block-unit${active ? " is-editing" : ""}`}
                     data-block-id={block.id}
                     data-block-type={block.type}
+                    data-rt-indent={richIndent > 0 ? String(richIndent) : undefined}
+                    data-rt-line-height={richLineHeight ? String(richLineHeight) : undefined}
+                    style={Object.keys(richStyle).length ? richStyle : undefined}
                     key={block.id}
                   >
                     <div className="block-rail">
@@ -7256,10 +8020,11 @@ export function PaperEditor({
                     </div>
                     <BlockContent
                       block={block}
-                      editable={mode === "edit"}
-                      epoch={epoch + (mode === "read" ? 100_000 : 0)}
-                      orderedStart={orderedListStarts.get(block.id)}
-                      handlers={blockHandlers}
+                    editable={mode === "edit"}
+                    epoch={epoch + (mode === "read" ? 100_000 : 0)}
+                    orderedStart={orderedListStarts.get(block.id)}
+                    listMarkers={richListMarkers.get(block.id)}
+                    handlers={blockHandlers}
                     />
                   </div>
                 );
@@ -7744,6 +8509,8 @@ export function PaperEditor({
           }}
         />
       ) : null}
+
+      {renderRichMenu()}
 
       {dragging
         ? createPortal(

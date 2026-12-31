@@ -10,6 +10,8 @@ import type { Block } from "../data/workspace";
 export interface ListItemModel {
   id: string;
   html: string;
+  /** Visual nesting depth for the ordered/unordered list (0–3). */
+  depth?: number;
 }
 
 export type ListBlockModel = Extract<Block, { type: "list" }> & {

@@ -42,12 +42,16 @@ export type ToolbarToolId =
   | "clearFormat"
   | "bold"
   | "italic"
+  | "underline"
   | "strike"
-  | "code"
-  | "quote"
-  | "tasks"
+  | "textStyle"
+  | "textColor"
+  | "bgColor"
   | "ul"
   | "ol"
+  | "indent"
+  | "lineHeight"
+  | "link"
   | "insertSecret"
   | "insertTable"
   | "insertDivider";
@@ -62,11 +66,10 @@ export interface ToolbarToolGroup {
 // on the toolbar and are therefore not listed here.
 export const TOOLBAR_OVERFLOW_GROUPS: readonly ToolbarToolGroup[] = [
   { label: "编辑历史", tools: ["undo", "redo", "clearFormat"] },
-  { label: "文字格式", tools: ["bold", "italic", "strike", "code"] },
-  { label: "块快捷操作", tools: ["quote", "tasks", "ul", "ol"] },
-  // The lock stays visible longer than the table / divider pickers when the
-  // toolbar tightens; all three remain reachable through the overflow menu.
-  { label: "插入", tools: ["insertSecret", "insertTable", "insertDivider"] },
+  { label: "文字格式", tools: ["bold", "italic", "underline", "strike"] },
+  { label: "文字样式", tools: ["textStyle", "textColor", "bgColor"] },
+  { label: "列表与段落", tools: ["ul", "ol", "indent", "lineHeight"] },
+  { label: "插入", tools: ["link", "insertTable", "insertDivider", "insertSecret"] },
 ];
 
 export const TOOLBAR_MOVABLE_TOOLS: readonly ToolbarToolId[] = TOOLBAR_OVERFLOW_GROUPS.flatMap(
@@ -76,7 +79,47 @@ export const TOOLBAR_MAX_OVERFLOW = TOOLBAR_MOVABLE_TOOLS.length;
 
 export interface ToolbarPickerWidths {
   blockPicker: number;
-  headingPicker: number;
+  textStyle?: number;
+  textColor?: number;
+  bgColor?: number;
+  listStyle?: number;
+  indent?: number;
+  lineHeight?: number;
+}
+
+export const DEFAULT_TOOLBAR_PICKER_WIDTHS = {
+  textStyle: 44,
+  textColor: 42,
+  bgColor: 42,
+  listStyle: 40,
+  indent: 42,
+  lineHeight: 42,
+} as const;
+
+const TOOLBAR_ICON_TOOLS: ReadonlySet<ToolbarToolId> = new Set([
+  "undo",
+  "redo",
+  "clearFormat",
+  "bold",
+  "italic",
+  "underline",
+  "strike",
+  "ul",
+  "link",
+  "insertTable",
+  "insertDivider",
+  "insertSecret",
+]);
+
+function toolWidth(tool: ToolbarToolId, widths: ToolbarPickerWidths, metrics: ToolbarMetrics): number {
+  if (TOOLBAR_ICON_TOOLS.has(tool)) return metrics.toolWidth;
+  if (tool === "textStyle") return widths.textStyle ?? DEFAULT_TOOLBAR_PICKER_WIDTHS.textStyle;
+  if (tool === "textColor") return widths.textColor ?? DEFAULT_TOOLBAR_PICKER_WIDTHS.textColor;
+  if (tool === "bgColor") return widths.bgColor ?? DEFAULT_TOOLBAR_PICKER_WIDTHS.bgColor;
+  if (tool === "ol") return widths.listStyle ?? DEFAULT_TOOLBAR_PICKER_WIDTHS.listStyle;
+  if (tool === "indent") return widths.indent ?? DEFAULT_TOOLBAR_PICKER_WIDTHS.indent;
+  if (tool === "lineHeight") return widths.lineHeight ?? DEFAULT_TOOLBAR_PICKER_WIDTHS.lineHeight;
+  return metrics.toolWidth;
 }
 
 function clampOverflowCount(count: number): number {
@@ -89,14 +132,11 @@ export function overflowedToolbarTools(count: number): ReadonlySet<ToolbarToolId
   return new Set(TOOLBAR_MOVABLE_TOOLS.slice(TOOLBAR_MOVABLE_TOOLS.length - moved));
 }
 
-function iconGroupWidth(count: number, metrics: ToolbarMetrics): number {
-  return count > 0 ? count * metrics.toolWidth + (count - 1) * metrics.groupGap : 0;
-}
-
 /**
  * Natural border-box width of the toolbar with `overflowCount` trailing tools
- * moved into the overflow menu. Fixed picker widths are measured from the DOM
- * so long block labels are accounted for.
+ * moved into the overflow menu. Groups that lose every tool disappear, taking
+ * the separators on either side with them; the block picker and overflow
+ * trigger are the only fixed items.
  */
 export function toolbarRequiredWidth(
   overflowCount: number,
@@ -105,26 +145,31 @@ export function toolbarRequiredWidth(
 ): number {
   const moved = clampOverflowCount(overflowCount);
   const hidden = overflowedToolbarTools(moved);
-  const visibleCount = (groupIndex: number) =>
-    TOOLBAR_OVERFLOW_GROUPS[groupIndex].tools.filter((tool) => !hidden.has(tool)).length;
-  const history = visibleCount(0);
-  const format = visibleCount(1);
-  const headingQuick = visibleCount(2);
-  const insert = visibleCount(3);
+  let width = metrics.paddingX + Math.max(0, widths.blockPicker);
 
-  let width =
-    metrics.paddingX +
-    Math.max(0, widths.blockPicker) +
-    Math.max(0, widths.headingPicker);
-  if (history > 0) width += iconGroupWidth(history, metrics) + metrics.separatorWidth;
-  if (format > 0) width += iconGroupWidth(format, metrics) + metrics.separatorWidth * 2;
-  if (headingQuick > 0) width += metrics.groupGap + iconGroupWidth(headingQuick, metrics);
-  // The link picker stays in the insert group; secret, table and divider may move.
-  width += metrics.toolWidth;
-  if (insert > 0) width += metrics.groupGap + iconGroupWidth(insert, metrics);
-  // The heading picker and link picker are always present, so this separator
-  // remains even when every movable tool has moved into the menu.
-  width += metrics.separatorWidth;
+  // Group order around the fixed block picker; a separator only renders when
+  // its two neighbours are both visible in the original DOM order.
+  const live: boolean[] = [];
+  const groupWidths: number[] = [];
+  for (const group of TOOLBAR_OVERFLOW_GROUPS) {
+    const visible = group.tools.filter((tool) => !hidden.has(tool));
+    live.push(visible.length > 0);
+    groupWidths.push(
+      visible.length
+        ? visible.reduce((sum, tool) => sum + toolWidth(tool, widths, metrics), 0) +
+            (visible.length - 1) * metrics.groupGap
+        : 0,
+    );
+  }
+  width += groupWidths.reduce((sum, groupWidth) => sum + groupWidth, 0);
+
+  // [history, block-picker, format, style, paragraph, insert]
+  const groupLive = [live[0], true, live[1], live[2], live[3], live[4]];
+  let separators = 0;
+  for (let index = 0; index < groupLive.length - 1; index += 1) {
+    if (groupLive[index] && groupLive[index + 1]) separators += 1;
+  }
+  width += separators * metrics.separatorWidth;
   if (moved > 0) width += metrics.overflowTriggerWidth + metrics.overflowTriggerMargin;
   return width;
 }

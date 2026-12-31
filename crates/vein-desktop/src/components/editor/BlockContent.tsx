@@ -1,4 +1,9 @@
-import type { ClipboardEvent as ReactClipboardEvent, KeyboardEvent as ReactKeyboardEvent, UIEvent as ReactUIEvent } from "react";
+import type {
+  ClipboardEvent as ReactClipboardEvent,
+  CSSProperties,
+  KeyboardEvent as ReactKeyboardEvent,
+  UIEvent as ReactUIEvent,
+} from "react";
 import { CheckIcon, Icon } from "../Icon";
 import { Editable } from "../Editable";
 import { sanitizeInlineHtml, type Block } from "../../data/workspace";
@@ -16,6 +21,9 @@ import {
   escapeHtml,
   normalizeCodeLanguage,
 } from "../../editor/markdown";
+import { getRichText } from "../../editor/rich-text";
+
+type RichListMarker = { depth: number; label: string; width: number };
 
 export interface BlockHandlers {
   onActivateBlock: (blockId: string, itemId?: string) => void;
@@ -48,11 +56,13 @@ interface BlockContentProps {
   epoch: number;
   /** Starting number for an ordered list, resolved from neighbouring blocks. */
   orderedStart?: number;
+  /** Resolved markers for this list block across the contiguous list run. */
+  listMarkers?: RichListMarker[];
   handlers: BlockHandlers;
 }
 
 /** Renders one model block as its design-system DOM. Kept uncontrolled per field. */
-export function BlockContent({ block, editable, epoch, orderedStart, handlers }: BlockContentProps) {
+export function BlockContent({ block, editable, epoch, orderedStart, listMarkers, handlers }: BlockContentProps) {
   switch (block.type) {
     case "lead":
     case "p":
@@ -125,24 +135,46 @@ export function BlockContent({ block, editable, epoch, orderedStart, handlers }:
       const Tag = block.ordered ? "ol" : "ul";
       const items = listItemsOf(block);
       const start = block.ordered && orderedStart && orderedStart !== 1 ? orderedStart : undefined;
+      const rich = getRichText();
+      const markers =
+        listMarkers ??
+        ((rich.listMarkers?.({ ...block, items, start: block.ordered ? orderedStart ?? 1 : undefined }) as RichListMarker[] | undefined) ?? []);
       return (
-        <Tag className={`block-list${block.ordered ? " is-ordered" : ""}`} data-id={block.id} start={start}>
-          {items.map((item) => (
-            <Editable
-              key={`${item.id}-${epoch}`}
-              as="li"
-              className="block-list-item"
-              initialHtml={item.html || "<br>"}
-              editable={editable}
-              blockId={block.id}
-              sanitize={sanitizeInlineHtml}
-              extraAttributes={{ "data-list-id": item.id }}
-              onFocus={() => handlers.onActivateBlock(block.id, item.id)}
-              onInput={(html) => handlers.onListInput(block.id, item.id, html)}
-              onKeyDown={(event) => handlers.onInlineKeyDown(event, block.id, item.id)}
-              onPaste={(event) => handlers.onInlinePaste(event, block.id, item.id)}
-            />
-          ))}
+        <Tag
+          className={`block-list rt-list${block.ordered ? " is-ordered" : ""}`}
+          data-id={block.id}
+          data-rt-list-style={rich.normalizeListStyle?.(block) ?? "classic"}
+          start={start}
+        >
+          {items.map((item, index) => {
+            const marker = markers[index];
+            const depth = Math.max(0, Math.min(3, Number(marker?.depth ?? item.depth) || 0));
+            const itemStyle = {
+              "--rt-depth": String(depth),
+              "--rt-marker-width": `${(Number(marker?.width) || 1.5).toFixed(2)}em`,
+            } as CSSProperties;
+            return (
+              <Editable
+                key={`${item.id}-${epoch}`}
+                as="li"
+                className="block-list-item"
+                initialHtml={item.html || "<br>"}
+                editable={editable}
+                blockId={block.id}
+                sanitize={sanitizeInlineHtml}
+                extraAttributes={{
+                  "data-list-id": item.id,
+                  "data-rt-depth": String(depth),
+                  "data-rt-marker": marker?.label ?? "",
+                }}
+                style={itemStyle}
+                onFocus={() => handlers.onActivateBlock(block.id, item.id)}
+                onInput={(html) => handlers.onListInput(block.id, item.id, html)}
+                onKeyDown={(event) => handlers.onInlineKeyDown(event, block.id, item.id)}
+                onPaste={(event) => handlers.onInlinePaste(event, block.id, item.id)}
+              />
+            );
+          })}
         </Tag>
       );
     }

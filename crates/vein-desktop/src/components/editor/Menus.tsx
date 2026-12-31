@@ -588,7 +588,7 @@ export function TableSizePicker({ position, nested = false, trigger = null, onPi
 
 /* ───────────────────────── Selection floating toolbar ───────────────────────── */
 
-export type InlineFormat = "bold" | "italic" | "strike" | "code";
+export type InlineFormat = "bold" | "italic" | "underline" | "strike" | "code";
 
 export interface SelectionToolbarProps {
   position: { left: number; top: number };
@@ -614,6 +614,12 @@ export function SelectionToolbar({ position, pressed, onFormat, onLink, onClear 
       </button>
       <button className="selection-tool-button" type="button" aria-label="斜体" title="斜体" aria-pressed={pressed.italic} data-selection-format="italic" onClick={() => onFormat("italic")}>
         <Icon name="ic-tabler-italic-outline" />
+      </button>
+      <button className="selection-tool-button" type="button" aria-label="下划线" title="下划线" aria-pressed={pressed.underline} data-selection-format="underline" onClick={() => onFormat("underline")}>
+        <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M7 4v8a5 5 0 0 0 10 0V4" />
+          <path d="M5 20h14" />
+        </svg>
       </button>
       <button className="selection-tool-button" type="button" aria-label="删除线" title="删除线" aria-pressed={pressed.strike} data-selection-format="strike" onClick={() => onFormat("strike")}>
         <Icon name="ic-tabler-strikethrough-outline" />

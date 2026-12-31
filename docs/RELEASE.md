@@ -18,7 +18,7 @@
 - 发布命名使用英文：GitHub Release 标题为 `Vein <version> · Preview`，桌面资产名为 `vein-<version>-...`，独立 CLI 资产名为 `vein-cli-<version>-...`；Release 始终标记为 **Pre-release**，不能改名或重新标记为正式版/Latest。
 - 版本递增不代表发布授权：不得自动打 tag、发布 Release 或推送未经授权的提交。
 
-**当前状态：** [release/preview.json](../release/preview.json) 指向 `0.2.0-preview.12`（本地体验构建，尚未打 tag、推送 tag 或公开发布）；最新公开预览版为 `0.1.0-preview.12`。`0.1.0` 预览线已关闭，`0.2.0` 预览线已开启；历史版本与标签不重编号。实际可用资产以 GitHub Releases 为准。
+**当前状态：** [release/preview.json](../release/preview.json) 指向 `0.2.0-preview.13`（本地体验构建，尚未打 tag、推送 tag 或公开发布）；最新公开预览版为 `0.1.0-preview.12`。`0.1.0` 预览线已关闭，`0.2.0` 预览线已开启；历史版本与标签不重编号。实际可用资产以 GitHub Releases 为准。
 
 ## 2. 预览版发布流水线
 

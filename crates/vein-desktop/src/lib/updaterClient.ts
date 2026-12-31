@@ -29,13 +29,12 @@ export const nativeUpdaterApi: UpdaterApi = {
 /* Browser-only preview backend. The packaged desktop app always uses the
    native Rust updater above; this keeps the static frontend demo interactive
    without ever contacting the network or touching files. */
-const DEMO_VERSION = "0.2.0-preview.12";
-const DEMO_NEXT_VERSION = "0.2.0-preview.13";
+const DEMO_VERSION = "0.2.0-preview.13";
+const DEMO_NEXT_VERSION = "0.2.0-preview.14";
 const DEMO_TOTAL_BYTES = 60_817_408;
 const DEMO_RELEASE_NOTES = [
-  "修复在笔记链接或行内加密字段末尾、以及紧后边界使用中文输入法时，拼音预编辑、提交后的中文与全角标点被吸收进标签文字的问题；新文字现在落在标签外的普通文本中，标签文字与加密 payload 不变。",
-  "输入法组合期间用临时零宽光标锚点把真实输入目标定位到字段之后，组合结束立即清理锚点、保持光标并规范化编辑 DOM，锚点不会写入保存内容；在标签中间组合仍编辑标签本身，英文与普通输入不变。",
-  "同步正式设计原型与真实 Chrome 中文输入法回归（链接与加密字段的预编辑、中文和全角逗号、紧后边界、标签中间编辑），文案与版本元数据同步到 0.2.0-preview.12。",
+  "图谱新增「图谱模式」：默认「经典星团」，可切换「无界漫游」——以窗口裁剪节点、平移不设边界，缩放只作用于图谱内容。",
+  "图谱支持沉浸全屏；81 个星尘随镜头旋转与缩放，「无界漫游」下带轻微漂浮与呼吸动效（减少动态效果时停用）。",
 ];
 
 function demoInitialState(): UpdateStateDto {
@@ -86,9 +85,9 @@ const demoUpdaterApi: UpdaterApi = {
     demoState.release = {
       version: DEMO_NEXT_VERSION,
       tag: `v${DEMO_NEXT_VERSION}`,
-      publishedAt: "2026-12-30",
+      publishedAt: "2026-12-31",
       notes: [...DEMO_RELEASE_NOTES],
-      assetName: "vein-0.2.0-preview.13-windows-x64-setup.exe",
+      assetName: "vein-0.2.0-preview.14-windows-x64-setup.exe",
       assetSize: DEMO_TOTAL_BYTES,
     };
     return demoSnapshot();

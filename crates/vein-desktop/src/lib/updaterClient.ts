@@ -29,13 +29,13 @@ export const nativeUpdaterApi: UpdaterApi = {
 /* Browser-only preview backend. The packaged desktop app always uses the
    native Rust updater above; this keeps the static frontend demo interactive
    without ever contacting the network or touching files. */
-const DEMO_VERSION = "0.2.0-preview.14";
-const DEMO_NEXT_VERSION = "0.2.0-preview.15";
+const DEMO_VERSION = "0.3.0-preview.1";
+const DEMO_NEXT_VERSION = "0.3.0-preview.2";
 const DEMO_TOTAL_BYTES = 60_817_408;
 const DEMO_RELEASE_NOTES = [
-  "图谱新增「图谱模式」：默认「经典星团」，可切换「无界漫游」——以窗口裁剪节点、平移不设边界，缩放只作用于图谱内容。",
-  "图谱进入/退出全屏改用标准四箭头图标，退出全屏在 28px 按钮中清晰可辨；图标已同步到应用图标库。",
-  "图谱支持沉浸全屏；81 个星尘随镜头旋转与缩放，「无界漫游」下带轻微漂浮与呼吸动效（减少动态效果时停用）。",
+  "桌面编辑器同步富文本工具栏：新增下划线、文本样式（上标 / 下标 / 行内代码）、字体颜色、背景颜色、自定义取色器、无序 / 有序列表样式、缩进和行高。",
+  "笔记链接改为带链环图标的蓝色胶囊，加密字段改为带锁图标与细描边的红色胶囊；点击图标或左侧内边距落在标签开头，4px 外边距仍是普通文本。",
+  "块级缩进、行高、有序列表样式和列表项层级在本机保存并在重载后恢复；行内格式随 Markdown 持久化。",
 ];
 
 function demoInitialState(): UpdateStateDto {
@@ -86,9 +86,9 @@ const demoUpdaterApi: UpdaterApi = {
     demoState.release = {
       version: DEMO_NEXT_VERSION,
       tag: `v${DEMO_NEXT_VERSION}`,
-      publishedAt: "2026-12-31",
+      publishedAt: "2027-01-01",
       notes: [...DEMO_RELEASE_NOTES],
-      assetName: "vein-0.2.0-preview.15-windows-x64-setup.exe",
+      assetName: "vein-0.3.0-preview.2-windows-x64-setup.exe",
       assetSize: DEMO_TOTAL_BYTES,
     };
     return demoSnapshot();

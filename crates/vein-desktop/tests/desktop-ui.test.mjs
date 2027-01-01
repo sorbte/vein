@@ -7104,7 +7104,7 @@ test("rich-text colour panel, automatic foreground and unified image-2 picker up
   })()`);
   assert.equal(palette.swatches, 80);
   assert.equal(palette.resets, 1);
-  assert.equal(palette.padding, "12px");
+  assert.equal(palette.padding, "10px");
   assert.equal(palette.radius, "12px");
   assert.equal(palette.withinViewport, true);
   assert.equal(palette.expanded, "true");
@@ -7300,6 +7300,73 @@ test("rich-text colour panel, automatic foreground and unified image-2 picker up
     true,
     "closing the colour panel with Escape returns keyboard focus to the editor selection",
   );
+  await assertNoRuntimeErrors();
+});
+
+test("Medium popup density applies 10px padding to anchored forms, menus and the colour panel", async () => {
+  await gotoFresh();
+  const result = await evaluate(`(() => {
+    const specs = [
+      ["popup", "anchored link form", "popover link-edit-form"],
+      ["popup", "toolbar overflow menu", "popover toolbar-more-menu"],
+      ["popup", "block type menu", "popover block-type-menu"],
+      ["popup", "more note menu", "popover more-menu"],
+      ["popup", "tab context menu", "popover tab-context-menu"],
+      ["popup", "editor context menu", "popover editor-context-menu"],
+      ["popup", "table size picker", "popover table-size-picker"],
+      ["popup", "date time panel", "popover date-time-pop is-time"],
+      ["popup", "graph options menu", "popover graph-options-menu"],
+      ["popup", "workspace filter", "popover workspace-filter-pop"],
+      ["popup", "filter submenu", "popover filter-sub-pop"],
+      ["popup", "remote search menu", "popover info-select-menu remote-search-menu"],
+      ["popup", "info select menu", "popover info-select-menu"],
+      ["popup", "slash menu", "popover slash-menu"],
+      ["popup", "code options menu", "popover code-options-menu"],
+      ["popup", "folder action menu", "popover folder-action-menu"],
+      ["popup", "note row menu", "popover note-row-menu"],
+      ["popup", "app menu", "app-menu-popover"],
+      ["popup", "secret insert form", "popover secret-popover secret-insert-popover"],
+      ["popup", "secret edit form", "popover secret-popover secret-edit-popover"],
+      ["popup", "secret read card", "popover secret-popover secret-read-popover"],
+      ["popup", "colour panel", "popover rt-popover rt-popover--color rt-color-panel-pop"],
+      ["popup", "text style popover", "popover rt-popover rt-popover--text-style"],
+      ["popup", "indent popover", "popover rt-popover rt-popover--indent"],
+      ["popup", "line height popover", "popover rt-popover rt-popover--line-height"],
+      ["popup", "list style popover", "popover rt-popover rt-popover--list"],
+      ["bar", "link hover bar", "popover link-hover-bar"],
+      ["bar", "secret hover bar", "popover link-hover-bar secret-hover-bar"],
+      ["bar", "selection toolbar", "popover selection-toolbar"],
+    ];
+    const root = document.createElement("div");
+    root.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none";
+    document.body.appendChild(root);
+    const rows = specs.map(([kind, name, className]) => {
+      const el = document.createElement("div");
+      el.className = className;
+      root.appendChild(el);
+      const style = getComputedStyle(el);
+      return {
+        kind,
+        name,
+        padding: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft],
+        radius: style.borderRadius,
+      };
+    });
+    root.remove();
+    return { token: getComputedStyle(document.documentElement).getPropertyValue("--popup-pad").trim(), rows };
+  })()`);
+  assert.equal(result.token, "10px");
+  assert.equal(result.rows.length, 29);
+  for (const row of result.rows) {
+    const expected = row.kind === "bar" ? "4px" : "10px";
+    assert.deepEqual(row.padding, [expected, expected, expected, expected], `${row.name} four-side padding`);
+  }
+  const popupRows = result.rows.filter((row) => row.kind === "popup");
+  const barRows = result.rows.filter((row) => row.kind === "bar");
+  assert.equal(popupRows.length, 26);
+  assert.equal(barRows.length, 3);
+  assert.deepEqual(popupRows.map((row) => row.radius), Array(26).fill("12px"), "popup radius stays 12px after the Medium inset change");
+  assert.deepEqual(barRows.map((row) => row.radius), Array(3).fill("12px"), "floating toolbars keep their 12px outer radius");
   await assertNoRuntimeErrors();
 });
 

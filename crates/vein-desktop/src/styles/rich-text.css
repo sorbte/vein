@@ -1124,7 +1124,7 @@ code.inline-code.rt-code-empty:focus {
   width: 260px !important;
   max-height: calc(100vh - 16px);
   overflow-y: auto;
-  padding: 12px !important;
+  padding: var(--popup-pad) !important;
   border-radius: var(--popup-radius, 12px);
   background: var(--c-212121);
   box-shadow: var(--shadow-pop), inset 0 1px 0 var(--a-018);

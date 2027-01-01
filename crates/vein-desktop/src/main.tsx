@@ -14,6 +14,7 @@ import "./styles/onboarding.css";
 import "./styles/secrets.css";
 import "./styles/interaction-states.css";
 import "./styles/rich-text.css";
+import "./styles/popup-density.css";
 
 const isOnboardingWindow =
   new URLSearchParams(window.location.search).get("window") === "onboarding";

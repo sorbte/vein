@@ -1040,7 +1040,7 @@ test("write-permission multi-select keeps every option label readable beside its
     );
     assert.ok(option.travelBox.right <= option.hintBox.left, `${option.label} overlaps its hint`);
     assert.ok(
-      option.hintBox.right <= option.optionBox.right - 10 + 0.5,
+      option.hintBox.right <= option.optionBox.right - 8 + 0.5,
       `${option.label} hint overflows the option`,
     );
     assert.ok(option.optionScroll <= option.optionClient, `${option.label} option overflows horizontally`);
@@ -7104,7 +7104,7 @@ test("rich-text colour panel, automatic foreground and unified image-2 picker up
   })()`);
   assert.equal(palette.swatches, 80);
   assert.equal(palette.resets, 1);
-  assert.equal(palette.padding, "10px");
+  assert.equal(palette.padding, "12px");
   assert.equal(palette.radius, "12px");
   assert.equal(palette.withinViewport, true);
   assert.equal(palette.expanded, "true");
@@ -7303,44 +7303,48 @@ test("rich-text colour panel, automatic foreground and unified image-2 picker up
   await assertNoRuntimeErrors();
 });
 
-test("Medium popup density applies 10px padding to anchored forms, menus and the colour panel", async () => {
+test("DSH menu density keeps menu cards at 4px, non-menu popups at 12px and bars at 4px", async () => {
   await gotoFresh();
   const result = await evaluate(`(() => {
-    const specs = [
-      ["popup", "anchored link form", "popover link-edit-form"],
-      ["popup", "toolbar overflow menu", "popover toolbar-more-menu"],
-      ["popup", "block type menu", "popover block-type-menu"],
-      ["popup", "more note menu", "popover more-menu"],
-      ["popup", "tab context menu", "popover tab-context-menu"],
-      ["popup", "editor context menu", "popover editor-context-menu"],
-      ["popup", "table size picker", "popover table-size-picker"],
-      ["popup", "date time panel", "popover date-time-pop is-time"],
-      ["popup", "graph options menu", "popover graph-options-menu"],
-      ["popup", "workspace filter", "popover workspace-filter-pop"],
-      ["popup", "filter submenu", "popover filter-sub-pop"],
-      ["popup", "remote search menu", "popover info-select-menu remote-search-menu"],
-      ["popup", "info select menu", "popover info-select-menu"],
-      ["popup", "slash menu", "popover slash-menu"],
-      ["popup", "code options menu", "popover code-options-menu"],
-      ["popup", "folder action menu", "popover folder-action-menu"],
-      ["popup", "note row menu", "popover note-row-menu"],
-      ["popup", "app menu", "app-menu-popover"],
-      ["popup", "secret insert form", "popover secret-popover secret-insert-popover"],
-      ["popup", "secret edit form", "popover secret-popover secret-edit-popover"],
-      ["popup", "secret read card", "popover secret-popover secret-read-popover"],
-      ["popup", "colour panel", "popover rt-popover rt-popover--color rt-color-panel-pop"],
-      ["popup", "text style popover", "popover rt-popover rt-popover--text-style"],
-      ["popup", "indent popover", "popover rt-popover rt-popover--indent"],
-      ["popup", "line height popover", "popover rt-popover rt-popover--line-height"],
-      ["popup", "list style popover", "popover rt-popover rt-popover--list"],
+    const cards = [
+      ["menu", "toolbar overflow menu", "popover toolbar-more-menu"],
+      ["menu", "block type menu", "popover block-type-menu"],
+      ["menu", "heading level menu", "popover heading-level-menu"],
+      ["menu", "block heading submenu", "popover block-heading-submenu"],
+      ["menu", "more note menu", "popover more-menu"],
+      ["menu", "tab context menu", "popover tab-context-menu"],
+      ["menu", "editor context menu", "popover editor-context-menu"],
+      ["menu", "graph options menu", "popover graph-options-menu"],
+      ["menu", "workspace filter", "popover workspace-filter-pop"],
+      ["menu", "filter submenu", "popover filter-sub-pop"],
+      ["menu", "remote search menu", "popover info-select-menu remote-search-menu"],
+      ["menu", "info select menu", "popover info-select-menu"],
+      ["menu", "slash menu", "popover slash-menu"],
+      ["menu", "code options menu", "popover code-options-menu"],
+      ["menu", "folder action menu", "popover folder-action-menu"],
+      ["menu", "note row menu", "popover note-row-menu"],
+      ["menu", "app menu", "app-menu-popover"],
+      ["menu", "text style popover", "popover rt-popover rt-popover--text-style"],
+      ["menu", "indent popover", "popover rt-popover rt-popover--indent"],
+      ["menu", "line height popover", "popover rt-popover rt-popover--lineheight"],
+      ["nonmenu", "anchored link form", "popover link-edit-form"],
+      ["nonmenu", "table size picker", "popover table-size-picker"],
+      ["nonmenu", "date time panel", "popover date-time-pop is-time"],
+      ["nonmenu", "date picker panel", "popover date-time-pop is-date"],
+      ["nonmenu", "secret insert form", "popover secret-popover secret-insert-popover"],
+      ["nonmenu", "secret edit form", "popover secret-popover secret-edit-popover"],
+      ["nonmenu", "secret read card", "popover secret-popover secret-read-popover"],
+      ["nonmenu", "colour panel", "popover rt-popover rt-popover--color rt-color-panel-pop"],
+      ["nonmenu", "list style popover", "popover rt-popover rt-popover--list"],
+      ["modal", "confirmation dialog", "dialog"],
       ["bar", "link hover bar", "popover link-hover-bar"],
       ["bar", "secret hover bar", "popover link-hover-bar secret-hover-bar"],
       ["bar", "selection toolbar", "popover selection-toolbar"],
     ];
     const root = document.createElement("div");
-    root.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none";
+    root.style.cssText = "position:fixed;left:-10000px;top:0;width:320px";
     document.body.appendChild(root);
-    const rows = specs.map(([kind, name, className]) => {
+    const rows = cards.map(([kind, name, className]) => {
       const el = document.createElement("div");
       el.className = className;
       root.appendChild(el);
@@ -7350,23 +7354,356 @@ test("Medium popup density applies 10px padding to anchored forms, menus and the
         name,
         padding: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft],
         radius: style.borderRadius,
+        gap: style.gap,
       };
     });
     root.remove();
-    return { token: getComputedStyle(document.documentElement).getPropertyValue("--popup-pad").trim(), rows };
+    const css = getComputedStyle(document.documentElement);
+    const tokens = {};
+    for (const key of [
+      "--popup-pad",
+      "--popup-gap",
+      "--date-time-wheel-gap",
+      "--popup-item-height",
+      "--popup-item-px",
+      "--popup-item-radius",
+      "--popup-caption-pad",
+      "--popup-menu-pad",
+      "--popup-menu-row-gap",
+      "--popup-menu-row-pad-block",
+      "--popup-menu-icon-gap",
+      "--popup-menu-icon-size",
+      "--popup-menu-line-height",
+      "--popup-menu-separator-height",
+    ]) tokens[key] = css.getPropertyValue(key).trim();
+    return { rows, tokens };
   })()`);
-  assert.equal(result.token, "10px");
-  assert.equal(result.rows.length, 29);
+  assert.equal(result.tokens["--popup-pad"], "12px");
+  assert.equal(result.tokens["--popup-gap"], "0px");
+  assert.equal(result.tokens["--date-time-wheel-gap"], "2px");
+  assert.equal(result.tokens["--popup-item-height"], "30px");
+  assert.equal(result.tokens["--popup-item-px"], "8px");
+  assert.equal(result.tokens["--popup-item-radius"], "6px");
+  assert.equal(result.tokens["--popup-caption-pad"], "8px");
+  assert.equal(result.tokens["--popup-menu-pad"], "4px");
+  assert.equal(result.tokens["--popup-menu-row-gap"], "4px");
+  assert.equal(result.tokens["--popup-menu-row-pad-block"], "4px");
+  assert.equal(result.tokens["--popup-menu-icon-gap"], "6px");
+  assert.equal(result.tokens["--popup-menu-icon-size"], "14px");
+  assert.equal(result.tokens["--popup-menu-line-height"], "20px");
+  assert.match(result.tokens["--popup-menu-separator-height"], /^(?:0?\.5)px$/);
+  const expected = {
+    menu: { padding: "4px", radius: "12px", gap: "0px" },
+    nonmenu: { padding: "12px", radius: "12px" },
+    modal: { padding: "24px", radius: "16px" },
+    bar: { padding: "4px", radius: "12px" },
+  };
+  const counts = { menu: 0, nonmenu: 0, modal: 0, bar: 0 };
   for (const row of result.rows) {
-    const expected = row.kind === "bar" ? "4px" : "10px";
-    assert.deepEqual(row.padding, [expected, expected, expected, expected], `${row.name} four-side padding`);
+    counts[row.kind] += 1;
+    const want = expected[row.kind];
+    assert.deepEqual(row.padding, Array(4).fill(want.padding), `${row.name} four-side padding`);
+    assert.equal(row.radius, want.radius, `${row.name} radius`);
+    if (want.gap) assert.equal(row.gap, want.gap, `${row.name} layout gap`);
   }
-  const popupRows = result.rows.filter((row) => row.kind === "popup");
-  const barRows = result.rows.filter((row) => row.kind === "bar");
-  assert.equal(popupRows.length, 26);
-  assert.equal(barRows.length, 3);
-  assert.deepEqual(popupRows.map((row) => row.radius), Array(26).fill("12px"), "popup radius stays 12px after the Medium inset change");
-  assert.deepEqual(barRows.map((row) => row.radius), Array(3).fill("12px"), "floating toolbars keep their 12px outer radius");
+  assert.deepEqual(counts, { menu: 20, nonmenu: 9, modal: 1, bar: 3 });
+  await assertNoRuntimeErrors();
+});
+
+test("menu and select rows use the 30px DSH rhythm with Vein radii, fonts and 4px row gaps", async () => {
+  await gotoFresh();
+  const out = await evaluate(`(() => {
+    const root = document.createElement("div");
+    root.id = "ui-dsh-style-probe";
+    root.style.cssText = "position:fixed;left:-10000px;top:0;width:320px";
+    document.body.appendChild(root);
+    const make = (tag, className, parent, html = "") => {
+      const el = document.createElement(tag);
+      el.className = className;
+      if (html) el.innerHTML = html;
+      parent.appendChild(el);
+      return el;
+    };
+    const result = {};
+    const row = (el) => {
+      const s = getComputedStyle(el);
+      return {
+        height: Math.round(el.getBoundingClientRect().height),
+        padding: [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft],
+        gap: s.gap,
+        radius: s.borderRadius,
+        lineHeight: s.lineHeight,
+        marginTop: s.marginTop,
+      };
+    };
+    const icon = (el) => {
+      const s = getComputedStyle(el);
+      return { width: s.width, height: s.height };
+    };
+    const label = (el) => {
+      const s = getComputedStyle(el);
+      return {
+        padding: [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft],
+        lineHeight: s.lineHeight,
+        fontSize: s.fontSize,
+        fontWeight: s.fontWeight,
+      };
+    };
+    const more = make("div", "popover more-menu", root);
+    const moreFirst = make("button", "menu-item", more, '<svg class="icon"></svg><span class="menu-label">保存当前修改</span><svg class="icon menu-check"></svg>');
+    moreFirst.id = "uiDshMoreFirst";
+    const moreSecond = make("button", "menu-item", more, '<svg class="icon"></svg><span class="menu-label">复制 Markdown</span>');
+    const separator = make("span", "menu-separator", more);
+    const sepStyle = getComputedStyle(separator);
+    result.more = {
+      first: row(moreFirst),
+      second: row(moreSecond),
+      icon: icon(moreFirst.querySelector(".menu-item > .icon") || moreFirst.querySelector(".icon")),
+      check: icon(moreFirst.querySelector(".menu-check")),
+      separator: { height: sepStyle.height, margin: [sepStyle.marginTop, sepStyle.marginRight, sepStyle.marginBottom, sepStyle.marginLeft] },
+    };
+
+    const filter = make("div", "popover workspace-filter-pop", root);
+    const group = make("div", "filter-pop-group", filter);
+    const filterLabel = make("span", "filter-pop-label", group, "筛选笔记");
+    const filterFirst = make("button", "filter-pop-item", group, '<svg class="icon"></svg><span class="filter-pop-text">全部笔记</span><svg class="icon filter-pop-check"></svg>');
+    filterFirst.id = "uiDshFilterFirst";
+    const filterSecond = make("button", "filter-pop-item", group, '<svg class="icon"></svg><span class="filter-pop-text">仅显示评审</span><span class="filter-pop-count">3</span>');
+    result.filter = {
+      label: label(filterLabel),
+      first: row(filterFirst),
+      second: row(filterSecond),
+      icon: icon(filterFirst.querySelector(".icon")),
+      textLineHeight: getComputedStyle(filterFirst.querySelector(".filter-pop-text")).lineHeight,
+    };
+
+    const select = make("div", "popover info-select-menu remote-search-menu", root);
+    const selectFirst = make("button", "info-select-option remote-search-option", select, '<svg class="icon info-select-check"></svg><span class="remote-search-option-title">全部笔记</span>');
+    const selectSecond = make("button", "info-select-option remote-search-option", select, '<svg class="icon info-select-check"></svg><span class="remote-search-option-title">仅显示评审</span>');
+    result.select = {
+      containerGap: getComputedStyle(select).gap,
+      first: row(selectFirst),
+      second: row(selectSecond),
+      check: icon(selectFirst.querySelector(".info-select-check")),
+    };
+
+    const app = make("div", "app-menu-popover", root);
+    const appFirst = make("button", "app-menu-item", app, '<svg class="icon"></svg><span>检查更新…</span>');
+    appFirst.id = "uiDshAppFirst";
+    const appSecond = make("button", "app-menu-item", app, '<svg class="icon"></svg><span>关于知脉</span>');
+    result.app = { first: row(appFirst), second: row(appSecond), icon: icon(appFirst.querySelector(".icon")) };
+
+    const graph = make("div", "popover graph-options-menu", root);
+    const graphCaption = make("p", "graph-menu-caption", graph, "图谱显示");
+    const graphFirst = make("button", "graph-menu-toggle", graph, '<span class="graph-menu-option-text">显示标签</span><span class="graph-menu-switch"></span>');
+    graphFirst.id = "uiDshGraphFirst";
+    const graphSecond = make("button", "graph-menu-toggle", graph, '<span class="graph-menu-option-text">显示连线</span><span class="graph-menu-switch"></span>');
+    result.graph = { caption: label(graphCaption), first: row(graphFirst), second: row(graphSecond) };
+
+    const toolbar = make("div", "popover toolbar-more-menu", root);
+    const toolbarHeading = make("p", "toolbar-more-heading", toolbar, "插入");
+    const toolbarFirst = make("button", "editor-tool-button editor-icon-button", toolbar, '<svg class="icon"></svg>');
+    toolbarFirst.setAttribute("aria-label", "插入链接");
+    toolbarFirst.id = "uiDshToolbarFirst";
+    const toolbarSecond = make("button", "editor-tool-button editor-icon-button", toolbar, '<svg class="icon"></svg>');
+    toolbarSecond.setAttribute("aria-label", "插入表格");
+    const toolbarGlyphRow = make("button", "editor-tool-button rt-picker", toolbar, '<span class="rt-glyph rt-glyph-marker"><svg></svg></span><span class="menu-label">背景颜色</span>');
+    toolbarGlyphRow.setAttribute("aria-label", "背景颜色");
+    result.toolbar = {
+      heading: label(toolbarHeading),
+      first: row(toolbarFirst),
+      second: row(toolbarSecond),
+      icon: icon(toolbarFirst.querySelector(".icon")),
+      glyph: icon(toolbarGlyphRow.querySelector(".rt-glyph")),
+      glyphSvg: icon(toolbarGlyphRow.querySelector(".rt-glyph > svg")),
+    };
+
+    const rt = make("div", "popover rt-popover rt-popover--text-style", root);
+    const rtFirst = make("button", "menu-item rt-menu-item", rt, '<svg class="icon"></svg><span class="menu-label">上标</span><svg class="icon rt-item-check"></svg>');
+    const rtSecond = make("button", "menu-item rt-menu-item", rt, '<svg class="icon"></svg><span class="menu-label">下标</span><svg class="icon rt-item-check"></svg>');
+    result.rt = {
+      first: row(rtFirst),
+      second: row(rtSecond),
+      icon: icon(rtFirst.querySelector(".icon")),
+      check: icon(rtFirst.querySelector(".rt-item-check")),
+    };
+
+    const rtValue = make("div", "popover rt-popover rt-popover--lineheight", root);
+    const rtValueFirst = make("button", "menu-item rt-menu-item rt-value-item", rtValue, '<span class="menu-label">默认</span><span class="rt-value-number">1.5</span>');
+    const rtValueSecond = make("button", "menu-item rt-menu-item rt-value-item", rtValue, '<span class="menu-label">1.5</span><span class="rt-value-number">1.5</span>');
+    result.rtValue = {
+      first: row(rtValueFirst),
+      second: row(rtValueSecond),
+      numberLineHeight: getComputedStyle(rtValueFirst.querySelector(".rt-value-number")).lineHeight,
+    };
+
+    const block = make("div", "popover block-type-menu", root);
+    const blockFirst = make("button", "menu-item", block, '<span class="menu-label">正文</span>');
+    const anchor = make("div", "block-heading-submenu-anchor", block);
+    const blockTitle = make("button", "menu-item block-heading-parent", anchor, '<span class="menu-label">标题</span>');
+    const blockNext = make("button", "menu-item", block, '<span class="menu-label">代码块</span>');
+    result.block = {
+      first: row(blockFirst),
+      title: row(blockTitle),
+      next: row(blockNext),
+      anchorMargin: getComputedStyle(anchor).marginTop,
+    };
+
+    const code = make("div", "popover code-options-menu", root);
+    const codeLabel = make("p", "code-options-label", code, "显示与排版");
+    const codeFirst = make("button", "menu-item", code, '<svg class="icon"></svg><span class="menu-label">自动换行</span><svg class="icon menu-check"></svg>');
+    const codeSecond = make("button", "menu-item", code, '<svg class="icon"></svg><span class="menu-label">显示行号</span><svg class="icon menu-check"></svg>');
+    result.code = {
+      label: label(codeLabel),
+      first: row(codeFirst),
+      second: row(codeSecond),
+      icon: icon(codeFirst.querySelector(".icon")),
+    };
+
+    const slash = make("div", "popover slash-menu", root);
+    const slashFirst = make("button", "menu-item", slash, '<svg class="icon"></svg><span class="menu-label">正文</span>');
+    slashFirst.id = "uiDshSlashFirst";
+    const slashSecond = make("button", "menu-item", slash, '<svg class="icon"></svg><span class="menu-label">标题 1</span>');
+    result.slash = { first: row(slashFirst), second: row(slashSecond), icon: icon(slashFirst.querySelector(".icon")) };
+
+    const context = make("div", "popover editor-context-menu", root);
+    const contextFirst = make("button", "menu-item", context, '<svg class="icon"></svg><span class="menu-label">转化为</span>');
+    const contextSecond = make("button", "menu-item", context, '<svg class="icon"></svg><span class="menu-label">复制</span>');
+    result.context = { first: row(contextFirst), second: row(contextSecond), icon: icon(contextFirst.querySelector(".icon")) };
+
+    const timeCol = make("div", "dt-time-col", root);
+    const timeStyle = getComputedStyle(timeCol);
+    result.timeCol = {
+      gap: timeStyle.gap,
+      height: timeStyle.height,
+      paddingTop: timeStyle.paddingTop,
+      paddingBottom: timeStyle.paddingBottom,
+    };
+    const colorProbe = (name) => {
+      const sample = document.createElement("span");
+      sample.style.background = "var(" + name + ")";
+      root.appendChild(sample);
+      const value = getComputedStyle(sample).backgroundColor;
+      sample.remove();
+      return value;
+    };
+    result.palette = {
+      menu: colorProbe("--a-020"),
+      app: colorProbe("--a-006"),
+      filter: colorProbe("--a-023"),
+      graph: colorProbe("--surface-hover"),
+    };
+    return result;
+  })()`);
+
+  const expectedRow = (value, name, marginTop = "0px") => {
+    assert.equal(value.height, 30, `${name} height: ${JSON.stringify(value)}`);
+    assert.deepEqual(value.padding, ["4px", "8px", "4px", "8px"], `${name} padding`);
+    assert.equal(value.gap, "6px", `${name} icon gap`);
+    assert.equal(value.radius, "6px", `${name} radius`);
+    assert.equal(value.lineHeight, "20px", `${name} line height`);
+    assert.equal(value.marginTop, marginTop, `${name} row gap`);
+  };
+  const expectedLabel = (value, name) => {
+    assert.deepEqual(value.padding, ["8px", "8px", "8px", "8px"], `${name} square padding`);
+    assert.equal(value.lineHeight, "15px", `${name} line height`);
+    assert.equal(value.fontSize, "11.5px", `${name} keeps Vein font size`);
+    assert.equal(value.fontWeight, "500", `${name} keeps Vein font weight`);
+  };
+  const expectedIcon = (value, name) => {
+    assert.deepEqual(value, { width: "14px", height: "14px" }, `${name} icon size`);
+  };
+
+  expectedRow(out.more.first, "more-menu first row");
+  expectedRow(out.more.second, "more-menu second row", "4px");
+  expectedIcon(out.more.icon, "more-menu icon");
+  expectedIcon(out.more.check, "more-menu check");
+  assert.deepEqual(out.more.separator, { height: "0.5px", margin: ["3px", "8px", "3px", "8px"] });
+
+  expectedLabel(out.filter.label, "filter heading");
+  expectedRow(out.filter.first, "filter first row");
+  expectedRow(out.filter.second, "filter second row", "4px");
+  expectedIcon(out.filter.icon, "filter icon");
+  assert.equal(out.filter.textLineHeight, "20px");
+
+  assert.equal(out.select.containerGap, "0px");
+  expectedRow(out.select.first, "select first option");
+  expectedRow(out.select.second, "select second option", "4px");
+  expectedIcon(out.select.check, "select check");
+
+  expectedRow(out.app.first, "app menu first row");
+  expectedRow(out.app.second, "app menu second row", "4px");
+  expectedIcon(out.app.icon, "app menu icon");
+
+  expectedLabel(out.graph.caption, "graph caption");
+  expectedRow(out.graph.first, "graph first row");
+  expectedRow(out.graph.second, "graph second row", "4px");
+
+  expectedLabel(out.toolbar.heading, "toolbar heading");
+  expectedRow(out.toolbar.first, "toolbar first row");
+  expectedRow(out.toolbar.second, "toolbar second row", "4px");
+  expectedIcon(out.toolbar.icon, "toolbar row icon");
+  expectedIcon(out.toolbar.glyph, "toolbar row glyph");
+  expectedIcon(out.toolbar.glyphSvg, "toolbar row glyph artwork");
+
+  expectedRow(out.rt.first, "rt first row");
+  expectedRow(out.rt.second, "rt second row", "4px");
+  expectedIcon(out.rt.icon, "rt row icon");
+  expectedIcon(out.rt.check, "rt check");
+
+  expectedRow(out.rtValue.first, "rt value first row");
+  expectedRow(out.rtValue.second, "rt value second row", "4px");
+  assert.equal(out.rtValue.numberLineHeight, "20px", "rt value number follows dense row line-height");
+
+  expectedRow(out.block.first, "block first row");
+  expectedRow(out.block.title, "block title row");
+  expectedRow(out.block.next, "block next row", "4px");
+  assert.equal(out.block.anchorMargin, "4px");
+
+  expectedLabel(out.code.label, "code options heading");
+  expectedRow(out.code.first, "code options first row");
+  expectedRow(out.code.second, "code options second row", "4px");
+  expectedIcon(out.code.icon, "code options row icon");
+
+  expectedRow(out.slash.first, "slash first row");
+  expectedRow(out.slash.second, "slash second row", "4px");
+  expectedIcon(out.slash.icon, "slash row icon");
+
+  expectedRow(out.context.first, "context first row");
+  expectedRow(out.context.second, "context second row", "4px");
+  expectedIcon(out.context.icon, "context row icon");
+
+  assert.deepEqual(out.timeCol, { gap: "2px", height: "172px", paddingTop: "70px", paddingBottom: "70px" });
+
+  await send("DOM.enable");
+  await send("CSS.enable");
+  const { root: documentRoot } = await send("DOM.getDocument", { depth: 0 });
+  const forcedBackground = async (selector, pseudo) => {
+    const { nodeId } = await send("DOM.querySelector", { nodeId: documentRoot.nodeId, selector });
+    assert.ok(nodeId, `missing forced-state probe ${selector}`);
+    await send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [pseudo] });
+    // Rows animate their background, so let the forced state settle before
+    // comparing the final Vein colour (not an in-between transition frame).
+    await sleep(220);
+    const value = await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).backgroundColor`);
+    await send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
+    return value;
+  };
+  try {
+    for (const [pseudo, state] of [
+      ["hover", "hover"],
+      ["focus-visible", "focus-visible"],
+    ]) {
+      assert.equal(await forcedBackground("#uiDshMoreFirst", pseudo), out.palette.menu, `menu ${state} keeps Vein a-020`);
+      assert.equal(await forcedBackground("#uiDshSlashFirst", pseudo), out.palette.menu, `slash ${state} keeps Vein a-020`);
+      assert.equal(await forcedBackground("#uiDshToolbarFirst", pseudo), out.palette.menu, `toolbar ${state} keeps Vein a-020`);
+      assert.equal(await forcedBackground("#uiDshAppFirst", pseudo), out.palette.app, `app menu ${state} keeps Vein a-006`);
+      assert.equal(await forcedBackground("#uiDshFilterFirst", pseudo), out.palette.filter, `filter ${state} keeps Vein a-023`);
+      assert.equal(await forcedBackground("#uiDshGraphFirst", pseudo), out.palette.graph, `graph ${state} keeps Vein surface-hover`);
+    }
+  } finally {
+    await evaluate(`document.getElementById("ui-dsh-style-probe")?.remove()`);
+  }
   await assertNoRuntimeErrors();
 });
 

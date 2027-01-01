@@ -1,0 +1,262 @@
+/* Shared popup rhythm: menu-class popups use the compact DSH dense menu
+   metrics (4px outer, 30px rows, 4px row gap); other popups keep the regular
+   --popup-pad inset. Loaded after component styles so this composes with the
+   light/dark theme tokens without changing colors, font sizes or weights. */
+
+/* ── Menu / select cards ─────────────────────────────────────────────── */
+.toolbar-more-menu,
+.block-type-menu,
+.heading-level-menu,
+.block-heading-submenu,
+.more-menu,
+.folder-action-menu,
+.note-row-menu,
+.tab-context-menu,
+.editor-context-menu,
+.code-options-menu,
+.slash-menu,
+.workspace-filter-pop,
+.filter-sub-pop,
+.graph-options-menu,
+.popover.graph-options-menu,
+.app-menu-popover,
+.info-select-menu,
+.remote-search-menu,
+.rt-popover {
+  padding: var(--popup-menu-pad);
+  gap: 0;
+  border-radius: var(--popup-radius);
+}
+
+/* The ordered-list picker is a custom preview-card panel, not a row menu. */
+.rt-popover.rt-popover--list {
+  padding: var(--popup-pad);
+}
+
+/* DSH keeps the two-column context submenu grid at a 4px gutter. */
+.block-heading-submenu.editor-context-submenu:not([hidden]) {
+  gap: var(--popup-menu-row-gap);
+}
+
+/* Non-menu time pickers no longer inherit --popup-gap once it is cleared for
+   menu rows. Preserve the wheel's independent geometry (two 32px rows + gaps)
+   so five complete values still fit and the lens stays centred. */
+.date-time-pop,
+.date-time-pop.is-time,
+.dt-time-col {
+  gap: var(--date-time-wheel-gap);
+}
+
+.dt-time-col {
+  height: calc(var(--control-height) * 5 + var(--date-time-wheel-gap) * 4 + 4px);
+  padding: calc((var(--control-height) * 4 + var(--date-time-wheel-gap) * 4 + 4px) / 2) 0;
+}
+
+/* ── Group headings ─────────────────────────────────────────────────── */
+/* Padding is square (8px) on all sides; font size / weight stay Vein's. */
+.toolbar-more-menu .toolbar-more-heading,
+.filter-pop-label,
+.graph-menu-caption,
+.code-options-label {
+  margin: 0;
+  padding: var(--popup-caption-pad);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 15px;
+}
+
+/* The code-options caption sits directly above its first row; the old
+   negative pull-up was for the previous compact heading rhythm. */
+.code-options-menu .code-options-label + .menu-item {
+  margin-top: 0;
+}
+
+/* ── Interactive rows: DSH dense metric, Vein radii + typography ─────── */
+:is(
+  .menu-item,
+  .filter-pop-item,
+  .info-select-option,
+  .remote-search-option,
+  .app-menu-item,
+  .graph-menu-toggle,
+  .rt-menu-item
+) {
+  box-sizing: border-box;
+  height: auto;
+  min-height: var(--popup-item-height);
+  padding: var(--popup-menu-row-pad-block) var(--popup-item-px);
+  gap: var(--popup-menu-icon-gap);
+  border-radius: var(--popup-item-radius);
+  line-height: var(--popup-menu-line-height);
+}
+
+/* Desktop's remote-search option also carries the combined select/remote
+   selector, so mirror that specificity explicitly. */
+.info-select-option.remote-search-option {
+  box-sizing: border-box;
+  height: auto;
+  min-height: var(--popup-item-height);
+  padding: var(--popup-menu-row-pad-block) var(--popup-item-px);
+  gap: var(--popup-menu-icon-gap);
+  border-radius: var(--popup-item-radius);
+  line-height: var(--popup-menu-line-height);
+}
+
+.filter-pop-item .filter-pop-text {
+  line-height: var(--popup-menu-line-height);
+}
+
+.slash-menu .menu-item {
+  gap: var(--popup-menu-icon-gap);
+}
+
+.toolbar-more-menu .editor-tool-button,
+.toolbar-more-menu .editor-tool-button.editor-icon-button {
+  box-sizing: border-box;
+  height: auto;
+  min-height: var(--popup-item-height);
+  padding: var(--popup-menu-row-pad-block) var(--popup-item-px);
+  gap: var(--popup-menu-icon-gap);
+  border-radius: var(--popup-item-radius);
+  line-height: var(--popup-menu-line-height);
+}
+
+.rt-popover .rt-menu-item {
+  box-sizing: border-box;
+  height: auto;
+  min-height: var(--popup-item-height);
+  padding: var(--popup-menu-row-pad-block) var(--popup-item-px);
+  gap: var(--popup-menu-icon-gap);
+  border-radius: var(--popup-item-radius);
+  line-height: var(--popup-menu-line-height);
+}
+
+/* Indent / line-height rows keep their two-column layout but share the dense
+   row's 6px inner gap instead of the old !important 8px value. */
+.rt-popover .rt-menu-item.rt-value-item {
+  gap: var(--popup-menu-icon-gap) !important;
+}
+
+.rt-popover .rt-value-number {
+  line-height: var(--popup-menu-line-height);
+}
+
+/* Adjacent interactive rows get the same 4px gap as the card inset. Labels
+   and separators keep their own rhythm; the grouped two-column grid uses its
+   own 4px gutter instead of vertical row margins. */
+:is(
+  .menu-item,
+  .filter-pop-item,
+  .info-select-option,
+  .remote-search-option,
+  .app-menu-item,
+  .graph-menu-toggle,
+  .rt-menu-item
+) + :is(
+  .menu-item,
+  .filter-pop-item,
+  .info-select-option,
+  .remote-search-option,
+  .app-menu-item,
+  .graph-menu-toggle,
+  .rt-menu-item
+) {
+  margin-top: var(--popup-menu-row-gap);
+}
+
+.menu-item + .block-heading-submenu-anchor,
+.block-heading-submenu-anchor + .menu-item {
+  margin-top: var(--popup-menu-row-gap);
+}
+
+.toolbar-more-menu .editor-tool-button + .editor-tool-button,
+.toolbar-more-menu .editor-tool-button + .menu-item,
+.toolbar-more-menu .menu-item + .editor-tool-button {
+  margin-top: var(--popup-menu-row-gap);
+}
+
+.block-heading-submenu.editor-context-submenu > .menu-item {
+  margin-top: 0;
+}
+
+.info-select-menu > * + * {
+  margin-top: var(--popup-menu-row-gap);
+}
+
+.remote-search-status {
+  min-height: var(--popup-item-height);
+  padding: var(--popup-menu-row-pad-block) var(--popup-item-px);
+}
+
+/* ── Keyboard focus keeps each menu family's original Vein hover colour. ─
+   The app menu already had both states; the other families only painted
+   :hover before this pass, so mirror their existing colour on focus-visible
+   without replacing any existing hover hue. */
+.menu-item:focus-visible {
+  background: var(--a-020);
+  color: var(--text);
+}
+
+.slash-menu .menu-item:focus-visible {
+  background: var(--a-020);
+  color: var(--text);
+}
+
+.toolbar-more-menu .editor-tool-button:focus-visible:not(:disabled):not([aria-pressed="true"]):not(.is-active) {
+  background: var(--a-020);
+  color: var(--text);
+}
+
+.filter-pop-item:focus-visible {
+  background: var(--a-023);
+  color: var(--text);
+}
+
+.graph-menu-toggle:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+/* ── Separators ─────────────────────────────────────────────────────── */
+.more-menu .menu-separator,
+.folder-action-menu .menu-separator,
+.note-row-menu .menu-separator,
+.tab-context-menu .menu-separator,
+.editor-context-menu .menu-separator,
+.code-options-menu .menu-separator {
+  flex: none;
+  height: var(--popup-menu-separator-height);
+  margin: var(--popup-separator-margin);
+}
+
+/* ── Menu icons: DSH 14px, without touching text fonts ──────────────── */
+.menu-item > .icon,
+.filter-pop-item > .icon,
+.info-select-option > .icon,
+.info-select-check,
+.remote-search-option > .icon:first-child,
+.app-menu-item > .icon,
+.rt-popover .rt-menu-item .icon {
+  width: var(--popup-menu-icon-size);
+  height: var(--popup-menu-icon-size);
+}
+
+.toolbar-more-menu .menu-item .icon:first-child,
+.toolbar-more-menu .editor-tool-button .icon,
+.toolbar-more-menu .rt-picker .rt-glyph,
+.toolbar-more-menu .rt-picker .rt-glyph > svg {
+  width: var(--popup-menu-icon-size);
+  height: var(--popup-menu-icon-size);
+}
+
+.editor-context-menu .menu-item .icon:first-child,
+.code-options-menu .menu-item .icon:first-child,
+.slash-menu .menu-item .icon:first-child {
+  width: var(--popup-menu-icon-size);
+  height: var(--popup-menu-icon-size);
+}
+
+.rt-popover .rt-item-check {
+  width: var(--popup-menu-icon-size) !important;
+  height: var(--popup-menu-icon-size) !important;
+}

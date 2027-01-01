@@ -161,17 +161,28 @@
   --editor-gutter-x: 32px;
   --editor-chrome-pad-x: 16px;
 
-  /* Shared floating-popup rhythm: AI access, More/folder/tab menus, the
-     workspace filter (+ submenu) and graph options use the same outer inset,
-     item inset, row height, gap, caption and separator spacing. */
-  --popup-pad: 10px;
-  --popup-gap: 2px;
+  /* Shared floating-popup tokens. --popup-pad is the 12px inset for non-menu
+     panels; menu-class popups use the --popup-menu-* cycle below. The legacy
+     --popup-gap is cleared so menu rows own their 4px spacing; non-menu
+     internals (the two-column time wheel) use --date-time-wheel-gap. */
+  --popup-pad: 12px;
+  --popup-gap: 0px;
+  --date-time-wheel-gap: 2px;
   --popup-radius: 12px;
-  --popup-item-height: 32px;
+  --popup-item-height: 30px;
   --popup-item-radius: 6px;
-  --popup-item-px: 10px;
-  --popup-caption-pad: 4px 10px;
-  --popup-separator-margin: 4px 2px;
+  --popup-item-px: 8px;
+  --popup-caption-pad: 8px;
+  --popup-separator-margin: 3px 8px;
+  /* Menu-class popups use DSH's dense rhythm; all other popups use
+     --popup-pad above. Row gap equals the 4px menu inset. */
+  --popup-menu-pad: 4px;
+  --popup-menu-row-gap: 4px;
+  --popup-menu-row-pad-block: 4px;
+  --popup-menu-icon-gap: 6px;
+  --popup-menu-icon-size: 14px;
+  --popup-menu-line-height: 20px;
+  --popup-menu-separator-height: 0.5px;
 
   /* DSH uses flat panels and one larger shadow only for floating layers. */
   --shadow-rail: none;

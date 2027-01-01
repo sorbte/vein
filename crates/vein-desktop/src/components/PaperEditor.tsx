@@ -2208,11 +2208,11 @@ export function PaperEditor({
     if (!saved?.editable?.isConnected || !saved.range?.commonAncestorContainer?.isConnected) return false;
     try {
       saved.editable.focus({ preventScroll: true });
+      restoreInlineSelectionRange(saved.editable, saved.range.cloneRange());
       const selection = window.getSelection();
-      if (!selection) return false;
-      selection.removeAllRanges();
-      selection.addRange(saved.range.cloneRange());
-      rtStateRef.current.editorSelection = { editable: saved.editable, range: saved.range.cloneRange() };
+      if (selection?.rangeCount) {
+        rtStateRef.current.editorSelection = { editable: saved.editable, range: selection.getRangeAt(0).cloneRange() };
+      }
       return true;
     } catch {
       return false;
@@ -2226,12 +2226,30 @@ export function PaperEditor({
     if (!selection) return false;
     try {
       saved.editable.focus({ preventScroll: true });
-      selection.removeAllRanges();
-      selection.addRange(saved.range.cloneRange());
+      restoreInlineSelectionRange(saved.editable, saved.range.cloneRange());
       return true;
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Live DOM Ranges auto-migrate to a parent boundary when a temporary zero-width
+   * caret anchor is removed. If that migration leaves the range at an outside
+   * boundary right after a capsule (which Chromium paints inside the capsule),
+   * restore the visible outside caret anchor instead of the ambiguous offset.
+   */
+  function restoreInlineSelectionRange(editable: HTMLElement, range: Range): void {
+    if (range.collapsed && editable.contains(range.startContainer)) {
+      const inline = precedingInlineAtBoundary(
+        range.startContainer,
+        range.startOffset,
+        editable,
+        `a.wikilink, code.inline-code, .${SECRET_FIELD_CLASS}`,
+      );
+      if (inline && rich?.placeOutsideCaretAfterCapsule?.(inline)) return;
+    }
+    selectRange(range);
   }
 
   useLayoutEffect(() => {
@@ -2613,7 +2631,10 @@ export function PaperEditor({
    * restore a usable caret, and surface the limit with a toast.
    */
   function enforceSecretLabelLimits(editor: HTMLElement | null): boolean {
-    if (!editor) return false;
+    // Never rewrite a label while an IME composition is active: replacing
+    // label.textContent destroys the composition text node and preedit range.
+    // The compositionend handler enforces the limit once composition settles.
+    if (!editor || compositionActiveRef.current) return false;
     let changed = false;
     let limited = false;
     for (const label of Array.from(editor.querySelectorAll<HTMLElement>(`.${SECRET_LABEL_CLASS}`))) {
@@ -2623,13 +2644,32 @@ export function PaperEditor({
       const hasMarkup = Boolean(label.querySelector("*"));
       const overLimit = Array.from(cleaned).length > SECRET_LABEL_MAX_CHARS;
       if (cleaned === raw && !overLimit && !hasMarkup) continue;
+      const selection = window.getSelection();
+      let restoreOffset: number | null = null;
+      if (
+        document.activeElement === editor &&
+        selection &&
+        selection.rangeCount > 0 &&
+        selection.isCollapsed &&
+        selection.anchorNode &&
+        label.contains(selection.anchorNode)
+      ) {
+        try {
+          const prefix = document.createRange();
+          prefix.selectNodeContents(label);
+          prefix.setEnd(selection.anchorNode, selection.anchorOffset);
+          restoreOffset = prefix.toString().replace(/\u200b/g, "").length;
+        } catch {
+          restoreOffset = normalized.length;
+        }
+      }
       if (label.textContent !== normalized || hasMarkup) {
         label.textContent = normalized;
         changed = true;
-        if (document.activeElement === editor) {
+        if (restoreOffset !== null && label.firstChild?.nodeType === Node.TEXT_NODE) {
           const range = document.createRange();
-          range.selectNodeContents(label);
-          range.collapse(false);
+          range.setStart(label.firstChild, Math.min(restoreOffset, normalized.length));
+          range.collapse(true);
           selectRange(range);
         }
       }
@@ -2717,7 +2757,13 @@ export function PaperEditor({
     return null;
   }
 
-  function trailingInlineElementAtCaret(): HTMLElement | null {
+  /**
+   * Return the capsule that ends immediately before the caret's outside
+   * boundary (following text offset 0, wrapper start or parent boundary after
+   * a capsule). A caret inside a link/secret label — including its label tail —
+   * is not a boundary and stays inside that label for typing and IME.
+   */
+  function boundaryInlineElementAtCaret(): HTMLElement | null {
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) return null;
     const range = selection.getRangeAt(0);
@@ -2725,38 +2771,19 @@ export function PaperEditor({
     const node = range.startContainer;
     const editable = closestEditable(node);
     if (!editable || !editable.closest("#blocks") || !editable.isContentEditable) return null;
-    const boundaryInline = precedingInlineAtBoundary(
+    return precedingInlineAtBoundary(
       node,
       range.startOffset,
       editable,
       `a.wikilink, code.inline-code, .${SECRET_FIELD_CLASS}`,
     );
-    if (boundaryInline) return boundaryInline;
-    const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
-    const inline = element?.closest<HTMLElement>(`a.wikilink, .${SECRET_FIELD_CLASS}`) ?? null;
-    if (!inline || !editable.contains(inline)) return null;
-    if (inline.matches(`.${SECRET_FIELD_CLASS}`)) {
-      const label = inline.querySelector<HTMLElement>(`.${SECRET_LABEL_CLASS}`);
-      // An empty encrypted label has no tail to escape: clicking its visible
-      // placeholder is the documented way to type a new outer label. A caret
-      // after the field itself was already handled as a boundary above.
-      if (label && secretLabelElementText(label) === "" && inline.contains(node)) return null;
-    }
-    const tail = document.createRange();
-    try {
-      tail.setStart(range.startContainer, range.startOffset);
-      tail.setEnd(inline, inline.childNodes.length);
-    } catch {
-      return null;
-    }
-    return tail.toString() === "" ? inline : null;
   }
 
   function handleTrailingInlineBeforeInput(event: InputEvent): void {
     if (event.defaultPrevented) return;
     if (event.inputType !== "insertText" && event.inputType !== "insertReplacementText") return;
     if (typeof event.data !== "string" || !event.data) return;
-    const inline = trailingInlineElementAtCaret();
+    const inline = boundaryInlineElementAtCaret();
     if (!inline) return;
     const parent = inline.parentNode;
     const editable = closestEditable(inline);
@@ -2787,19 +2814,16 @@ export function PaperEditor({
    * before the IME starts, so preedit and committed text stay outside the tag.
    */
   function escapeTrailingInlineForComposition(): void {
-    const inline = trailingInlineElementAtCaret();
+    const inline = boundaryInlineElementAtCaret();
     if (!inline || !inline.parentNode) return;
     const editable = closestEditable(inline);
     if (!editable || !editable.isContentEditable) return;
     const range = currentRange();
     if (!range || !range.collapsed || !editable.contains(range.commonAncestorContainer)) return;
-    const insideInline = inline === range.startContainer || inline.contains(range.startContainer);
     editable.focus({ preventScroll: true });
     selectRange(range);
     const anchor = document.createTextNode(ZERO_WIDTH);
-    if (insideInline) {
-      inline.parentNode.insertBefore(anchor, inline.nextSibling);
-    } else if (range.startContainer.nodeType === Node.TEXT_NODE) {
+    if (range.startContainer.nodeType === Node.TEXT_NODE) {
       const text = range.startContainer as Text;
       const offset = Math.max(0, Math.min(range.startOffset, text.data.length));
       if (offset >= text.data.length) {
@@ -6358,7 +6382,10 @@ export function PaperEditor({
       if (!target || !root.contains(target)) return;
       if (anchor) cleanupCompositionCaretAnchor(anchor);
       const editable = target.closest<HTMLElement>('[contenteditable="true"]');
-      if (editable && root.contains(editable)) canonicalizeInlineEditingDom(editable);
+      if (editable && root.contains(editable)) {
+        canonicalizeInlineEditingDom(editable);
+        enforceSecretLabelLimits(editable);
+      }
       if (wasComposing && !sameSnapshot(historyRef.current.settled, collectSnapshot())) recordEdit();
     };
     root.addEventListener("beforeinput", onBeforeInput, true);

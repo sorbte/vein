@@ -231,6 +231,90 @@ async function pressNativeKey(key, code, virtualKeyCode) {
   await sleep(160);
 }
 
+/**
+ * Measure where Chromium actually paints the blinking caret bar (in page CSS px).
+ * Programmatic Range rects and Selection anchors can claim an outside position
+ * while the caret bar is painted inside an adjacent inline capsule; diffing
+ * consecutive screenshots finds the oscillating caret bar pixels directly.
+ */
+async function measurePaintedCaretX(clip) {
+  for (const type of ["rawKeyDown", "keyUp"]) {
+    await send("Input.dispatchKeyEvent", { type, key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 });
+  }
+  const frames = [];
+  for (let index = 0; index < 5; index += 1) {
+    const shot = await send("Page.captureScreenshot", {
+      format: "png",
+      clip: { x: clip.x, y: clip.y, width: clip.width, height: clip.height, scale: 2 },
+    });
+    frames.push(shot.data);
+    await sleep(200);
+  }
+  const width = Math.round(clip.width * 2);
+  const height = Math.round(clip.height * 2);
+  return evaluate(`(async () => {
+    const frames = ${JSON.stringify(frames)};
+    const layers = [];
+    for (const b64 of frames) {
+      const img = new Image();
+      img.src = "data:image/png;base64," + b64;
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = ${width};
+      canvas.height = ${height};
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, ${width}, ${height});
+      layers.push(ctx.getImageData(0, 0, ${width}, ${height}).data);
+    }
+    const scores = new Array(${width}).fill(0);
+    for (let row = 0; row < ${height}; row += 1) {
+      for (let col = 0; col < ${width}; col += 1) {
+        const at = (row * ${width} + col) * 4;
+        let min = 255;
+        let max = 0;
+        for (const layer of layers) {
+          const value = layer[at];
+          if (value < min) min = value;
+          if (value > max) max = value;
+        }
+        if (max - min > 60) scores[col] += 1;
+      }
+    }
+    const active = [];
+    for (let col = 0; col < ${width}; col += 1) if (scores[col] >= 3) active.push(col);
+    if (!active.length) return null;
+    // Group oscillating columns into contiguous clusters (gap > 12 canvas px
+    // starts a new cluster) so unrelated animations elsewhere in the clip can
+    // never be averaged with the caret bar into a fake position.
+    const clusters = [];
+    let current = [active[0]];
+    for (let index = 1; index < active.length; index += 1) {
+      if (active[index] - active[index - 1] > 12) {
+        clusters.push(current);
+        current = [active[index]];
+      } else {
+        current.push(active[index]);
+      }
+    }
+    clusters.push(current);
+    const ranked = clusters
+      .map((cols) => {
+        const score = cols.reduce((sum, col) => sum + scores[col], 0);
+        return { cols, score };
+      })
+      .filter((cluster) => cluster.score >= 20)
+      .sort((a, b) => b.score - a.score);
+    if (!ranked.length) return null;
+    const best = ranked[0];
+    const second = ranked[1];
+    return {
+      x: ${clip.x} + best.cols.reduce((sum, col) => sum + col, 0) / best.cols.length / 2,
+      width: (best.cols[best.cols.length - 1] - best.cols[0]) / 2,
+      ambiguous: Boolean(second && second.score > best.score * 0.25),
+    };
+  })()`);
+}
+
 async function openFormFromHover() {
   const link = await rect("#blocks a.wikilink");
   await movePointer(link.cx, link.cy);
@@ -4020,7 +4104,7 @@ test("edit-link form mirrors text and target live, cancels back, and has no clea
   await assertNoRuntimeErrors();
 });
 
-test("wikilinks and inline encryption use the token colors, no underline, and tail typing stays outside", async () => {
+test("wikilinks and inline encryption use the token colors, no underline, label typing stays inside and boundary typing outside", async () => {
   await gotoFresh();
   await enterEdit();
   await evaluate(`document.documentElement.dataset.theme = "light"`);
@@ -4120,7 +4204,8 @@ test("wikilinks and inline encryption use the token colors, no underline, and ta
   await movePointer(40, 700, 3);
   await sleep(220);
 
-  // Link tail (inside the anchor's text) and parent boundary after it.
+  // Link label tail (inside the anchor) extends its label; the parent boundary
+  // immediately after the link stays outside the anchor.
   const linkTail = await evaluate(`(() => {
     const link = document.querySelector("#blocks a.wikilink");
     const text = window.__veinTextNode(link);
@@ -4145,8 +4230,13 @@ test("wikilinks and inline encryption use the token colors, no underline, and ta
       parent: link.parentElement?.textContent,
     };
   })()`);
-  assert.equal(afterLinkTail.text, LINK_TEXT);
-  assert.ok(afterLinkTail.next?.startsWith(" 123 456"), afterLinkTail.next);
+  assert.equal(afterLinkTail.text, `${LINK_TEXT} 123 456`, "typing inside the link tail extends its label");
+  assert.equal(afterLinkTail.next, " 与普通文本。", "link tail typing must not insert outside text");
+  assert.equal(
+    await evaluate(`document.querySelector("#blocks a.wikilink")?.dataset.link`),
+    LINK_TEXT,
+    "editing link label text keeps its link target",
+  );
   await evaluate(`(() => {
     const link = document.querySelector("#blocks a.wikilink");
     const parent = link.parentNode;
@@ -4162,10 +4252,11 @@ test("wikilinks and inline encryption use the token colors, no underline, and ta
   await sleep(160);
   const afterLinkBoundary = await evaluate(`(() => {
     const link = document.querySelector("#blocks a.wikilink");
-    return { text: link.textContent, parent: link.parentElement?.textContent };
+    const next = link.nextSibling;
+    return { text: link.textContent, next: next?.nodeType === Node.TEXT_NODE ? next.nodeValue : null, parent: link.parentElement?.textContent };
   })()`);
-  assert.equal(afterLinkBoundary.text, LINK_TEXT);
-  assert.ok(afterLinkBoundary.parent?.includes(`${LINK_TEXT} 789 123 456`), afterLinkBoundary.parent);
+  assert.equal(afterLinkBoundary.text, `${LINK_TEXT} 123 456`, "typing at outside boundary must not touch link label");
+  assert.equal(afterLinkBoundary.next, " 789 与普通文本。", "boundary typing must land in text after the link");
 
   // Typing in the middle of the link label still edits that label inline.
   await evaluate(`(() => {
@@ -4202,7 +4293,8 @@ test("wikilinks and inline encryption use the token colors, no underline, and ta
     const label = field?.querySelector(".vein-secret-label");
     return { label: label?.textContent, parent: field?.parentElement?.textContent, next: field?.nextSibling?.nodeType === Node.TEXT_NODE ? field.nextSibling.nodeValue : null };
   })()`);
-  assert.equal(afterSecretTail.label, "敏感字段");
+  assert.equal(afterSecretTail.label, "敏感字段 456", "typing inside encrypted label tail extends its label");
+  assert.equal(afterSecretTail.next, " 后文", "encrypted label tail typing must not insert outside text");
   assert.ok(afterSecretTail.parent?.includes("敏感字段 456 后文"), afterSecretTail.parent);
   await evaluate(`(() => {
     const field = document.querySelector("#blocks .vein-secret-field");
@@ -4221,8 +4313,8 @@ test("wikilinks and inline encryption use the token colors, no underline, and ta
     const field = document.querySelector("#blocks .vein-secret-field");
     return { label: field?.querySelector(".vein-secret-label")?.textContent, parent: field?.parentElement?.textContent };
   })()`);
-  assert.equal(afterSecretBoundary.label, "敏感字段");
-  assert.ok(afterSecretBoundary.parent?.includes("敏感字段 789 456 后文"), afterSecretBoundary.parent);
+  assert.equal(afterSecretBoundary.label, "敏感字段 456", "typing at outside boundary must not touch encrypted label");
+  assert.ok(afterSecretBoundary.parent?.includes("敏感字段 456 789 后文"), afterSecretBoundary.parent);
   await evaluate(`(() => {
     const label = document.querySelector("#blocks .vein-secret-label");
     const text = window.__veinTextNode(label);
@@ -4236,7 +4328,7 @@ test("wikilinks and inline encryption use the token colors, no underline, and ta
   })()`);
   await send("Input.insertText", { text: "X" });
   await waitFor(`document.querySelector("#blocks .vein-secret-label")?.textContent.includes("X")`, { label: "secret label middle edit" });
-  assert.equal(await evaluate(`document.querySelector("#blocks .vein-secret-label")?.textContent`), "敏感X字段");
+  assert.equal(await evaluate(`document.querySelector("#blocks .vein-secret-label")?.textContent`), "敏感X字段 456");
 
   // The caret is still inside the label, so the capsule stays in its active
   // edit state; leaving the entity restores the resting token colour.
@@ -4275,7 +4367,7 @@ test("wikilinks and inline encryption use the token colors, no underline, and ta
   await assertNoRuntimeErrors();
 });
 
-test("Chinese IME composition at wikilink and encrypted field tails stays outside the labels", async () => {
+test("Chinese IME composition inside wikilink and encrypted labels stays inside, and at outside boundaries stays outside", async () => {
   await gotoFresh();
   await enterEdit();
   const payload = Buffer.from(
@@ -4340,8 +4432,8 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
       };
     })()`);
 
-  // Link label tail: preedit, committed Chinese, and a full-width comma must all
-  // stay after the anchor, not enlarge the link text.
+  // Link label tail: composition happens inside the label when the caret is
+  // visibly inside the capsule, extending its label while keeping its target.
   await evaluate(`(() => {
     const link = document.querySelector("#blocks a.wikilink");
     const editor = link.closest('[contenteditable="true"]');
@@ -4356,23 +4448,23 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
   })()`);
   await ime("zhong");
   const linkComposing = await readLink();
-  assert.equal(linkComposing.label, LINK_TEXT, "link text must not absorb IME preedit");
-  assert.equal(linkComposing.next?.replaceAll("\u200b", ""), "zhong");
-  assert.equal(linkComposing.selectionInLink, false, "preedit caret must sit outside the link");
+  assert.equal(linkComposing.label, `${LINK_TEXT}zhong`, "link label absorbs IME preedit when caret is inside it");
+  assert.equal(linkComposing.next, " 与普通文本。", "link tail IME preedit must not leak into following text");
+  assert.equal(linkComposing.selectionInLink, true, "preedit caret stays inside the link");
   await commit("中");
   await ime("wen");
   await commit("文");
   await ime("，");
   await commit("，");
   const linkAfterTail = await readLink();
-  assert.equal(linkAfterTail.label, LINK_TEXT);
+  assert.equal(linkAfterTail.label, `${LINK_TEXT}中文，`);
   assert.equal(linkAfterTail.target, LINK_TEXT);
-  assert.equal(linkAfterTail.next, "中文，");
+  assert.equal(linkAfterTail.next, " 与普通文本。");
   assert.ok(linkAfterTail.parent?.includes(`${LINK_TEXT}中文， 与普通文本。`), linkAfterTail.parent);
   assert.equal(linkAfterTail.parent?.includes("\u200b"), false, "zero-width caret anchor must not persist");
 
-  // The parent boundary immediately after the link has the same Chromium
-  // boundary fallback and must escape too.
+  // The parent boundary immediately after the link is outside the label and
+  // must escape to the ordinary text after it.
   await evaluate(`(() => {
     const link = document.querySelector("#blocks a.wikilink");
     const parent = link.parentNode;
@@ -4387,8 +4479,8 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
   await ime("hao");
   await commit("好");
   const linkAfterBoundary = await readLink();
-  assert.equal(linkAfterBoundary.label, LINK_TEXT);
-  assert.ok(linkAfterBoundary.parent?.includes(`${LINK_TEXT}好中文， 与普通文本。`), linkAfterBoundary.parent);
+  assert.equal(linkAfterBoundary.label, `${LINK_TEXT}中文，`);
+  assert.ok(linkAfterBoundary.parent?.includes(`${LINK_TEXT}中文，好 与普通文本。`), linkAfterBoundary.parent);
 
   // A caret at offset 0 of the following text node is the same Chromium
   // boundary and must escape instead of composing inside the link.
@@ -4406,16 +4498,16 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
   })()`);
   await ime("qian");
   const linkComposingAtNextText = await readLink();
-  assert.equal(linkComposingAtNextText.label, LINK_TEXT, "text-node boundary must not absorb preedit");
+  assert.equal(linkComposingAtNextText.label, `${LINK_TEXT}中文，`, "text-node boundary must not absorb preedit");
   assert.equal(linkComposingAtNextText.next?.replaceAll("\u200b", ""), "qian");
   assert.equal(linkComposingAtNextText.selectionInLink, false);
   await commit("前");
   const linkAfterNextText = await readLink();
-  assert.equal(linkAfterNextText.label, LINK_TEXT);
-  assert.ok(linkAfterNextText.parent?.includes(`${LINK_TEXT}前好中文， 与普通文本。`), linkAfterNextText.parent);
+  assert.equal(linkAfterNextText.label, `${LINK_TEXT}中文，`);
+  assert.ok(linkAfterNextText.parent?.includes(`${LINK_TEXT}中文，前好 与普通文本。`), linkAfterNextText.parent);
 
-  // Encrypted field label tail: the same Chinese IME sequence must land after
-  // the field, leaving its display label and payload intact.
+  // Encrypted field label tail: composition extends its display label while
+  // keeping the payload attached; outside boundaries stay outside.
   await evaluate(`(() => {
     const field = document.querySelector("#blocks .vein-secret-field");
     const label = field.querySelector(".vein-secret-label");
@@ -4430,10 +4522,10 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
   })()`);
   await ime("ni");
   const fieldComposing = await readField();
-  assert.equal(fieldComposing.label, "敏感字段", "encrypted label must not absorb IME preedit");
+  assert.equal(fieldComposing.label, "敏感字段ni", "encrypted label absorbs preedit when caret is inside label");
   assert.equal(fieldComposing.secret, payload, "encrypted payload must stay attached to the field");
-  assert.equal(fieldComposing.next?.replaceAll("\u200b", ""), "ni");
-  assert.equal(fieldComposing.selectionInField, false, "preedit caret must sit outside the field");
+  assert.equal(fieldComposing.next, " 后文", "field tail preedit must not leak into following text");
+  assert.equal(fieldComposing.selectionInField, true, "preedit caret sits inside the field");
   await commit("你");
   await ime("hao");
   await commit("好");
@@ -4444,9 +4536,9 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
   await ime("jie");
   await commit("界");
   const fieldAfterTail = await readField();
-  assert.equal(fieldAfterTail.label, "敏感字段");
+  assert.equal(fieldAfterTail.label, "敏感字段你好，世界");
   assert.equal(fieldAfterTail.secret, payload);
-  assert.equal(fieldAfterTail.next, "你好，世界");
+  assert.equal(fieldAfterTail.next, " 后文");
   assert.ok(fieldAfterTail.parent?.includes("前文 敏感字段你好，世界 后文"), fieldAfterTail.parent);
   assert.equal(fieldAfterTail.parent?.includes("\u200b"), false, "zero-width caret anchor must not persist");
 
@@ -4465,9 +4557,9 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
   await ime("xia");
   await commit("下");
   const fieldAfterBoundary = await readField();
-  assert.equal(fieldAfterBoundary.label, "敏感字段");
+  assert.equal(fieldAfterBoundary.label, "敏感字段你好，世界");
   assert.equal(fieldAfterBoundary.secret, payload);
-  assert.ok(fieldAfterBoundary.parent?.includes("敏感字段下你好，世界 后文"), fieldAfterBoundary.parent);
+  assert.ok(fieldAfterBoundary.parent?.includes("敏感字段你好，世界下 后文"), fieldAfterBoundary.parent);
 
   // Text-node offset 0 immediately after the encrypted field.
   await evaluate(`(() => {
@@ -4484,15 +4576,15 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
   })()`);
   await ime("qian");
   const fieldComposingAtNextText = await readField();
-  assert.equal(fieldComposingAtNextText.label, "敏感字段", "field text-node boundary must not absorb preedit");
+  assert.equal(fieldComposingAtNextText.label, "敏感字段你好，世界", "field text-node boundary must not absorb preedit");
   assert.equal(fieldComposingAtNextText.secret, payload);
   assert.equal(fieldComposingAtNextText.next?.replaceAll("\u200b", ""), "qian");
   assert.equal(fieldComposingAtNextText.selectionInField, false);
   await commit("前");
   const fieldAfterNextText = await readField();
-  assert.equal(fieldAfterNextText.label, "敏感字段");
+  assert.equal(fieldAfterNextText.label, "敏感字段你好，世界");
   assert.equal(fieldAfterNextText.secret, payload);
-  assert.ok(fieldAfterNextText.parent?.includes("敏感字段前下你好，世界 后文"), fieldAfterNextText.parent);
+  assert.ok(fieldAfterNextText.parent?.includes("敏感字段你好，世界前下 后文"), fieldAfterNextText.parent);
 
   // Mid-label composition still edits the label inline for both element types.
   await evaluate(`(() => {
@@ -4509,10 +4601,10 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
   })()`);
   await ime("hao");
   await commit("好");
-  assert.equal((await readField()).label, "敏感好字段");
+  assert.equal((await readField()).label, "敏感好字段你好，世界");
 
-  // Task and list items share the same trailing-inline composition path; their
-  // input handlers must not strip the temporary anchor or record preedit history.
+  // Task and list items share the same inside-label composition behavior for
+  // link tails, and outside-boundary composition stays outside (checked below).
   await evaluate(`(() => {
     const task = document.querySelector("#blocks .task-list .task-text");
     if (!task) throw new Error("missing task fixture");
@@ -4539,16 +4631,16 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
       selectionInLink: Boolean(selection?.anchorNode?.parentElement?.closest?.("a.wikilink")),
     };
   })()`);
-  assert.equal(taskComposing.label, "任务链接");
-  assert.equal(taskComposing.next?.replaceAll("\u200b", ""), "zhong");
-  assert.equal(taskComposing.selectionInLink, false);
+  assert.equal(taskComposing.label, "任务链接zhong");
+  assert.equal(taskComposing.next, " 后文");
+  assert.equal(taskComposing.selectionInLink, true);
   await commit("中");
   const taskAfter = await evaluate(`(() => {
     const task = document.querySelector("#blocks .task-list .task-text");
     const link = task?.querySelector("a.wikilink");
-    return link?.textContent === "任务链接" && link.nextSibling?.nodeValue === "中";
+    return link?.textContent === "任务链接中" && link.nextSibling?.nodeValue === " 后文" && link.dataset.link === "id:01MB161NNTAT6X5NQHW8S7CXP9";
   })()`);
-  assert.equal(taskAfter, true, "task link tail composition must stay outside the link");
+  assert.equal(taskAfter, true, "task link tail composition must extend the label and keep its target");
 
   await evaluate(`(() => {
     const item = document.querySelector("#blocks .block-list-item");
@@ -4576,16 +4668,16 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
       selectionInLink: Boolean(selection?.anchorNode?.parentElement?.closest?.("a.wikilink")),
     };
   })()`);
-  assert.equal(listComposing.label, "列表链接");
-  assert.equal(listComposing.next?.replaceAll("\u200b", ""), "wen");
-  assert.equal(listComposing.selectionInLink, false);
+  assert.equal(listComposing.label, "列表链接wen");
+  assert.equal(listComposing.next, " 后文");
+  assert.equal(listComposing.selectionInLink, true);
   await commit("文");
   const listAfter = await evaluate(`(() => {
     const item = document.querySelector("#blocks .block-list-item");
     const link = item?.querySelector("a.wikilink");
-    return link?.textContent === "列表链接" && link.nextSibling?.nodeValue === "文";
+    return link?.textContent === "列表链接文" && link.nextSibling?.nodeValue === " 后文" && link.dataset.link === "id:01MB161NNTAT6X5NQHW8S7CXP9";
   })()`);
-  assert.equal(listAfter, true, "list link tail composition must stay outside the link");
+  assert.equal(listAfter, true, "list link tail composition must extend the label and keep its target");
 
   await evaluate(`(() => {
     const link = document.querySelector("#blocks a.wikilink");
@@ -4601,7 +4693,7 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
   await ime("hao");
   await commit("好");
   const linkMiddle = await readLink();
-  assert.equal(linkMiddle.label, "可信好，才值得被检索");
+  assert.equal(linkMiddle.label, "可信好，才值得被检索中文，");
   assert.equal(linkMiddle.target, LINK_TEXT);
 
   // A wrapped inline label followed by text at offset 0 must still resolve the
@@ -4625,11 +4717,11 @@ test("Chinese IME composition at wikilink and encrypted field tails stays outsid
   })()`);
   await ime("wai");
   const wrappedComposing = await readLink();
-  assert.equal(wrappedComposing.label, "可信好，才值得被检索");
+  assert.equal(wrappedComposing.label, "可信好，才值得被检索中文，");
   await commit("外");
   const wrappedAfter = await readLink();
-  assert.equal(wrappedAfter.label, "可信好，才值得被检索");
-  assert.ok(wrappedAfter.parent?.includes("可信好，才值得被检索外前好中文，"), wrappedAfter.parent);
+  assert.equal(wrappedAfter.label, "可信好，才值得被检索中文，");
+  assert.ok(wrappedAfter.parent?.includes("可信好，才值得被检索中文，外"), wrappedAfter.parent);
   await assertNoRuntimeErrors();
 });
 
@@ -4665,7 +4757,7 @@ test("delayed Chinese IME composition records one edit and undo keeps the direct
       parent: link?.closest('[contenteditable="true"]')?.textContent,
     };
   })()`);
-  assert.equal(composing.label, LINK_TEXT);
+  assert.equal(composing.label, `${LINK_TEXT}Xzhong`, "composition inside link tail extends the link label");
   assert.ok(composing.parent?.includes(`${LINK_TEXT}Xzhong 与普通文本。`), composing.parent);
   await send("Input.insertText", { text: "中" });
   await sleep(160);
@@ -4676,12 +4768,12 @@ test("delayed Chinese IME composition records one edit and undo keeps the direct
       parent: link?.closest('[contenteditable="true"]')?.textContent,
     };
   })()`);
-  assert.equal(committed.label, LINK_TEXT);
+  assert.equal(committed.label, `${LINK_TEXT}X中`);
   assert.ok(committed.parent?.includes(`${LINK_TEXT}X中 与普通文本。`), committed.parent);
 
   await keydown(null, "z", { code: "KeyZ", ctrlKey: true });
   await waitFor(
-    `document.querySelector("#blocks a.wikilink")?.closest('[contenteditable="true"]')?.textContent?.includes(${JSON.stringify(`${LINK_TEXT}X 与普通文本。`)})`,
+    `document.querySelector("#blocks a.wikilink")?.textContent === ${JSON.stringify(`${LINK_TEXT}X`)}`,
     { label: "undo removes only the Chinese composition" },
   );
   const undone = await evaluate(`(() => {
@@ -4691,7 +4783,7 @@ test("delayed Chinese IME composition records one edit and undo keeps the direct
       parent: link?.closest('[contenteditable="true"]')?.textContent,
     };
   })()`);
-  assert.equal(undone.label, LINK_TEXT);
+  assert.equal(undone.label, `${LINK_TEXT}X`);
   assert.ok(undone.parent?.includes(`${LINK_TEXT}X 与普通文本。`), undone.parent);
   assert.equal(undone.parent?.includes("zhong"), false, "undo must not reveal the pinyin preedit");
   assert.equal(undone.parent?.includes(`${LINK_TEXT}X中`), false);
@@ -7411,7 +7503,7 @@ test("link capsule clamps icon and right-padding clicks, keeps margins outside, 
   assert.ok(state.parentText.includes(`${LINK_TEXT}右`), state.parentText);
 
   // A click in the right inner padding keeps the caret at the label tail;
-  // typing there still flows into ordinary text after the capsule.
+  // typing there extends the label while keeping its target unchanged.
   await gotoFresh();
   await enterEdit();
   await sleep(220);
@@ -7425,7 +7517,8 @@ test("link capsule clamps icon and right-padding clicks, keeps margins outside, 
   await send("Input.insertText", { text: "尾" });
   await sleep(220);
   state = await selectionState();
-  assert.equal(state.text, LINK_TEXT, "tail typing must leave the link label unchanged");
+  assert.equal(state.text, `${LINK_TEXT}尾`, "tail typing inside the capsule extends the link label");
+  assert.equal(state.target, LINK_TEXT, "extending the link label keeps its link target");
   assert.ok(state.parentText.includes(`${LINK_TEXT}尾`), state.parentText);
 
   // Backspace at the label start deletes the preceding plain character and
@@ -8552,7 +8645,7 @@ test("an invalid persisted interface language is repaired to Chinese and later s
   }
 });
 
-test("deleting the space after a capsule keeps click, arrows and typing outside before the following text", async () => {
+test("capsule outside-boundary clicks, space deletion and arrows keep painted caret, selection and typing together", async () => {
   const setupInline = async (html) => {
     await evaluate(`(() => {
       const editor = document.querySelector("#blocks .doc-lede");
@@ -8572,24 +8665,28 @@ test("deleting the space after a capsule keeps click, arrows and typing outside 
       const host = range?.startContainer?.nodeType === Node.TEXT_NODE ? range.startContainer.parentElement : range?.startContainer;
       return {
         text: editor?.textContent || "",
-        nodeValue: range?.startContainer?.nodeType === Node.TEXT_NODE ? range.startContainer.nodeValue : null,
         offset: range?.startOffset ?? null,
-        collapsed: range?.isCollapsed ?? null,
+        collapsed: range?.collapsed ?? null,
+        nodeValue: range?.startContainer?.nodeType === Node.TEXT_NODE ? range.startContainer.nodeValue : null,
+        onZwAnchor: Boolean(range?.collapsed && range?.startContainer?.nodeType === Node.TEXT_NODE && range.startContainer.nodeValue === "\\u200b" && range.startOffset === 1),
         inEntity: Boolean(host?.closest?.("a.wikilink, code.inline-code, .vein-secret-field")),
         labelText: label?.textContent || "",
         linkEditing: entity?.getAttribute?.("data-rt-editing") || null,
         codeTyping: entity?.dataset?.rtTyping || null,
-        nextIsText: entity?.nextSibling?.nodeType === Node.TEXT_NODE,
+        secretId: entity?.dataset?.secret || null,
       };
     })()`);
   const placeInFollowingText = async (offset) => {
     await evaluate(`(() => {
       const editor = document.querySelector("#blocks .doc-lede");
       const entity = editor.querySelector("a.wikilink, code.inline-code, .vein-secret-field");
-      const text = entity?.nextSibling;
-      if (!text || text.nodeType !== Node.TEXT_NODE) throw new Error("missing following text node");
+      let node = entity?.nextSibling || null;
+      while (node && node.nodeType === Node.TEXT_NODE && !(node.nodeValue || "").replace(/[\\u200b\\ufeff\\u2060]/g, "")) {
+        node = node.nextSibling;
+      }
+      if (!node || node.nodeType !== Node.TEXT_NODE) throw new Error("missing following text node");
       const range = document.createRange();
-      range.setStart(text, ${offset});
+      range.setStart(node, ${offset});
       range.collapse(true);
       const selection = window.getSelection();
       selection.removeAllRanges();
@@ -8597,93 +8694,288 @@ test("deleting the space after a capsule keeps click, arrows and typing outside 
     })()`);
     await sleep(120);
   };
+  const firstFollowingGlyphBox = () =>
+    evaluate(`(() => {
+      const editor = document.querySelector("#blocks .doc-lede");
+      const entity = editor.querySelector("a.wikilink, code.inline-code, .vein-secret-field");
+      let node = entity?.nextSibling || null;
+      while (node && node.nodeType === Node.TEXT_NODE && !(node.nodeValue || "").replace(/[\\u200b\\ufeff\\u2060]/g, "")) {
+        node = node.nextSibling;
+      }
+      if (!node) throw new Error("missing following text node for glyph rect");
+      const value = node.nodeValue || "";
+      const firstChar = Array.from(value.replace(/^[\\s\\u200b\\ufeff\\u2060]+/, ""))[0] || value[0] || "";
+      const startOffset = value.indexOf(firstChar);
+      const charLength = firstChar.length || 1;
+      const range = document.createRange();
+      range.setStart(node, Math.max(0, startOffset));
+      range.setEnd(node, Math.max(0, startOffset) + charLength);
+      const b = range.getBoundingClientRect();
+      return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, height: b.height, width: b.width, text: value };
+    })()`);
+  const measureCapsuleAndCaret = async () => {
+    const box = await evaluate(`(() => {
+      const editor = document.querySelector("#blocks .doc-lede");
+      const b = editor.getBoundingClientRect();
+      return { x: b.left - 20, y: b.top - 10, width: 360, height: 46 };
+    })()`);
+    const measurement = await measurePaintedCaretX(box);
+    assert.ok(measurement && !measurement.ambiguous, `exactly one caret-bar cluster must oscillate: ${JSON.stringify(measurement)}`);
+    assert.ok(measurement.width <= 6, `measured caret cluster must be narrow like a caret bar: ${JSON.stringify(measurement)}`);
+    const state = await readInline();
+    const entityRight = await evaluate(`document.querySelector("#blocks .doc-lede a.wikilink, #blocks .doc-lede code.inline-code, #blocks .doc-lede .vein-secret-field").getBoundingClientRect().right`);
+    return { drawnX: measurement.x, entityRight, state };
+  };
+  const clickFirstFollowingLeftQuarter = async () => {
+    const glyph = await firstFollowingGlyphBox();
+    const x = glyph.left + glyph.width * 0.25;
+    const y = (glyph.top + glyph.bottom) / 2;
+    await movePointer(x, y, 2);
+    await clickPoint(x, y);
+    await sleep(140);
+    return glyph;
+  };
+  const clickCapsuleRightMargin = async () => {
+    const point = await evaluate(`(() => {
+      const r = document.querySelector("#blocks .doc-lede a.wikilink, #blocks .doc-lede code.inline-code").getBoundingClientRect();
+      return { x: r.right + 2, y: (r.top + r.bottom) / 2 };
+    })()`);
+    await movePointer(point.x, point.y, 2);
+    await clickPoint(point.x, point.y);
+    await sleep(140);
+  };
 
   await gotoFresh();
   await enterEdit();
   await sleep(220);
+
+  // 1) Exact reported source: 1231`231231231`321 with NO spaces on either side.
+  for (const fraction of [0.05, 0.15, 0.25, 0.35, 0.45]) {
+    await setupInline('1231<code class="inline-code">231231231</code>321');
+    await waitFor(`Boolean(document.querySelector("#blocks .doc-lede code.inline-code .rt-caret-anchor"))`, {
+      label: "code caret anchor for zero-space boundary",
+    });
+    const glyph = await firstFollowingGlyphBox();
+    assert.ok(glyph.width > 0, "first following glyph must have a layout rect");
+    assert.ok(glyph.text.startsWith("321"), "trailing text must start with 321");
+    const x = glyph.left + glyph.width * fraction;
+    const y = (glyph.top + glyph.bottom) / 2;
+    await movePointer(x, y, 2);
+    await clickPoint(x, y);
+    await sleep(140);
+    const measured = await measureCapsuleAndCaret();
+    assert.equal(measured.state.inEntity, false, `DOM caret must be outside code after click: ${JSON.stringify(measured)}`);
+    assert.equal(measured.state.codeTyping, null, "code typing mode must be off after clicking outside");
+    assert.ok(
+      measured.drawnX >= measured.entityRight - 0.5 && measured.drawnX <= glyph.left + 0.5,
+      `painted caret must be between code right edge and '3': drawnX=${measured.drawnX} entityRight=${measured.entityRight} glyphLeft=${glyph.left}`,
+    );
+    await send("Input.insertText", { text: "x" });
+    await sleep(180);
+    const afterType = await readInline();
+    assert.equal(afterType.labelText, "231231231", `code label must not change: ${JSON.stringify(afterType)}`);
+    assert.equal(afterType.inEntity, false, "typed character must stay outside code");
+    assert.equal(afterType.text, "1231231231231x321", `typed x must precede 321 outside code: ${JSON.stringify(afterType.text)}`);
+    assert.equal(afterType.text.includes("\u200b"), false, "outside caret anchor must be cleaned up after typing");
+  }
+
+  // Right half of '3': caret between '3' and '2', outside code, no ZW left after typing.
+  await setupInline('1231<code class="inline-code">231231231</code>321');
+  {
+    const glyph = await firstFollowingGlyphBox();
+    const x = glyph.left + glyph.width * 0.75;
+    const y = (glyph.top + glyph.bottom) / 2;
+    await clickPoint(x, y);
+    await sleep(140);
+    assert.equal((await readInline()).inEntity, false);
+    await send("Input.insertText", { text: "x" });
+    await sleep(180);
+    const afterType = await readInline();
+    assert.equal(afterType.labelText, "231231231");
+    assert.equal(afterType.inEntity, false);
+    assert.equal(afterType.text, "12312312312313x21", JSON.stringify(afterType.text));
+    assert.equal(afterType.text.includes("\u200b"), false);
+  }
+
+  // 2) Deleting the separating space after a link paints caret outside before next glyph.
   await setupInline(
     '前文 <a class="wikilink" href="#" contenteditable="false" data-link="索引只是缓存">索引只是缓存</a> 会成为这张网里的另一条线索。',
   );
   await placeInFollowingText(1);
   await pressNativeKey("Backspace", "Backspace", 8);
   await sleep(160);
-  let state = await readInline();
-  assert.equal(state.inEntity, false, `deleting the separator must leave the caret outside the link: ${JSON.stringify(state)}`);
-  assert.equal(state.offset, 0, `deleting the separator must leave the caret at following-text offset 0: ${JSON.stringify(state)}`);
-  assert.equal(state.nodeValue, "会成为这张网里的另一条线索。", JSON.stringify(state));
-  assert.equal(state.labelText, "索引只是缓存", "deleting the separator must not edit the link label");
-  assert.equal(state.text, "前文 索引只是缓存会成为这张网里的另一条线索。", JSON.stringify(state));
+  {
+    const glyph = await firstFollowingGlyphBox();
+    const measured = await measureCapsuleAndCaret();
+    assert.equal(measured.state.inEntity, false, "caret stays outside link after deleting separator");
+    assert.ok(measured.state.onZwAnchor, "caret rests on the outside zero-width anchor");
+    assert.ok(
+      measured.drawnX >= measured.entityRight - 0.5 && measured.drawnX <= glyph.left + 0.5,
+      `after deleting the space the painted caret must be outside before glyph: drawnX=${measured.drawnX} right=${measured.entityRight} glyphLeft=${glyph.left}`,
+    );
+    assert.equal(measured.state.labelText, "索引只是缓存");
+    // Switching to read mode immediately (without typing) must clean the transient anchor completely.
+    await evaluate(`document.querySelector('.mode-btn[data-mode="read"]').click()`);
+    await waitFor(`document.querySelector(".paper")?.getAttribute("data-mode") === "read"`, { label: "read mode after space deletion" });
+    await sleep(240);
+    assert.equal(await evaluate(`document.querySelector("#blocks .doc-lede")?.textContent.includes("\\u200b")`), false, "read mode DOM must not retain ZW anchor");
+    const savedModelHtml = await evaluate(`window.VeinRichText.core.activeNote().blocks.find((b) => (b.html || "").includes("索引只是缓存"))?.html || ""`);
+    assert.equal(savedModelHtml.includes("\u200b"), false, "saved block HTML must not contain ZW anchors");
+    assert.ok(savedModelHtml.includes("</a>会"), `space deletion persisted in model: ${savedModelHtml}`);
+    await enterEdit();
+  }
 
-  // Clicking the left half of the first following glyph after the deletion
-  // keeps the caret outside, then typing stays before that glyph.
-  const firstGlyph = await evaluate(`(() => {
-    const editor = document.querySelector("#blocks .doc-lede");
-    const text = editor.querySelector("a.wikilink").nextSibling;
-    const range = document.createRange();
-    range.setStart(text, 0);
-    range.setEnd(text, 1);
-    const box = range.getBoundingClientRect();
-    return { left: box.left, top: box.top, width: box.width, height: box.height };
-  })()`);
-  await movePointer(firstGlyph.left + firstGlyph.width * 0.25, firstGlyph.top + firstGlyph.height / 2, 2);
-  await clickPoint(firstGlyph.left + firstGlyph.width * 0.25, firstGlyph.top + firstGlyph.height / 2);
+  // Rebuild separator case and type directly at the outside anchor.
+  await setupInline(
+    '前文 <a class="wikilink" href="#" contenteditable="false" data-link="索引只是缓存">索引只是缓存</a> 会成为这张网里的另一条线索。',
+  );
+  await placeInFollowingText(1);
+  await pressNativeKey("Backspace", "Backspace", 8);
   await sleep(160);
-  state = await readInline();
-  assert.equal(state.inEntity, false, `clicking the first following glyph must stay outside: ${JSON.stringify(state)}`);
-  assert.equal(state.offset, 0, `clicking the left half of the first glyph must land before it: ${JSON.stringify(state)}`);
-  assert.equal(state.labelText, "索引只是缓存", "clicking after the capsule must not edit the link label");
   await send("Input.insertText", { text: "甲" });
   await sleep(180);
-  state = await readInline();
-  assert.equal(state.inEntity, false, "typing after the click must stay outside the link");
-  assert.equal(state.labelText, "索引只是缓存", "typing after the click must not edit the link label");
-  assert.equal(state.nodeValue, "甲会成为这张网里的另一条线索。", JSON.stringify(state));
+  let state = await readInline();
+  assert.equal(state.inEntity, false, "typing after deleting the space must stay outside the link");
+  assert.equal(state.labelText, "索引只是缓存", "typing after deleting the space must not edit the link label");
+  assert.equal(state.text, "前文 索引只是缓存甲会成为这张网里的另一条线索。", JSON.stringify(state));
+  assert.equal(state.text.includes("\u200b"), false, "zero-width anchor must be cleaned after typing");
 
-  // ArrowLeft from after the first glyph stops at the outside text start;
-  // a second ArrowLeft still enters the capsule tail intentionally.
+  // 3) ArrowLeft after the first glyph paints outside before it (verified by pixel + typing), second ArrowLeft enters capsule tail.
   await setupInline(
     '前文 <a class="wikilink" href="#" contenteditable="false" data-link="索引只是缓存">索引只是缓存</a> 会成为这张网里的另一条线索。',
   );
-  await placeInFollowingText(1);
-  await pressNativeKey("Backspace", "Backspace", 8);
+  await placeInFollowingText(2);
+  await pressNativeKey("ArrowLeft", "ArrowLeft", 37);
   await sleep(160);
+  {
+    const glyph = await firstFollowingGlyphBox();
+    const measured = await measureCapsuleAndCaret();
+    assert.equal(measured.state.inEntity, false, `ArrowLeft after first glyph must be outside in DOM: ${JSON.stringify(measured)}`);
+    assert.ok(
+      measured.drawnX >= measured.entityRight - 0.5 && measured.drawnX <= glyph.left + 0.5,
+      `ArrowLeft must paint outside before first glyph: drawnX=${measured.drawnX} right=${measured.entityRight} glyphLeft=${glyph.left}`,
+    );
+  }
+  await send("Input.insertText", { text: "Q" });
+  await sleep(180);
+  state = await readInline();
+  assert.equal(state.text, "前文 索引只是缓存 Q会成为这张网里的另一条线索。", "ArrowLeft stop must be exactly after space and before first glyph, nowhere else");
+  assert.equal(state.labelText, "索引只是缓存");
+
+  await setupInline(
+    '前文 <a class="wikilink" href="#" contenteditable="false" data-link="索引只是缓存">索引只是缓存</a> 会成为这张网里的另一条线索。',
+  );
   await placeInFollowingText(1);
   await pressNativeKey("ArrowLeft", "ArrowLeft", 37);
   await sleep(120);
-  state = await readInline();
-  assert.equal(state.inEntity, false, `ArrowLeft after the first glyph must stop outside: ${JSON.stringify(state)}`);
-  assert.equal(state.offset, 0, `ArrowLeft after the first glyph must stop at following-text offset 0: ${JSON.stringify(state)}`);
-  assert.equal(state.nodeValue, "会成为这张网里的另一条线索。", JSON.stringify(state));
-  assert.equal(state.labelText, "索引只是缓存", "ArrowLeft must not edit the link label");
+  assert.equal((await readInline()).inEntity, false);
   await pressNativeKey("ArrowLeft", "ArrowLeft", 37);
   await sleep(120);
   state = await readInline();
   assert.equal(state.inEntity, true, "a second ArrowLeft may still enter the capsule tail");
   assert.equal(state.labelText, "索引只是缓存", "entering the capsule must not edit its label");
 
-  // Inline code uses the same outside boundary and typing path.
-  await setupInline(
-    '前文 <code class="inline-code">索引只是缓存</code> 会成为这张网里的另一条线索。',
-  );
+  // 4) ArrowRight leaving the ZW anchor lands outside and removes the ZW anchor.
+  await setupInline('1231<code class="inline-code">231231231</code>321');
+  {
+    await clickCapsuleRightMargin();
+    assert.equal((await readInline()).onZwAnchor, true, "clicking right margin parks caret on ZW anchor");
+    await pressNativeKey("ArrowRight", "ArrowRight", 39);
+    await sleep(160);
+    const measured = await measureCapsuleAndCaret();
+    assert.equal(measured.state.inEntity, false, "ArrowRight must stay outside code");
+    assert.ok(measured.drawnX >= measured.entityRight - 0.5, `ArrowRight painted caret must be outside capsule: ${measured.drawnX} vs ${measured.entityRight}`);
+    assert.equal(measured.state.text.includes("\u200b"), false, "leaving ZW anchor after real glyph must remove ZW text");
+    await send("Input.insertText", { text: "z" });
+    await sleep(160);
+    const afterZ = await readInline();
+    assert.equal(afterZ.inEntity, false, "typing after ArrowRight stays outside code");
+    assert.equal(afterZ.text.includes("\u200b"), false, "no ZW left after typing");
+    assert.equal(afterZ.text, "12312312312313z21", "ArrowRight from outside anchor must land after 3 and type z there: " + afterZ.text);
+  }
+
+  // 5) Backspace / Delete ON the zero-width outside anchor (Finding #1 review):
+  for (const wrap of [false, true]) {
+    const trailing = wrap ? "<strong>321</strong>" : "321";
+    await setupInline(`123<a class="wikilink" href="#" contenteditable="false" data-link="索引只是缓存">索引只是缓存</a>${trailing}`);
+    await clickCapsuleRightMargin();
+    assert.equal((await readInline()).onZwAnchor, true, `link onZwAnchor before Backspace wrap=${wrap}`);
+    await pressNativeKey("Backspace", "Backspace", 8);
+    state = await readInline();
+    assert.equal(state.labelText, "索引只是缓", `Backspace on ZW anchor after link must delete one label char, not no-op: ${JSON.stringify(state)}`);
+    assert.equal(state.inEntity, true, "after Backspace caret sits inside link tail where deletion happened");
+    await pressNativeKey("Backspace", "Backspace", 8);
+    state = await readInline();
+    assert.equal(state.labelText, "索引只是", "second Backspace continues deleting inside link label");
+
+    await setupInline(`123<a class="wikilink" href="#" contenteditable="false" data-link="索引只是缓存">索引只是缓存</a>${trailing}`);
+    await clickCapsuleRightMargin();
+    assert.equal((await readInline()).onZwAnchor, true);
+    await pressNativeKey("Delete", "Delete", 46);
+    await sleep(160);
+    state = await readInline();
+    assert.equal(state.labelText, "索引只是缓存", "forward Delete on ZW anchor must not delete link label");
+    assert.equal(state.text.replaceAll("\u200b", ""), "123索引只是缓存21", `forward Delete must remove the following '3' regardless of strong wrapper: ${state.text}`);
+    await send("Input.insertText", { text: "w" });
+    await sleep(160);
+    state = await readInline();
+    assert.equal(state.text.replaceAll("\u200b", ""), "123索引只是缓存w21", "typing after Delete lands at the outside position before remaining 21");
+    assert.equal(state.text.includes("\u200b"), false, "ZW anchor cleaned after typing following Delete");
+  }
+
+  // Inline code on ZW anchor: Backspace deletes one code char and moves caret into code tail (consistent with drawn caret).
+  await setupInline('1231<code class="inline-code">231231231</code>321');
+  await clickCapsuleRightMargin();
+  assert.equal((await readInline()).onZwAnchor, true);
+  await pressNativeKey("Backspace", "Backspace", 8);
+  state = await readInline();
+  assert.equal(state.labelText, "23123123", "Backspace deletes last char of code");
+  assert.equal(state.inEntity, true, "after Backspace deletion caret is inside code tail, not outside while code shrinks");
+
+  // IME composition starting ON the ZW anchor commits outside before 321 and cleans ZW.
+  await setupInline('1231<code class="inline-code">231231231</code>321');
+  await clickCapsuleRightMargin();
+  assert.equal((await readInline()).onZwAnchor, true);
+  await send("Input.imeSetComposition", { text: "zhong", selectionStart: 5, selectionEnd: 5 });
+  await sleep(180);
+  await send("Input.insertText", { text: "中" });
+  await sleep(220);
+  state = await readInline();
+  assert.equal(state.labelText, "231231231", "IME starting on outside anchor must not edit code label");
+  assert.equal(state.text, "1231231231231中321", JSON.stringify(state));
+  assert.equal(state.text.includes("\u200b"), false, "IME on outside anchor cleans ZW on commit");
+  // Inline code and encrypted field space deletion + outside typing.
+  await setupInline('前文 <code class="inline-code">索引只是缓存</code> 会成为这张网里的另一条线索。');
   await waitFor(`Boolean(document.querySelector("#blocks .doc-lede code.inline-code .rt-caret-anchor"))`, {
     label: "inline code caret anchor after setup",
   });
   await placeInFollowingText(1);
   await pressNativeKey("Backspace", "Backspace", 8);
   await sleep(160);
-  state = await readInline();
-  assert.equal(state.inEntity, false, `deleting the separator after inline code must stay outside: ${JSON.stringify(state)}`);
-  assert.equal(state.offset, 0, `inline-code deletion must leave following-text offset 0: ${JSON.stringify(state)}`);
-  assert.equal(state.nodeValue, "会成为这张网里的另一条线索。", JSON.stringify(state));
-  assert.equal(state.labelText, "索引只是缓存", "inline code text must not change");
+  assert.equal((await readInline()).inEntity, false);
   await send("Input.insertText", { text: "乙" });
   await sleep(180);
   state = await readInline();
-  assert.equal(state.inEntity, false, "typing after inline-code deletion must stay outside");
-  assert.equal(state.labelText, "索引只是缓存", "typing outside must not enter inline code");
-  assert.equal(state.nodeValue, "乙会成为这张网里的另一条线索。", JSON.stringify(state));
+  assert.equal(state.labelText, "索引只是缓存");
+  assert.equal(state.text, "前文 索引只是缓存乙会成为这张网里的另一条线索。", JSON.stringify(state));
+  assert.equal(state.text.includes("\u200b"), false);
 
-  // Encrypted field capsules share the same boundary rule.
+  // Space typed INSIDE inline code stays inside code (unified inside-capsule rule).
+  await setupInline('前文 <code class="inline-code">ab</code> 后文');
+  await evaluate(`(() => {
+    const code = document.querySelector("#blocks .doc-lede code.inline-code");
+    const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    let last = null; while (walker.nextNode()) { if ((walker.currentNode.nodeValue || "").replace(/\\u200b/g, "")) last = walker.currentNode; }
+    const r = document.createRange(); r.setStart(last, last.nodeValue.length); r.collapse(true);
+    const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+  })()`);
+  await send("Input.insertText", { text: " " });
+  await send("Input.insertText", { text: "c" });
+  await sleep(180);
+  state = await readInline();
+  assert.equal(state.labelText, "ab c", `Space inside inline code tail must insert a space inside code, not exit: ${JSON.stringify(state)}`);
+
+  // Encrypted field: separator deletion + inside-label IME limit guard (Finding #2 review).
   const payload = Buffer.from(
     '{"v":1,"id":"sec_boundary_ui","alg":"chacha20-poly1305","nonce":"bm9uY2U","ciphertext":"Y2lwaGVy"}',
   ).toString("base64url");
@@ -8712,16 +9004,45 @@ test("deleting the space after a capsule keeps click, arrows and typing outside 
   await placeInFollowingText(1);
   await pressNativeKey("Backspace", "Backspace", 8);
   await sleep(160);
-  state = await readInline();
-  assert.equal(state.inEntity, false, `deleting the separator after the encrypted field must stay outside: ${JSON.stringify(state)}`);
-  assert.equal(state.offset, 0, `encrypted-field deletion must leave following-text offset 0: ${JSON.stringify(state)}`);
-  assert.equal(state.nodeValue, "会成为这张网里的另一条线索。", JSON.stringify(state));
-  assert.equal(state.labelText, "索引只是缓存", "encrypted field label must not change");
+  assert.equal((await readInline()).inEntity, false);
   await send("Input.insertText", { text: "丙" });
   await sleep(180);
   state = await readInline();
-  assert.equal(state.inEntity, false, "typing after encrypted-field deletion must stay outside");
-  assert.equal(state.labelText, "索引只是缓存", "typing outside must not enter the encrypted field");
-  assert.equal(state.nodeValue, "丙会成为这张网里的另一条线索。", JSON.stringify(state));
+  assert.equal(state.labelText, "索引只是缓存");
+  assert.equal(state.text, "前文 索引只是缓存丙会成为这张网里的另一条线索。");
+  assert.equal(state.text.includes("\u200b"), false);
+
+  // 160-code-point encrypted label: preedit exceeding the limit mid-composition must not rewrite the label;
+  // compositionend enforces <= 160 code points and keeps payload unchanged.
+  const nearLimit = "敏".repeat(158);
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .doc-lede");
+    const field = editor.querySelector(".vein-secret-field");
+    field.querySelector(".vein-secret-label").textContent = ${JSON.stringify(nearLimit)};
+    editor.focus();
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    const text = field.querySelector(".vein-secret-label").firstChild;
+    const r = document.createRange(); r.setStart(text, text.nodeValue.length); r.collapse(true);
+    const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+  })()`);
+  await sleep(180);
+  await send("Input.imeSetComposition", { text: "zhong", selectionStart: 5, selectionEnd: 5 });
+  await sleep(220);
+  const duringPreedit = await evaluate(`(() => {
+    const field = document.querySelector("#blocks .doc-lede .vein-secret-field");
+    return { label: field.querySelector(".vein-secret-label").textContent, inLabel: Boolean(window.getSelection()?.anchorNode?.parentElement?.closest?.(".vein-secret-label")) };
+  })()`);
+  assert.equal(duringPreedit.label, `${nearLimit}zhong`, `IME preedit must not be truncated mid-composition: ${JSON.stringify(duringPreedit)}`);
+  assert.equal(duringPreedit.inLabel, true, "caret must remain in label during preedit");
+  await send("Input.insertText", { text: "中" });
+  await sleep(240);
+  const afterCommit = await evaluate(`(() => {
+    const field = document.querySelector("#blocks .doc-lede .vein-secret-field");
+    return { label: field.querySelector(".vein-secret-label").textContent, secret: field.dataset.secret };
+  })()`);
+  assert.equal(afterCommit.secret, payload, "encrypted payload unchanged after overflow IME commit");
+  assert.ok(Array.from(afterCommit.label).length <= 160, `committed label must respect 160 limit: ${afterCommit.label.length}`);
+  assert.equal(afterCommit.label.includes("zhong"), false, "pinyin preedit must not survive commit");
+
   await assertNoRuntimeErrors();
 });

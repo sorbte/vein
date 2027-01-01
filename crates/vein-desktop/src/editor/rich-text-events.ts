@@ -70,6 +70,14 @@ import { subscribeLocale, t } from "../i18n/core.ts";
 
   function clearInlineEditAnchors(root = RT.core?.dom?.blocks) {
     if (!root) return;
+    for (const anchor of Array.from(outsideCaretAnchors)) {
+      if (root.contains(anchor)) {
+        if ((anchor.nodeValue || "") === "\u200b") removeTrackedAnchorNode(anchor);
+        else stripAnchorZeroWidth(anchor);
+      } else {
+        outsideCaretAnchors.delete(anchor);
+      }
+    }
     for (const anchor of Array.from(root.querySelectorAll(".rt-entity-icon, .rt-caret-anchor"))) {
       anchor.remove();
     }
@@ -148,26 +156,236 @@ import { subscribeLocale, t } from "../i18n/core.ts";
   }
 
   function moveCaretAfterCode(code) {
-    const editable = code.closest('[contenteditable="true"]');
-    if (!editable) return;
-    let anchor = code.nextSibling;
-    let offset = 0;
-    if (!anchor || anchor.nodeType !== Node.TEXT_NODE) {
+    placeOutsideCaretAfterCapsule(code);
+  }
+
+  const INLINE_CAPSULE_SELECTOR = "a.wikilink, code.inline-code, .vein-secret-field";
+  const outsideCaretAnchors = new Set();
+  let outsideAnchorComposing = false;
+
+  /**
+   * Chromium canonicalizes both (followingText, 0) and (parent, childIndexAfter)
+   * to the end of the preceding inline capsule: DOM Selection reports the
+   * outside node, while the painted caret bar lands inside the capsule and
+   * ArrowLeft starts from inside it. A transient zero-width text node after the
+   * capsule with the caret at offset 1 paints outside, before the next glyph.
+   */
+  function placeOutsideCaretAfterCapsule(capsule) {
+    if (!capsule?.isConnected) return false;
+    const parent = capsule.parentNode;
+    const editable = capsule.closest('[contenteditable="true"]');
+    if (!parent || !editable) return false;
+    pruneOutsideCaretAnchors();
+    const next = capsule.nextSibling;
+    let anchor = null;
+    if (next && outsideCaretAnchors.has(next) && next.nodeType === Node.TEXT_NODE) {
+      anchor = next;
+    } else {
       anchor = document.createTextNode("\u200b");
-      code.parentNode.insertBefore(anchor, code.nextSibling);
-      offset = 1;
+      parent.insertBefore(anchor, next);
+      outsideCaretAnchors.add(anchor);
     }
     const range = document.createRange();
-    range.setStart(anchor, offset);
+    range.setStart(anchor, 1);
     range.collapse(true);
     editable.focus({ preventScroll: true });
     const selection = window.getSelection();
     selection?.removeAllRanges();
     selection?.addRange(range);
     RT.core.state.editorSelection = { editable, range: range.cloneRange() };
+    syncInlineEntityEditingState();
+    clearCodeTyping();
+    return true;
   }
 
-  const INLINE_CAPSULE_SELECTOR = "a.wikilink, code.inline-code, .vein-secret-field";
+  function removeTrackedAnchorNode(anchor) {
+    outsideCaretAnchors.delete(anchor);
+    if (!anchor.isConnected) return;
+    const parent = anchor.parentNode;
+    const selection = window.getSelection();
+    let mapped = null;
+    if (selection?.rangeCount === 1) {
+      const live = selection.getRangeAt(0);
+      const index = Array.prototype.indexOf.call(parent.childNodes, anchor);
+      const startOffset =
+        live.startContainer === parent ? (live.startOffset > index ? live.startOffset - 1 : live.startOffset) : live.startOffset;
+      const endOffset =
+        live.endContainer === parent ? (live.endOffset > index ? live.endOffset - 1 : live.endOffset) : live.endOffset;
+      mapped = { startNode: live.startContainer, startOffset, endNode: live.endContainer, endOffset };
+    }
+    anchor.remove();
+    if (selection && mapped) {
+      try {
+        selection.setBaseAndExtent(mapped.startNode, mapped.startOffset, mapped.endNode, mapped.endOffset);
+      } catch (_error) {}
+    }
+    if (selection?.rangeCount && RT.core) {
+      const current = selection.getRangeAt(0);
+      const editable = RT.elementOf(current.startContainer)?.closest?.('[contenteditable="true"]');
+      if (editable) RT.core.state.editorSelection = { editable, range: current.cloneRange() };
+    }
+  }
+
+  function stripAnchorZeroWidth(anchor) {
+    outsideCaretAnchors.delete(anchor);
+    const value = anchor.nodeValue || "";
+    if (!value.includes("\u200b")) return;
+    const cleaned = value.replaceAll("\u200b", "");
+    const selection = window.getSelection();
+    if (cleaned.length) {
+      let mapped = null;
+      if (selection?.rangeCount === 1) {
+        const live = selection.getRangeAt(0);
+        const mapOffset = (node, offset) => ({
+          node,
+          offset:
+            node === anchor
+              ? Math.max(0, Math.min(cleaned.length, offset - (value.slice(0, offset).split("\u200b").length - 1)))
+              : offset,
+        });
+        if (live.startContainer === anchor || live.endContainer === anchor) {
+          mapped = {
+            start: mapOffset(live.startContainer, live.startOffset),
+            end: mapOffset(live.endContainer, live.endOffset),
+          };
+        }
+      }
+      anchor.nodeValue = cleaned;
+      if (mapped && selection) {
+        try {
+          selection.setBaseAndExtent(mapped.start.node, mapped.start.offset, mapped.end.node, mapped.end.offset);
+        } catch (_error) {}
+        const editable = anchor.parentElement?.closest('[contenteditable="true"]');
+        if (editable && RT.core && selection.rangeCount) {
+          RT.core.state.editorSelection = { editable, range: selection.getRangeAt(0).cloneRange() };
+        }
+      }
+      return;
+    }
+    removeTrackedAnchorNode(anchor);
+  }
+
+  function pruneOutsideCaretAnchors() {
+    // Never touch live DOM or selection while an IME composition is active:
+    // preedit text lives inside these nodes and rewriting it breaks the
+    // browser's composition range (committed text then duplicates preedit).
+    if (outsideAnchorComposing) return;
+    const selection = window.getSelection();
+    for (const anchor of Array.from(outsideCaretAnchors)) {
+      if (!anchor.isConnected) {
+        outsideCaretAnchors.delete(anchor);
+        continue;
+      }
+      const liveRange = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
+      const stillCaretHere = Boolean(
+        liveRange?.collapsed && liveRange.startContainer === anchor && liveRange.startOffset === 1
+      );
+      const value = anchor.nodeValue || "";
+      if (!stillCaretHere) {
+        if (value === "\u200b") {
+          const capsule = anchor.previousSibling;
+          const editable = capsule?.closest?.('[contenteditable="true"]');
+          // ArrowRight / Home or a click can land on (nextText, 0) or (parent,
+          // indexAfterCapsule): DOM-outside coordinates that Chromium paints
+          // inside the capsule. Keep the outside anchor for that exact spot.
+          if (
+            editable &&
+            capsule &&
+            capsuleAtOutsideStartOfRange(liveRange, editable) === capsule
+          ) {
+            if (selection && (liveRange.startContainer !== anchor || liveRange.startOffset !== 1)) {
+              try {
+                selection.setBaseAndExtent(anchor, 1, anchor, 1);
+              } catch (_error) {}
+            }
+          } else {
+            removeTrackedAnchorNode(anchor);
+          }
+        } else {
+          stripAnchorZeroWidth(anchor);
+        }
+        continue;
+      }
+      if (value !== "\u200b" && !outsideAnchorComposing) {
+        stripAnchorZeroWidth(anchor);
+      }
+    }
+  }
+
+  function capsuleAtOutsideStartOfRange(range, editable) {
+    if (!range?.collapsed) return null;
+    const container = range.startContainer;
+    if (container.nodeType === Node.TEXT_NODE) {
+      if (range.startOffset !== 0) return null;
+      return inlineCapsuleBeforeText(container, editable);
+    }
+    if (container.nodeType !== Node.ELEMENT_NODE) return null;
+    let previous = container.childNodes[range.startOffset - 1] || null;
+    while (
+      previous &&
+      previous.nodeType === Node.TEXT_NODE &&
+      !(previous.nodeValue || "").replace(ZERO_WIDTH_RE, "")
+    ) {
+      previous = previous.previousSibling;
+    }
+    return previous?.matches?.(INLINE_CAPSULE_SELECTOR) && editable.contains(previous) ? previous : null;
+  }
+
+  /**
+   * Backspace from the outside anchor before the next glyph moves the caret
+   * into the capsule tail and lets Chromium's native Backspace delete there, so
+   * deletion happens exactly where the caret subsequently sits (never a silent
+   * no-op and never editing a capsule while the caret paints outside).
+   */
+  function backspaceFromOutsideAnchor(anchor) {
+    const capsule = anchor.previousSibling;
+    if (!capsule || !capsule.matches?.(INLINE_CAPSULE_SELECTOR)) return false;
+    outsideCaretAnchors.delete(anchor);
+    anchor.remove();
+    const walker = document.createTreeWalker(capsule, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+      const value = node.nodeValue || "";
+      const trimmed = value.replace(/[\u200b\ufeff\u2060]+$/g, "");
+      if (trimmed !== value) node.nodeValue = trimmed;
+      node = walker.nextNode();
+    }
+    if (capsule.matches("code.inline-code")) {
+      clearCodeTyping(capsule);
+      capsule.dataset.rtTyping = "1";
+    }
+    placeCaretInInlineEntity(capsule, true);
+    return true;
+  }
+
+  /**
+   * Forward Delete at the outside anchor deletes the first following visible
+   * character (whether or not a formatting wrapper surrounds it) and keeps the
+   * caret on the outside anchor after the capsule.
+   */
+  function deleteFromOutsideAnchor(event, editable, anchor) {
+    const parent = anchor.parentNode;
+    const capsule = anchor.previousSibling;
+    if (!parent || !capsule) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    const unit = nextVisibleUnit(editable, parent, Array.prototype.indexOf.call(parent.childNodes, anchor) + 1);
+    outsideCaretAnchors.delete(anchor);
+    anchor.remove();
+    if (unit?.kind === "text") {
+      try {
+        const range = document.createRange();
+        range.setStart(unit.node, unit.start);
+        range.setEnd(unit.node, unit.end);
+        range.deleteContents();
+        dispatchManualDelete(editable, "forward");
+      } catch (_error) {}
+    }
+    if (capsule.isConnected && capsule.matches(INLINE_CAPSULE_SELECTOR)) {
+      placeOutsideCaretAfterCapsule(capsule);
+    }
+    return true;
+  }
 
   /**
    * Return the inline capsule that ends immediately before `text` starts
@@ -253,13 +471,7 @@ import { subscribeLocale, t } from "../i18n/core.ts";
     } catch (_error) {
       return false;
     }
-    const caret = document.createRange();
-    caret.setStart(pending.text, 0);
-    caret.collapse(true);
-    selection.removeAllRanges();
-    selection.addRange(caret);
-    RT.core.state.editorSelection = { editable: pending.editable, range: caret.cloneRange() };
-    return true;
+    return placeOutsideCaretAfterCapsule(pending.capsule);
   }
 
   /**
@@ -283,14 +495,35 @@ import { subscribeLocale, t } from "../i18n/core.ts";
     const range = selection.getRangeAt(0);
     if (!range.collapsed || range.startContainer.nodeType !== Node.TEXT_NODE) return false;
     const text = range.startContainer;
+    if (outsideCaretAnchors.has(text)) return false;
     const value = text.nodeValue || "";
+    const capsule = inlineCapsuleBeforeText(text, editable);
+    if (!capsule) return false;
+    const offset = range.startOffset;
     const firstCharacter = Array.from(value)[0] || "";
-    if (!firstCharacter || /[\s\u200b\ufeff\u2060]/.test(firstCharacter)) return false;
-    if (range.startOffset !== firstCharacter.length) return false;
-    if (!inlineCapsuleBeforeText(text, editable)) return false;
+    const afterSingleLeadingSpace = offset === 1 && firstCharacter === " ";
+    const afterFirstNonSpace =
+      Boolean(firstCharacter) &&
+      !/[\s\u200b\ufeff\u2060]/.test(firstCharacter) &&
+      offset === firstCharacter.length;
+    if (offset === 0) {
+      // Already at the ambiguous outside start (e.g. via Home): move deliberately
+      // into the capsule tail on ArrowLeft rather than letting Chromium pick an
+      // inconsistent position.
+      event.preventDefault();
+      event.stopPropagation();
+      if (capsule.matches("code.inline-code")) {
+        clearCodeTyping(capsule);
+        capsule.dataset.rtTyping = "1";
+      }
+      placeCaretInInlineEntity(capsule, true);
+      scheduleAfterChange(0);
+      return true;
+    }
+    if (!afterSingleLeadingSpace && !afterFirstNonSpace) return false;
     event.preventDefault();
     event.stopPropagation();
-    putCaret(text, 0);
+    placeOutsideCaretAfterCapsule(capsule);
     scheduleAfterChange(0);
     return true;
   }
@@ -747,25 +980,7 @@ import { subscribeLocale, t } from "../i18n/core.ts";
   }
 
   function placeCaretAfterInlineEntity(entity) {
-    const editable = entity.closest('[contenteditable="true"]');
-    const parent = entity.parentNode;
-    if (!editable || !parent) return;
-    let anchor = entity.nextSibling;
-    let offset = 0;
-    if (!anchor || anchor.nodeType !== Node.TEXT_NODE) {
-      anchor = document.createTextNode("\u200b");
-      parent.insertBefore(anchor, entity.nextSibling);
-      offset = 1;
-    }
-    editable.focus({ preventScroll: true });
-    const range = document.createRange();
-    range.setStart(anchor, offset);
-    range.collapse(true);
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-    if (RT.core) RT.core.state.editorSelection = { editable, range: range.cloneRange() };
-    syncInlineEntityEditingState();
+    placeOutsideCaretAfterCapsule(entity);
   }
 
   function placeCaretBeforeInlineEntity(entity) {
@@ -1000,7 +1215,40 @@ import { subscribeLocale, t } from "../i18n/core.ts";
     const selection = window.getSelection();
     if (!selection?.rangeCount) return;
     const range = selection.getRangeAt(0);
-    if (!range.collapsed || range.startContainer.nodeType !== Node.TEXT_NODE) return;
+    if (!range.collapsed) return;
+    const outsideEditable = RT.elementOf(range.startContainer)?.closest?.('[contenteditable="true"]');
+    if (!outsideEditable || !core.dom.blocks.contains(outsideEditable)) return;
+    if (range.startOffset === 0) {
+      const text = range.startContainer;
+      const boundaryCapsule = inlineCapsuleBeforeText(text, outsideEditable);
+      if (boundaryCapsule) {
+        const rect = boundaryCapsule.getBoundingClientRect();
+        if (event.clientX > rect.right + 0.5 && event.clientY >= rect.top - 2 && event.clientY <= rect.bottom + 2) {
+          clearCodeTyping();
+          placeOutsideCaretAfterCapsule(boundaryCapsule);
+          return;
+        }
+      }
+    }
+    if (range.startContainer.nodeType === Node.ELEMENT_NODE) {
+      let previous = range.startContainer.childNodes[range.startOffset - 1] || null;
+      while (
+        previous &&
+        previous.nodeType === Node.TEXT_NODE &&
+        !(previous.nodeValue || "").replace(ZERO_WIDTH_RE, "")
+      ) {
+        previous = previous.previousSibling;
+      }
+      if (previous?.matches?.(INLINE_CAPSULE_SELECTOR)) {
+        const rect = previous.getBoundingClientRect();
+        if (event.clientX > rect.right + 0.5 && event.clientY >= rect.top - 2 && event.clientY <= rect.bottom + 2) {
+          clearCodeTyping();
+          placeOutsideCaretAfterCapsule(previous);
+          return;
+        }
+      }
+    }
+    if (range.startContainer.nodeType !== Node.TEXT_NODE) return;
     const element = RT.elementOf(range.startContainer);
     const holder = element?.matches?.("a.wikilink, .vein-secret-label, code.inline-code")
       ? element
@@ -1221,6 +1469,7 @@ import { subscribeLocale, t } from "../i18n/core.ts";
       document.addEventListener("selectionchange", () => {
         if (!RT.core || RT.core.state.mode !== "edit") return;
         syncInlineEntityEditingState();
+        pruneOutsideCaretAnchors();
         scheduleAfterChange(260);
       });
 
@@ -1239,6 +1488,7 @@ import { subscribeLocale, t } from "../i18n/core.ts";
       const editable = event.target instanceof Element ? event.target.closest('[contenteditable="true"]') : null;
       if (!editable || !core.dom.blocks.contains(editable)) return;
       settleInlineBoundaryDelete();
+      pruneOutsideCaretAnchors();
       const changed = cleanActiveInlineCode(editable);
       const removed = event.isComposing ? false : cleanupEmptyInlineEntities(editable);
       if (changed || removed) core.updateEditorToolbar();
@@ -1271,7 +1521,15 @@ import { subscribeLocale, t } from "../i18n/core.ts";
       if (code) code.dataset.rtTyping = "1";
     });
 
+    core.dom.blocks.addEventListener("compositionstart", () => {
+      outsideAnchorComposing = true;
+    }, true);
+
     core.dom.blocks.addEventListener("compositionend", () => {
+      outsideAnchorComposing = false;
+      window.setTimeout(() => {
+        if (!outsideAnchorComposing) pruneOutsideCaretAnchors();
+      }, 0);
       scheduleAfterChange(0);
     });
 
@@ -1283,6 +1541,35 @@ import { subscribeLocale, t } from "../i18n/core.ts";
         if (RT.core.state.mode !== "edit" || event.isComposing || event.keyCode === 229) return;
         const editable = event.target instanceof Element ? event.target.closest('[contenteditable="true"]') : null;
         if (!editable || !core.dom.blocks.contains(editable)) return;
+        if (
+          !event.shiftKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey
+        ) {
+          if (event.key === "Backspace") {
+            const liveAnchorRange = window.getSelection();
+            const liveAnchorSel = liveAnchorRange?.rangeCount ? liveAnchorRange.getRangeAt(0) : null;
+            if (
+              liveAnchorSel?.collapsed &&
+              liveAnchorSel.startContainer.nodeType === Node.TEXT_NODE &&
+              outsideCaretAnchors.has(liveAnchorSel.startContainer)
+            ) {
+              if (backspaceFromOutsideAnchor(liveAnchorSel.startContainer)) return;
+            }
+          } else if (event.key === "Delete") {
+            const liveAnchorRange = window.getSelection();
+            const liveAnchorSel = liveAnchorRange?.rangeCount ? liveAnchorRange.getRangeAt(0) : null;
+            if (
+              liveAnchorSel?.collapsed &&
+              liveAnchorSel.startContainer.nodeType === Node.TEXT_NODE &&
+              outsideCaretAnchors.has(liveAnchorSel.startContainer)
+            ) {
+              deleteFromOutsideAnchor(event, editable, liveAnchorSel.startContainer);
+              return;
+            }
+          }
+        }
         if (
           event.key === "Backspace" &&
           !event.shiftKey &&
@@ -1327,12 +1614,6 @@ import { subscribeLocale, t } from "../i18n/core.ts";
         const code = codeAtCaret();
         if (!code) return;
         const atTail = codeAtCaretTail() === code;
-        if (event.key === " " && atTail && !event.ctrlKey && !event.metaKey && !event.altKey) {
-          // Space at the tail is the quick way out of inline code; it is then
-          // inserted as normal text by the editor's beforeinput path.
-          delete code.dataset.rtTyping;
-          return;
-        }
         if (event.key === "Enter") {
           delete code.dataset.rtTyping;
           if (
@@ -1393,6 +1674,7 @@ import { subscribeLocale, t } from "../i18n/core.ts";
 
   RT.syncInlineEditAnchors = syncInlineEditAnchors;
   RT.clearInlineEditAnchors = clearInlineEditAnchors;
+  RT.placeOutsideCaretAfterCapsule = placeOutsideCaretAfterCapsule;
 
   function refreshInlineCodeText() {
     if (typeof document === "undefined") return;

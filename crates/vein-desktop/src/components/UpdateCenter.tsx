@@ -484,7 +484,7 @@ export function UpdateDialog({ controller }: { controller: UpdaterController }) 
               <p className="update-state-copy">
                 知脉即将退出，随后由安装程序完成更新。
                 <br />
-                请按安装向导完成操作后重新打开知脉。
+                Windows 会自动卸载旧版本、在原位置安装新版本并重新打开知脉；其他系统请按安装流程完成更新后重新打开。
               </p>
             </div>
           ) : null}

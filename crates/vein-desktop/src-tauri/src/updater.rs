@@ -763,11 +763,7 @@ fn describe_http_io(error: ureq::Error) -> String {
 
 fn spawn_installer(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    let mut command = {
-        let mut command = std::process::Command::new(path);
-        command.current_dir(path.parent().unwrap_or_else(|| Path::new(".")));
-        command
-    };
+    let mut command = windows_installer_command(path);
     #[cfg(target_os = "macos")]
     let mut command = {
         let mut command = std::process::Command::new("open");
@@ -784,6 +780,25 @@ fn spawn_installer(path: &Path) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|error| format!("无法启动安装程序：{error}"))
+}
+
+/// Arguments for the Windows NSIS installer when the update is started from
+/// the running app.
+///
+/// `/P` runs the installer passively so the wizard asks nothing, `/UPDATE`
+/// records that shortcuts and app data belong to an update, and `/R` starts
+/// the updated app again after a successful passive install.
+#[cfg(target_os = "windows")]
+fn windows_installer_args() -> &'static [&'static str] {
+    &["/P", "/UPDATE", "/R"]
+}
+
+#[cfg(target_os = "windows")]
+fn windows_installer_command(path: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(path);
+    command.current_dir(path.parent().unwrap_or_else(|| Path::new(".")));
+    command.args(windows_installer_args());
+    command
 }
 
 fn sha256_file(path: &Path) -> Result<String, std::io::Error> {

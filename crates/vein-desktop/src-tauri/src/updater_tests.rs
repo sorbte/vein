@@ -551,3 +551,17 @@ fn sha256_hex_file(path: &Path) -> String {
     let bytes = fs::read(path).unwrap();
     sha256_hex_bytes(&bytes)
 }
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_installer_command_is_passive_update_with_relaunch() {
+    let installer = Path::new(r"C:\Temp\vein-setup.exe");
+    let command = windows_installer_command(installer);
+    let args: Vec<String> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(args, ["/P", "/UPDATE", "/R"]);
+    assert_eq!(command.get_program(), std::ffi::OsStr::new(installer));
+    assert_eq!(command.get_current_dir(), Some(Path::new(r"C:\Temp")));
+}

@@ -18,7 +18,7 @@
 - 发布命名使用英文：GitHub Release 标题为 `Vein <version> · Preview`，桌面资产名为 `vein-<version>-...`，独立 CLI 资产名为 `vein-cli-<version>-...`；Release 始终标记为 **Pre-release**，不能改名或重新标记为正式版/Latest。
 - 版本递增不代表发布授权：不得自动打 tag、发布 Release 或推送未经授权的提交。
 
-**当前状态：** [release/preview.json](../release/preview.json) 指向 `0.3.0-preview.1`，已于 2027-01-01 发布为 [GitHub Pre-release](https://github.com/sorbte/vein/releases/tag/v0.3.0-preview.1)（最新公开预览版）。`0.1.0` 与 `0.2.0` 预览线已关闭，`0.3.0` 预览线已开启；历史版本与标签不重编号。实际可用资产以 GitHub Releases 为准。
+**当前状态：** [release/preview.json](../release/preview.json) 指向 `0.3.1-preview.1`（修订版预览，本地构建交付，尚未公开发布）。`0.1.0`、`0.2.0` 与 `0.3.0` 预览线已因首次公开发布而关闭（最新公开预览版为 [0.3.0-preview.1](https://github.com/sorbte/vein/releases/tag/v0.3.0-preview.1)）；`0.3.1` 为当前目标线，仅包含修复，历史版本与标签不重编号。实际可用资产以 GitHub Releases 为准。
 
 ## 2. 预览版发布流水线
 
@@ -66,6 +66,7 @@ node scripts/build-release.mjs
 - 传 `production`/`stable` 会失败；开发调试阶段不提供正式版本构建入口。
 - 支持 Windows x64、Linux x64 与 macOS（`universal-apple-darwin`）；输出到 `target/release-artifacts/`。
 - macOS 通用构建需要 `aarch64-apple-darwin` 与 `x86_64-apple-darwin` 两个 Rust 目标（工作流中会安装）；Linux 打包使用 `dpkg`/`patchelf` 等 Tauri 所需工具。
+- Windows x64 使用 [crates/vein-desktop/src-tauri/nsis/installer.nsi](../crates/vein-desktop/src-tauri/nsis/installer.nsi) 自定义 NSIS 模板（基于 Tauri CLI 2.13.1 上游模板）；`bundle.windows.nsis` 同时配置 Vein 安装器/卸载器图标与当前用户安装模式。已安装旧版本时，安装器固定使用注册表中的原安装目录、跳过目录选择页，并在安装前静默原地卸载旧版本；卸载前会把原安装根目录文件备份到相邻的 `.vein-update-backup` 目录，更新失败或被取消时恢复文件与卸载登记。当前 Windows 包只包含根目录文件；若以后加入子目录资源，须同步扩展备份逻辑。首次安装仍显示标准向导。升级 Tauri CLI 时须重新对照上游模板同步该文件。
 
 ### 3.2 Windows x64 预览便携 ZIP（桌面端）
 
@@ -102,7 +103,7 @@ node scripts/release-meta.mjs
 
 - 当前预览产物**未进行代码签名或公证**。Windows SmartScreen 与 macOS Gatekeeper 可能提示风险或阻止首次启动；macOS 未签名应用可在“系统设置 → 隐私与安全性”中允许打开，具体入口和文案随系统版本而异，不保证所有环境都能放行。
 - 应用内更新读取官方 `sorbte/vein` GitHub Releases 的公开列表，不依赖 Tauri updater 或签名清单。发布资产必须包含当前版本的桌面平台安装包与 `SHA256SUMS.txt`，并通过 `release.yml` 以 Pre-release 发布；应用只选择非 draft 的 prerelease 版本，下载地址必须属于官方 GitHub Releases 前缀。CLI-only 包不是桌面应用内更新的目标。
-- 用户可从顶栏“…”→“检查更新…”手动检查，也可在设置→“更新与关于”开启“自动更新”（默认关闭）。自动更新只自动检查和下载，下载完成后仍要用户点击“重启并安装”；安装前会重新核对安装包 SHA-256，然后退出知脉并启动操作系统安装流程，不静默替换可执行文件。校验只能证明包与官方发布清单一致，不能替代代码签名、公证或发布签名链。
+- 用户可从顶栏“…”→“检查更新…”手动检查，也可在设置→“更新与关于”开启“自动更新”（默认关闭）。自动更新只自动检查和下载，下载完成后仍要用户点击“重启并安装”；安装前会重新核对安装包 SHA-256，然后退出知脉并启动操作系统安装流程。Windows 上由应用以被动模式启动新安装器（`/P /UPDATE /R`）：安装器只更新现有安装目录，自动静默卸载旧版本并在原位置安装新版本，完成后自动重新打开知脉；自动更新设置本身不会在用户未点击“重启并安装”时安装或重启，也不会静默替换可执行文件。校验只能证明包与官方发布清单一致，不能替代代码签名、公证或发布签名链。
 - Windows 安装器依赖 Microsoft Edge WebView2 Runtime（Windows 11 通常已内置）；Linux 安装包需要系统提供 WebKitGTK 等桌面运行环境。CLI 包不依赖这些桌面运行环境。
 - 试用前请备份 vault 与密钥恢复备份；预览版的数据格式与接口仍可能按 [COMPATIBILITY.md](COMPATIBILITY.md) 的规则变化，不应作为唯一副本。恢复备份不等于笔记备份，两者都需要妥善保存。
 
@@ -114,7 +115,7 @@ node scripts/release-meta.mjs
 4. **最终发布前的 8 小时 HTTP 稳定性测试**按 [TESTING.md](TESTING.md) 的入口执行：持续采样内存/资源与错误；如出现持续增长或泄漏，立即停止并定位修复，再从头重新运行，不能把失败后的部分时长计作通过。本轮已按用户要求在最终工作树 `e8274cf` 上完成一次完整 8 小时只读 HTTP MCP 长稳并满足验收条件（`RUN-SOAK-8H-02`，见 [TESTING.md](TESTING.md#25-长稳与-http-浸泡)）；该结果为本地 debug 测试入口、60 秒采样，正式发布前仍须在最终发布候选/产物上由发布流程确认是否复跑并写入发布记录，不能把它扩大成桌面 GUI/全产品长稳或正式发布签认。
 5. 在原生 runner 上完成三端桌面构建与 CLI-only 包构建；检查 `prepare` / `build` / `cli-build` 全部成功，不能以本地单平台临时产物替代。CLI 包解包冒烟和产物清单校验通过，确认不包含桌面二进制/库且不依赖桌面端。
 6. 从 GitHub Release 重新下载每个资产，核对 `SHA256SUMS.txt`，确认 Release 是 Pre-release（绝非 Latest 正式版）；没有把未完成的 Actions artifact 当作发布结果。确认桌面和 CLI 各自资产可用，应用内更新选择的是桌面安装包。
-7. 确认未签名/未公证、无静默自更新/重启、预览限制仍在发布说明中；不得声称已完成代码签名、公证或静默自动安装，不得把 CLI-only 包写成包含桌面端。版本、说明与代码改动已按 [CONTRIBUTING.md](../CONTRIBUTING.md) 分别提交，工作区干净，标签指向的提交包含完整发布内容。
+7. 确认未签名/未公证、安装始终由用户确认、预览限制仍在发布说明中；不得声称已完成代码签名、公证或未经用户确认的自动安装，不得把 CLI-only 包写成包含桌面端。Windows 安装器需核对安装器与卸载器图标为 Vein 标志，并验证已有安装时只更新原安装目录且在单次安装流程内自动卸载旧版本。版本、说明与代码改动已按 [CONTRIBUTING.md](../CONTRIBUTING.md) 分别提交，工作区干净，标签指向的提交包含完整发布内容。
 
 ## 6. 相关文件
 
@@ -122,6 +123,7 @@ node scripts/release-meta.mjs
 - [release/preview.json](../release/preview.json)：唯一版本源（preview）
 - [release/notes/preview.md](../release/notes/preview.md)：预览版 GitHub Release 正文
 - [scripts/build-release.mjs](../scripts/build-release.mjs)、[scripts/package-desktop.mjs](../scripts/package-desktop.mjs)、[scripts/package-cli.mjs](../scripts/package-cli.mjs)、[scripts/smoke-cli.mjs](../scripts/smoke-cli.mjs)、[scripts/release-meta.mjs](../scripts/release-meta.mjs)：构建、打包与校验脚本
+- [crates/vein-desktop/src-tauri/tauri.conf.json](../crates/vein-desktop/src-tauri/tauri.conf.json)、[crates/vein-desktop/src-tauri/nsis/installer.nsi](../crates/vein-desktop/src-tauri/nsis/installer.nsi)：Windows 安装器图标、当前用户安装模式与自动原地更新模板
 - [.github/workflows/release.yml](../.github/workflows/release.yml)、[.github/workflows/ci.yml](../.github/workflows/ci.yml)、[.github/workflows/capabilities.yml](../.github/workflows/capabilities.yml)：发布、持续集成与跨平台能力测试工作流
 - [CHANGELOG.md](../CHANGELOG.md)：面向用户的变更记录
 - [TESTING.md](TESTING.md)：测试范围、能力矩阵、基线记录与最终发布前长稳测试

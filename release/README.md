@@ -73,8 +73,8 @@ node scripts/package-desktop.mjs preview --dry-run
 
 ## 签名与预览边界
 
-- 所有预览产物都**未进行代码签名或公证**；Windows SmartScreen 与 macOS Gatekeeper 可能提示风险。应用内更新从官方 GitHub Releases 下载桌面安装包并通过 `SHA256SUMS.txt` 校验 SHA-256，但安装始终由用户确认，不静默安装或重启。
+- 所有预览产物都**未进行代码签名或公证**；Windows SmartScreen 与 macOS Gatekeeper 可能提示风险。应用内更新从官方 GitHub Releases 下载桌面安装包并通过 `SHA256SUMS.txt` 校验 SHA-256，安装始终由用户点击“重启并安装”确认；Windows 确认后由安装器自动完成原位置卸载、安装并重新打开知脉，不会在用户未确认时安装或重启。
 - 这是开发调试阶段的预览版，不代表生产发布；功能、数据格式、性能与接口都可能变化，兼容规则见 [docs/COMPATIBILITY.md](../docs/COMPATIBILITY.md)。
-- 发布说明必须保留未签名/未公证、无静默自动安装/重启、真实库未验收、三端原生体验差异等限制，不得改称正式版或生产版；同时说明独立 CLI 包不含桌面端。
+- 发布说明必须保留未签名/未公证、安装需用户确认、真实库未验收、三端原生体验差异等限制，不得改称正式版或生产版；同时说明独立 CLI 包不含桌面端。
 - 发布前必须通过 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 的三平台 Rust/前端检查、MSRV 检查、CLI 轻量包构建冒烟，以及 [.github/workflows/capabilities.yml](../.github/workflows/capabilities.yml) 的跨平台能力/安全测试；最终发布候选还须按 [docs/TESTING.md](../docs/TESTING.md) 完成 8 小时 HTTP 长稳测试，出现持续内存增长先停止修复再从头重跑。完整清单见 [docs/RELEASE.md](../docs/RELEASE.md)。
 - 下载与校验只使用 [GitHub Releases](https://github.com/sorbte/vein/releases) 的 Pre-release 资产与 `SHA256SUMS.txt`。CLI-only 包不参与桌面应用内更新选择。

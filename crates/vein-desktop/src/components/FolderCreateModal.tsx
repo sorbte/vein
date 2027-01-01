@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Icon } from "./Icon";
 import { FOLDER_NAME_MAX_CHARS, folderCreateErrorText, folderNameProblem } from "../lib/folders";
+import { t } from "../i18n";
 
 interface FolderCreateModalProps {
   /** Visible folder labels plus the built-in labels; duplicates are rejected. */
@@ -133,12 +134,12 @@ export function FolderCreateModal({ existingLabels, onClose, onCreate }: FolderC
           <span className="folder-create-icon" aria-hidden="true">
             <Icon name="ic-tabler-folder-plus" />
           </span>
-          <h1 className="folder-create-title" id="newFolderTitle">新建文件夹</h1>
+          <h1 className="folder-create-title" id="newFolderTitle">{t("新建文件夹")}</h1>
           <button
             className="modal-close-btn"
             type="button"
-            aria-label="关闭新建文件夹"
-            title="关闭 (Esc)"
+            aria-label={t("关闭新建文件夹")}
+            title={t("关闭 (Esc)")}
             disabled={busy}
             onClick={onClose}
           >
@@ -147,7 +148,7 @@ export function FolderCreateModal({ existingLabels, onClose, onCreate }: FolderC
         </header>
         <form className="folder-create-form" id="newFolderForm" noValidate onSubmit={submit}>
           <label className="info-field folder-create-field" htmlFor="newFolderName">
-            <span className="info-field-label">文件夹名称</span>
+            <span className="info-field-label">{t("文件夹名称")}</span>
             <input
               ref={inputRef}
               id="newFolderName"
@@ -156,7 +157,7 @@ export function FolderCreateModal({ existingLabels, onClose, onCreate }: FolderC
               maxLength={FOLDER_NAME_MAX_CHARS}
               autoComplete="off"
               spellCheck={false}
-              placeholder="例如：读书笔记"
+              placeholder={t("例如：读书笔记")}
               aria-describedby="newFolderDesc newFolderError"
               aria-invalid={error ? true : undefined}
               value={name}
@@ -168,10 +169,11 @@ export function FolderCreateModal({ existingLabels, onClose, onCreate }: FolderC
             />
           </label>
           <p className="folder-create-desc" id="newFolderDesc">
-            仅用于书库分组，不会在磁盘创建目录；
+            {t("仅用于书库分组，不会在磁盘创建目录；")}
             <br />
-            最多 {FOLDER_NAME_MAX_CHARS} 个字符，不能包含 <code className="inline-code">/</code> 或{" "}
-            <code className="inline-code">{"\\"}</code>。
+            {t("最多 {max} 个字符，不能包含", { max: FOLDER_NAME_MAX_CHARS })}{" "}
+            <code className="inline-code">/</code> {t("或")}{" "}
+            <code className="inline-code">{"\\"}</code>{t("。")}
           </p>
           <p className="folder-create-error" id="newFolderError" role="alert" hidden={!error}>{error}</p>
           <div className="folder-create-actions">
@@ -182,7 +184,7 @@ export function FolderCreateModal({ existingLabels, onClose, onCreate }: FolderC
               disabled={busy}
               onClick={onClose}
             >
-              取消
+              {t("取消")}
             </button>
             <button
               className={`page-action is-primary${busy ? " is-busy" : ""}`}
@@ -191,7 +193,7 @@ export function FolderCreateModal({ existingLabels, onClose, onCreate }: FolderC
               disabled={!canSubmit}
               aria-busy={busy}
             >
-              <span>{busy ? "正在创建…" : "创建文件夹"}</span>
+              <span>{busy ? t("正在创建…") : t("创建文件夹")}</span>
             </button>
           </div>
         </form>

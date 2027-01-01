@@ -7,6 +7,7 @@ import {
   folderCreateErrorText,
   customFolderId,
   defaultTagForFolderId,
+  folderDisplayName,
   folderForId,
   folderForMetadata,
   folderIdForLabel,
@@ -21,6 +22,7 @@ import {
   legacyFolderIdForTags,
   sortFolderDescriptors,
 } from "./folders.ts";
+import { setLocale } from "../i18n/core.ts";
 
 test("explicit folder wins over the legacy tag mapping", () => {
   assert.equal(folderIdForMetadata({ tags: ["设计原则"], folder: "Rust 异步" }), customFolderId("Rust 异步"));
@@ -233,4 +235,21 @@ test("folderCreateErrorText maps backend error codes to modal messages", () => {
     "INTERNAL: disk full",
   );
   assert.equal(folderCreateErrorText("", "新主题"), "创建文件夹失败，请稍后重试。");
+});
+
+test("folderDisplayName translates only built-in folders and preserves custom labels", () => {
+  try {
+    setLocale("zh-CN");
+    assert.equal(folderDisplayName({ id: "drafts", label: "草稿" }), "草稿");
+    assert.equal(folderDisplayName({ id: customFolderId("通知"), label: "通知" }), "通知");
+    setLocale("en");
+    assert.equal(folderDisplayName({ id: "drafts", label: "草稿" }), "Drafts");
+    assert.equal(folderDisplayName({ id: "principles", label: "原则" }), "Principles");
+    assert.equal(folderDisplayName({ id: customFolderId("草稿"), label: "草稿" }), "草稿");
+    assert.equal(folderDisplayName({ id: customFolderId("通知"), label: "通知" }), "通知");
+    assert.equal(folderDisplayName({ id: customFolderId("Settings"), label: "Settings" }), "Settings");
+    assert.equal(folderDisplayName({ id: customFolderId("读书笔记"), label: "" }), "读书笔记");
+  } finally {
+    setLocale("zh-CN");
+  }
 });

@@ -8231,3 +8231,254 @@ test("collapsed clear formatting preserves an encrypted field and its payload", 
   assert.equal(state.model.includes("color:"), false);
   await assertNoRuntimeErrors();
 });
+
+test("interface language setting defaults to Chinese, switches to English immediately and persists across reload", async () => {
+  const mockSource = await readFile(path.join(packageRoot, "tests", "desktop-ui-backend-mock.js"), "utf8");
+  const persistedKey = "vein-ui-language-runtime";
+  const persistence = `
+    (() => {
+      const key = ${JSON.stringify(persistedKey)};
+      const saved = localStorage.getItem(key);
+      if (saved) window.__backend.runtimeSettings = JSON.parse(saved);
+      window.__shellLanguageCalls = [];
+      const originalInvoke = window.__TAURI_INTERNALS__.invoke;
+      window.__originalInvoke = originalInvoke;
+      window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd === "runtime_save_settings" && args && args.settings) {
+          localStorage.setItem(key, JSON.stringify(args.settings));
+        }
+        if (cmd === "shell_set_language") {
+          window.__shellLanguageCalls.push(args && args.language);
+          return null;
+        }
+        return originalInvoke(cmd, args);
+      };
+    })();`;
+  const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", {
+    source: mockSource + "\n" + persistence,
+  });
+  const readSettings = () =>
+    evaluate(`(() => {
+      const modal = document.querySelector(".settings-modal");
+      const choices = Array.from(modal.querySelectorAll("[data-language-choice]"));
+      const modalBox = modal.getBoundingClientRect();
+      const row = modal.querySelector("#settingsLanguageControl")?.closest(".setting-row")?.getBoundingClientRect();
+      return {
+        lang: document.documentElement.lang,
+        dataLocale: document.documentElement.dataset.locale,
+        title: document.title,
+        modalTitle: modal.querySelector(".settings-modal-title")?.textContent?.trim() || "",
+        panelTitle: modal.querySelector(".settings-panel-title")?.textContent?.trim() || "",
+        languageLabel: modal.querySelector("#settingsLanguageLabel")?.textContent?.trim() || "",
+        choices: choices.map((choice) => ({
+          value: choice.dataset.languageChoice,
+          label: choice.textContent.trim(),
+          checked: choice.getAttribute("aria-checked"),
+        })),
+        nav: Array.from(modal.querySelectorAll(".settings-nav-item")).map((item) => item.textContent.trim()),
+        libraryTitle: document.querySelector(".workspace-title")?.textContent?.trim() || "",
+        rowLeftGap: row ? Math.round(row.left - modalBox.left) : null,
+        rowRightGap: row ? Math.round(modalBox.right - row.right) : null,
+        toast: document.querySelector("#toast")?.textContent?.trim() || "",
+        shellCalls: window.__shellLanguageCalls.slice(),
+        savedLanguage: (() => {
+          const saved = localStorage.getItem(${JSON.stringify(persistedKey)});
+          return saved ? JSON.parse(saved).ui.language : null;
+        })(),
+        runtimeLanguage: window.__backend.runtimeSettings?.ui?.language ?? null,
+      };
+    })()`);
+  const openSettings = async (label, title) => {
+    await evaluate(`document.querySelector('.nav-item[data-view="settings"]').click()`);
+    await waitFor(`Boolean(document.querySelector(".settings-modal .settings-nav-item"))`, {
+      label: "desktop settings modal",
+    });
+    await evaluate(
+      `Array.from(document.querySelectorAll(".settings-nav-item")).find((item) => item.textContent.includes(${JSON.stringify(label)}))?.click()`,
+    );
+    await waitFor(
+      `document.querySelector(".settings-nav-item.is-active")?.textContent?.includes(${JSON.stringify(label)}) && document.querySelector(".settings-modal-title")?.textContent?.trim() === ${JSON.stringify(title)}`,
+      { label: "appearance settings in the expected language" },
+    );
+    await sleep(260);
+  };
+  try {
+    await evaluate(`(() => { try { localStorage.removeItem("vein.desktop.language"); localStorage.removeItem(${JSON.stringify(persistedKey)}); if (window.__originalInvoke) window.__TAURI_INTERNALS__.invoke = window.__originalInvoke; } catch {} })()`);
+    await gotoFresh();
+    await waitFor(`Boolean(window.__backend) && Boolean(document.querySelector(".workspace-title"))`, {
+      timeout: 15000,
+      label: "native-backed app ready for language settings",
+    });
+    await openSettings("外观", "设置");
+
+    const initial = await readSettings();
+    assert.equal(initial.lang, "zh-CN");
+    assert.equal(initial.dataLocale, "zh-CN");
+    assert.equal(initial.title, "知脉 · Vein");
+    assert.equal(initial.modalTitle, "设置");
+    assert.equal(initial.panelTitle, "外观");
+    assert.equal(initial.languageLabel, "界面语言");
+    assert.deepEqual(initial.choices, [
+      { value: "zh-CN", label: "中文", checked: "true" },
+      { value: "en", label: "English", checked: "false" },
+    ]);
+    assert.ok(initial.nav.includes("AI 与 MCP"));
+    assert.equal(initial.libraryTitle, "笔记库");
+    assert.equal(initial.savedLanguage, null, "opening the default Chinese UI does not rewrite runtime settings");
+    assert.ok(initial.rowLeftGap >= 24 && initial.rowRightGap >= 24, JSON.stringify(initial));
+
+    await evaluate(`document.querySelector('[data-language-choice="en"]').click()`);
+    await waitFor(
+      `document.documentElement.lang === "en" && document.querySelector(".settings-modal-title")?.textContent?.trim() === "Settings"`,
+      { label: "English interface applies immediately" },
+    );
+    await waitFor(
+      `document.querySelector("#toast")?.textContent?.trim() === "Interface language set to English" && localStorage.getItem(${JSON.stringify(persistedKey)})`,
+      { label: "English language persisted with success feedback" },
+    );
+    const english = await readSettings();
+    assert.equal(english.lang, "en");
+    assert.equal(english.dataLocale, "en");
+    assert.equal(english.title, "Vein");
+    assert.equal(english.modalTitle, "Settings");
+    assert.equal(english.panelTitle, "Appearance");
+    assert.equal(english.languageLabel, "Interface language");
+    assert.deepEqual(english.choices, [
+      { value: "zh-CN", label: "中文", checked: "false" },
+      { value: "en", label: "English", checked: "true" },
+    ]);
+    assert.equal(english.libraryTitle, "Library");
+    assert.equal(english.toast, "Interface language set to English");
+    assert.equal(english.savedLanguage, "en");
+    assert.equal(english.runtimeLanguage, "en");
+    assert.ok(english.shellCalls.includes("en"), "native chrome receives the new language");
+    assert.equal(
+      /[\u3400-\u9fff]/.test(
+        [english.modalTitle, english.panelTitle, english.languageLabel, english.libraryTitle, ...english.nav].join(" "),
+      ),
+      false,
+      "settings chrome and library title render in English",
+    );
+
+    // Close settings to confirm the editor chrome itself re-rendered in
+    // English without reloading the page.
+    await evaluate(`document.querySelector('.settings-modal .modal-close-btn').click()`);
+    await waitFor(`!document.querySelector(".settings-modal")`, { label: "settings modal closed" });
+    const editorChrome = await evaluate(`(() => ({
+      edit: document.querySelector('.mode-btn[data-mode="edit"]')?.textContent?.trim() || "",
+      read: document.querySelector('.mode-btn[data-mode="read"]')?.textContent?.trim() || "",
+      blockType: document.querySelector("#blockTypeBtn")?.textContent?.trim() || "",
+      blockTypeTitle: document.querySelector("#blockTypeBtn")?.getAttribute("title") || "",
+      contextTabs: Array.from(document.querySelectorAll(".context-tabs .context-tab")).map((tab) => tab.textContent.trim()),
+    }))()`);
+    assert.deepEqual(
+      { edit: editorChrome.edit, read: editorChrome.read, blockType: editorChrome.blockType, blockTypeTitle: editorChrome.blockTypeTitle },
+      { edit: "Edit", read: "Read", blockType: "Body text", blockTypeTitle: "Change block type" },
+      JSON.stringify(editorChrome),
+    );
+    assert.equal(editorChrome.contextTabs[0], "Outline");
+    assert.ok(editorChrome.contextTabs[1]?.startsWith("Backlinks"), JSON.stringify(editorChrome));
+
+    // Drop the startup mirror so reload must rely on the persisted runtime
+    // setting rather than the localStorage hint used before bootstrap.
+    await evaluate(`localStorage.removeItem("vein.desktop.language")`);
+    await gotoFresh();
+    await waitFor(
+      `document.documentElement.lang === "en" && Boolean(window.__backend) && Boolean(document.querySelector(".workspace-title"))`,
+      { timeout: 15000, label: "English restored from runtime settings after reload" },
+    );
+    assert.equal(await evaluate(`document.title`), "Vein");
+    assert.equal(await evaluate(`document.querySelector(".workspace-title")?.textContent?.trim()`), "Library");
+    await openSettings("Appearance", "Settings");
+    const restored = await readSettings();
+    assert.equal(restored.lang, "en");
+    assert.equal(restored.title, "Vein");
+    assert.equal(restored.panelTitle, "Appearance");
+    assert.equal(restored.languageLabel, "Interface language");
+    assert.deepEqual(restored.choices, [
+      { value: "zh-CN", label: "中文", checked: "false" },
+      { value: "en", label: "English", checked: "true" },
+    ]);
+    assert.equal(restored.runtimeLanguage, "en");
+
+    await evaluate(`document.querySelector('[data-language-choice="zh-CN"]').click()`);
+    await waitFor(
+      `document.documentElement.lang === "zh-CN" && document.querySelector(".settings-modal-title")?.textContent?.trim() === "设置" && document.querySelector("#toast")?.textContent?.trim() === "界面语言已设为中文"`,
+      { label: "switching back restores Chinese immediately" },
+    );
+    const chinese = await readSettings();
+    assert.equal(chinese.title, "知脉 · Vein");
+    assert.equal(chinese.panelTitle, "外观");
+    assert.equal(chinese.languageLabel, "界面语言");
+    assert.equal(chinese.libraryTitle, "笔记库");
+    assert.equal(chinese.savedLanguage, "zh-CN");
+    assert.equal(chinese.toast, "界面语言已设为中文");
+    assert.equal(chinese.shellCalls.at(-1), "zh-CN");
+    assert.equal(
+      await evaluate(`(() => { const note = document.querySelector(".doc-tab.is-active .doc-tab-title"); return note ? note.textContent : ""; })()`),
+      "保存流程测试",
+      "interface language does not rewrite note content",
+    );
+    await assertNoRuntimeErrors();
+  } finally {
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    await evaluate(`(() => { try { localStorage.removeItem("vein.desktop.language"); localStorage.removeItem(${JSON.stringify(persistedKey)}); } catch {} })()`);
+  }
+});
+
+test("an invalid persisted interface language is repaired to Chinese and later saves can change it", async () => {
+  const originalMock = await readFile(path.join(packageRoot, "tests", "desktop-ui-backend-mock.js"), "utf8");
+  const mockSource = originalMock.replace('language: "zh-CN",', 'language: "fr",');
+  assert.notEqual(mockSource, originalMock, "the fixture must start from an invalid persisted language");
+  const repairProbe = `
+    (() => {
+      window.__languageSaves = [];
+      const originalInvoke = window.__TAURI_INTERNALS__.invoke;
+      window.__originalInvoke = originalInvoke;
+      window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd === "runtime_save_settings" && args && args.settings && args.settings.ui) {
+          window.__languageSaves.push(args.settings.ui.language ?? null);
+        }
+        return originalInvoke(cmd, args);
+      };
+    })();`;
+  const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", {
+    source: mockSource + "\n" + repairProbe,
+  });
+  try {
+    await gotoFresh();
+    await waitFor(
+      `document.documentElement.lang === "zh-CN" && Boolean(window.__backend) && Boolean(document.querySelector(".workspace-title")) && window.__languageSaves.includes("zh-CN")`,
+      { timeout: 15000, label: "invalid persisted language repaired to Chinese on boot" },
+    );
+    const repaired = await evaluate(`(() => ({
+      lang: document.documentElement.lang,
+      dataLocale: document.documentElement.dataset.locale,
+      title: document.title,
+      runtimeLanguage: window.__backend.runtimeSettings?.ui?.language ?? null,
+      saves: window.__languageSaves.slice(),
+      libraryTitle: document.querySelector(".workspace-title")?.textContent?.trim() || "",
+    }))()`);
+    assert.equal(repaired.lang, "zh-CN");
+    assert.equal(repaired.dataLocale, "zh-CN");
+    assert.equal(repaired.title, "知脉 · Vein");
+    assert.equal(repaired.runtimeLanguage, "zh-CN");
+    assert.equal(repaired.saves.includes("zh-CN"), true);
+    assert.equal(repaired.libraryTitle, "笔记库");
+
+    await evaluate(`document.querySelector('.nav-item[data-view="settings"]').click()`);
+    await waitFor(`Boolean(document.querySelector(".settings-modal .settings-nav-item"))`, { label: "settings modal after repair" });
+    await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).find((item) => item.textContent.includes("外观"))?.click()`);
+    await waitFor(`document.querySelector(".settings-nav-item.is-active")?.textContent?.includes("外观")`, { label: "appearance after repair" });
+    await evaluate(`document.querySelector('[data-language-choice="en"]').click()`);
+    await waitFor(
+      `document.documentElement.lang === "en" && window.__backend.runtimeSettings?.ui?.language === "en" && document.querySelector(".settings-modal-title")?.textContent?.trim() === "Settings"`,
+      { label: "language change still saves after repairing the invalid value" },
+    );
+    assert.equal(await evaluate(`window.__languageSaves.at(-1)`), "en");
+    await assertNoRuntimeErrors();
+  } finally {
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    await evaluate(`(() => { try { localStorage.removeItem("vein.desktop.language"); if (window.__originalInvoke) window.__TAURI_INTERNALS__.invoke = window.__originalInvoke; } catch {} })()`);
+  }
+});

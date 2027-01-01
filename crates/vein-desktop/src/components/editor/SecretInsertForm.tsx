@@ -12,6 +12,7 @@ import {
   SECRET_LABEL_MAX_CHARS,
   secretErrorMessage,
 } from "../../editor/secretMarkdown";
+import { useI18n } from "../../i18n";
 
 interface SecretInsertFormProps {
   position: PopupPosition;
@@ -38,6 +39,7 @@ export function SecretInsertForm({
   onDisplayChange,
   onBusyChange,
 }: SecretInsertFormProps) {
+  const { t } = useI18n();
   const { ref: formRef, style } = usePopupPlacement<HTMLDivElement>(position);
   const displayRef = useRef<HTMLInputElement>(null);
   const secretRef = useRef<HTMLTextAreaElement>(null);
@@ -70,13 +72,13 @@ export function SecretInsertForm({
     // Validate the un-trimmed code-point count against the same 160-character
     // contract as the keystore/MCP; empty remains valid.
     if (Array.from(cleaned).length > SECRET_LABEL_MAX_CHARS) {
-      setError(`显示文本最多 ${SECRET_LABEL_MAX_CHARS} 个字符`);
+      setError(t("显示文本最多 {count} 个字符", { count: SECRET_LABEL_MAX_CHARS }));
       displayRef.current?.focus({ preventScroll: true });
       return;
     }
     const label = cleaned.trim();
     if (!secret) {
-      setError("请输入要加密保存的内容");
+      setError(t("请输入要加密保存的内容"));
       secretRef.current?.focus({ preventScroll: true });
       return;
     }
@@ -93,7 +95,7 @@ export function SecretInsertForm({
       if (!mountedRef.current) return;
       setSubmitting(false);
       onBusyChange?.(false);
-      setError(`加密失败：${secretErrorMessage(caught)}`);
+      setError(t("加密失败：{error}", { error: secretErrorMessage(caught) }));
     }
   };
 
@@ -133,20 +135,20 @@ export function SecretInsertForm({
     >
       <div className="secret-pop-head">
         <strong className="secret-pop-title" id="secretInsertTitle">
-          插入加密内容
+          {t("插入加密内容")}
         </strong>
         <p className="secret-pop-hint" id="secretInsertHint">
-          选中文字会成为显示文本；未选中时可自定义显示文本。
+          {t("选中文字会成为显示文本；未选中时可自定义显示文本。")}
         </p>
       </div>
       <label className="secret-pop-field" htmlFor="secretInsertDisplay">
-        <span className="secret-pop-label">显示文本</span>
+        <span className="secret-pop-label">{t("显示文本")}</span>
         <input
           className="secret-pop-input"
           id="secretInsertDisplay"
           ref={displayRef}
           type="text"
-          placeholder="输入自定义显示文本…"
+          placeholder={t("输入自定义显示文本…")}
           autoComplete="off"
           spellCheck={false}
           value={display}
@@ -162,12 +164,12 @@ export function SecretInsertForm({
         />
       </label>
       <label className="secret-pop-field" htmlFor="secretInsertPlaintext">
-        <span className="secret-pop-label">加密内容</span>
+        <span className="secret-pop-label">{t("加密内容")}</span>
         <textarea
           className="secret-pop-textarea"
           id="secretInsertPlaintext"
           ref={secretRef}
-          placeholder="输入要加密保存的内容…"
+          placeholder={t("输入要加密保存的内容…")}
           spellCheck={false}
           value={secret}
           disabled={submitting}
@@ -195,7 +197,7 @@ export function SecretInsertForm({
           disabled={submitting}
           onClick={() => onClose(true)}
         >
-          取消
+          {t("取消")}
         </button>
         <button
           className="page-action is-primary"
@@ -204,7 +206,7 @@ export function SecretInsertForm({
           disabled={submitting}
           onClick={() => void submit()}
         >
-          {submitting ? "加密中…" : "加密并插入"}
+          {submitting ? t("加密中…") : t("加密并插入")}
         </button>
       </div>
     </div>,

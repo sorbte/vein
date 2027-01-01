@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { useI18n } from "../i18n";
 
-const MESSAGES = ["正在打开你的知识脉络…", "正在读取本地知识库…", "正在整理索引与连接…"];
+const MESSAGE_COUNT = 3;
 
 /**
  * Centered startup screen. It is shown only while the shell is preparing its
@@ -10,6 +11,7 @@ const MESSAGES = ["正在打开你的知识脉络…", "正在读取本地知识
  * still first frame under prefers-reduced-motion.
  */
 export function LaunchScreen({ slow = false }: { slow?: boolean }) {
+  const { t } = useI18n();
   const [messageIndex, setMessageIndex] = useState(0);
   useEffect(() => {
     document.body.classList.add("launch-body");
@@ -17,10 +19,17 @@ export function LaunchScreen({ slow = false }: { slow?: boolean }) {
   }, []);
   useEffect(() => {
     if (slow) return;
-    const timer = window.setInterval(() => setMessageIndex((index) => (index + 1) % MESSAGES.length), 1900);
+    const timer = window.setInterval(() => setMessageIndex((index) => (index + 1) % MESSAGE_COUNT), 1900);
     return () => window.clearInterval(timer);
   }, [slow]);
-  const message = slow ? "知识库有点大，正在整理本地索引与连接…" : MESSAGES[messageIndex];
+  const messages = [
+    t("正在打开你的知识脉络…"),
+    t("正在读取本地知识库…"),
+    t("正在整理索引与连接…"),
+  ];
+  const message = slow
+    ? t("知识库有点大，正在整理本地索引与连接…")
+    : messages[messageIndex % messages.length];
   return (
     <main className="launch-screen" aria-labelledby="launchName">
       <div className="launch-center">
@@ -32,9 +41,9 @@ export function LaunchScreen({ slow = false }: { slow?: boolean }) {
             </picture>
           </div>
           <div className="launch-copy">
-            <div className="launch-wordmark" id="launchName">知脉</div>
+            <div className="launch-wordmark" id="launchName">{t("知脉")}</div>
             <div className="launch-latin" lang="en">VEIN</div>
-            <div className="launch-progress" role="progressbar" aria-label="正在启动知脉">
+            <div className="launch-progress" role="progressbar" aria-label={t("正在启动知脉")}>
               <svg className="launch-trail" viewBox="0 0 244 22" preserveAspectRatio="none" aria-hidden="true" focusable="false">
                 <path d="M -72 24 Q 122 -12 316 24" />
               </svg>
@@ -45,7 +54,7 @@ export function LaunchScreen({ slow = false }: { slow?: boolean }) {
           </div>
         </div>
       </div>
-      <p className="launch-foot">所有笔记保存在这台设备上 · 本地优先 · Markdown 是唯一真源</p>
+      <p className="launch-foot">{t("所有笔记保存在这台设备上 · 本地优先 · Markdown 是唯一真源")}</p>
     </main>
   );
 }

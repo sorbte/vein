@@ -1,5 +1,6 @@
 // @ts-nocheck -- ported from the approved rich-text wireframe; DOM algorithms are kept close to the design source.
 /* Formatting commands for the rich-text editor design prototype. */
+import { t } from "../i18n/core.ts";
 (() => {
   "use strict";
 
@@ -45,13 +46,13 @@
     if (!editable) {
       core().showToast(
         kind === "code"
-          ? "先把光标放到正文、引用或待办文字中"
-          : "先把光标放到正文、引用或待办文字中"
+          ? t("先把光标放到正文、引用或待办文字中")
+          : t("先把光标放到正文、引用或待办文字中")
       );
       return false;
     }
     if (!RT.isInlineEditable(editable)) {
-      core().showToast("标题、表格和代码块暂不支持行内格式");
+      core().showToast(t("标题、表格和代码块暂不支持行内格式"));
       return false;
     }
     return true;
@@ -66,14 +67,14 @@
     const elementFor = (node) => (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement);
     const root = elementFor(range.commonAncestorContainer);
     if (root?.closest?.(".vein-secret-field")) {
-      core().showToast("加密字段内仅支持纯文本编辑");
+      core().showToast(t("加密字段内仅支持纯文本编辑"));
       return true;
     }
     const scope = root || document;
     for (const field of Array.from(scope.querySelectorAll(".vein-secret-field"))) {
       try {
         if (range.intersectsNode(field)) {
-          core().showToast("加密字段内仅支持纯文本编辑");
+          core().showToast(t("加密字段内仅支持纯文本编辑"));
           return true;
         }
       } catch (_error) {
@@ -176,7 +177,7 @@
     styleWithCss(false);
     const ok = runExec(command);
     if (!ok) {
-      core().showToast("当前选区无法应用该格式");
+      core().showToast(t("当前选区无法应用该格式"));
       return false;
     }
     core().settleInlineEdit();
@@ -254,7 +255,7 @@
     // wrapper (for example <u style="color:…">), which would lose the colour
     // when the desktop sanitiser keeps colour styles only on span elements.
     if (!resettableColorSelection(prop, value)) {
-      core().showToast("当前选区无法应用该颜色");
+      core().showToast(t("当前选区无法应用该颜色"));
       return false;
     }
     let autoContrast = false;
@@ -573,11 +574,11 @@
     RT.resetIfNoteChanged();
     const context = RT.actionContext();
     if (!context) {
-      core().showToast("先把光标放到正文、引用、待办或列表文字中");
+      core().showToast(t("先把光标放到正文、引用、待办或列表文字中"));
       return false;
     }
       if (!ensureCanFormat(context.editable)) {
-        core().showToast("当前块没有可清除的字符格式");
+        core().showToast(t("当前块没有可清除的字符格式"));
         return false;
       }
       if (rejectSecretFieldRange(context.range)) return false;
@@ -607,7 +608,7 @@
         selection?.removeAllRanges();
         selection?.addRange(caret);
         core().settleInlineEdit();
-        core().showToast("已清除待输入样式");
+        core().showToast(t("已清除待输入样式"));
         return true;
       }
       editable.replaceChildren(plainFragmentPreservingSecrets(editable));
@@ -642,7 +643,9 @@
     }
     RT.resetPending();
     core().settleInlineEdit();
-    core().showToast(context.range.collapsed ? "已清除当前块的字符格式" : "已清除所选文字的字符格式");
+    core().showToast(
+      context.range.collapsed ? t("已清除当前块的字符格式") : t("已清除所选文字的字符格式")
+    );
     return true;
   };
 
@@ -674,7 +677,7 @@
     const normalized = RT.normalizeLineHeight(value);
     const context = RT.actionContext();
     if (!context || !RT.canStyleBlock(context.block)) {
-      core().showToast("当前块不支持行高调整");
+      core().showToast(t("当前块不支持行高调整"));
       return false;
     }
     if (!RT.pendingActive) {
@@ -720,7 +723,7 @@
     RT.resetIfNoteChanged();
     const context = RT.actionContext();
     if (!context || !RT.canStyleBlock(context.block)) {
-      core().showToast("当前块不支持缩进");
+      core().showToast(t("当前块不支持缩进"));
       return false;
     }
     const amount = Number(delta) || 0;
@@ -743,7 +746,7 @@
       const depth = RT.clamp(item.depth, 0, 3);
       const next = RT.clamp(depth + amount, 0, 3);
       if (next === depth) {
-        core().showToast(amount > 0 ? "已是最深一级缩进" : "已是最外层列表");
+        core().showToast(amount > 0 ? t("已是最深一级缩进") : t("已是最外层列表"));
         return false;
       }
       core().syncFromDOM();
@@ -755,7 +758,7 @@
     const current = RT.clamp(block.indent, 0, 4);
     const next = RT.clamp(current + amount, 0, 4);
     if (next === current) {
-      core().showToast(amount > 0 ? "已达到最大缩进" : "已是最外层");
+      core().showToast(amount > 0 ? t("已达到最大缩进") : t("已是最外层"));
       return false;
     }
     core().syncFromDOM();
@@ -771,7 +774,7 @@
     RT.resetIfNoteChanged();
     const context = RT.actionContext();
     if (!context) {
-      core().showToast("先把光标放到要设置为列表的正文中");
+      core().showToast(t("先把光标放到要设置为列表的正文中"));
       return false;
     }
     const note = core().activeNote();
@@ -782,7 +785,7 @@
     core().syncFromDOM();
     let block = note.blocks.find((entry) => entry.id === blockId);
     if (!block || ["table", "hr", "code"].includes(block.type)) {
-      core().showToast("当前块不支持转换为列表");
+      core().showToast(t("当前块不支持转换为列表"));
       return false;
     }
     if (block.type !== "list") {
@@ -818,11 +821,13 @@
     RT.resetIfNoteChanged();
     const context = RT.actionContext();
     if (!context) {
-      core().showToast("先把光标放到正文或引用中");
+      core().showToast(t("先把光标放到正文或引用中"));
       return false;
     }
     if (["table", "hr", "code"].includes(context.block.type)) {
-      core().showToast(context.block.type === "code" ? "当前已经是代码块" : "当前块不能转为代码块");
+      core().showToast(
+        context.block.type === "code" ? t("当前已经是代码块") : t("当前块不能转为代码块")
+      );
       return false;
     }
     core().syncFromDOM();
@@ -835,7 +840,7 @@
     RT.resetIfNoteChanged();
     const context = RT.actionContext();
     if (!context || !RT.canStyleBlock(context.block)) {
-      core().showToast("当前块不支持转换为无序列表");
+      core().showToast(t("当前块不支持转换为无序列表"));
       return false;
     }
     core().syncFromDOM();
@@ -873,9 +878,9 @@
   function makeCodePlaceholder() {
     const code = document.createElement("code");
     code.className = "inline-code rt-code-empty";
-    code.dataset.placeholder = "输入代码";
+    code.dataset.placeholder = t("输入代码");
     code.dataset.rtTyping = "1";
-    code.setAttribute("title", "行内代码：输入内容后继续输入即可回到普通文本");
+    code.setAttribute("title", t("行内代码：输入内容后继续输入即可回到普通文本"));
     code.appendChild(document.createTextNode("\u200b"));
     return code;
   }
@@ -976,20 +981,20 @@
         core().settleInlineEdit();
         return true;
       }
-      core().showToast("选区只覆盖部分行内代码；请完整选中这段代码，或避开代码后再设置");
+      core().showToast(t("选区只覆盖部分行内代码；请完整选中这段代码，或避开代码后再设置"));
       return false;
     }
     if (range.startContainer !== range.endContainer) {
       const startEdit = elementFor(range.startContainer)?.closest('[contenteditable="true"]');
       const endEdit = elementFor(range.endContainer)?.closest('[contenteditable="true"]');
       if (startEdit !== endEdit) {
-        core().showToast("请在同一段文字中选择后再设为行内代码");
+        core().showToast(t("请在同一段文字中选择后再设为行内代码"));
         return false;
       }
     }
     const text = range.toString().replace(/\u200b/g, "");
     if (!text) {
-      core().showToast("先选择一段文字，再设为行内代码");
+      core().showToast(t("先选择一段文字，再设为行内代码"));
       return false;
     }
     const fragment = range.extractContents();

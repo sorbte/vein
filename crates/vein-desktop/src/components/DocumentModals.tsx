@@ -8,7 +8,8 @@ import {
 import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
 import { DateInput } from "./DateTimePicker";
-import { folderInputProblem } from "../lib/folders";
+import { t } from "../i18n";
+import { folderDisplayName, folderInputProblem } from "../lib/folders";
 import {
   POPUP_CLOSED,
   placePopup,
@@ -306,20 +307,20 @@ export function NoteInfoModal({ currentNoteId, noteTitle, metadata, noteChoices,
     if (busy) return;
     setError("");
     if (reviewAfter.trim() && !parseIsoDate(reviewAfter.trim())) {
-      fail("复核日期格式无效。", "reviewAfter", reviewRef);
+      fail(t("复核日期格式无效。"), "reviewAfter", reviewRef);
       return;
     }
     if (expiresAt.trim() && !parseIsoDate(expiresAt.trim())) {
-      fail("失效日期格式无效。", "expiresAt", expiresRef);
+      fail(t("失效日期格式无效。"), "expiresAt", expiresRef);
       return;
     }
     if (supersededBy && !noteChoices.some((choice) => choice.id === supersededBy)) {
-      fail("请选择另一篇笔记。", "supersededBy", summaryRef);
+      fail(t("请选择另一篇笔记。"), "supersededBy", summaryRef);
       return;
     }
     const folderProblem = folderInputProblem(folder);
     if (folderProblem) {
-      fail(folderProblem, "folder", folderRef);
+      fail(t(folderProblem), "folder", folderRef);
       return;
     }
     setInvalidField(null);
@@ -351,19 +352,19 @@ export function NoteInfoModal({ currentNoteId, noteTitle, metadata, noteChoices,
       >
         <header className="info-modal-head">
           <div className="info-modal-heading">
-            <h1 className="info-modal-title" id="infoModalTitle">笔记信息</h1>
+            <h1 className="info-modal-title" id="infoModalTitle">{t("笔记信息")}</h1>
           </div>
         </header>
-        <form className="info-form" id="infoForm" noValidate onSubmit={submit} data-note-title={noteTitle || "未命名笔记"}>
+        <form className="info-form" id="infoForm" noValidate onSubmit={submit} data-note-title={noteTitle || t("未命名笔记")}>
           <div className="info-scroll">
             <label className="info-field" htmlFor="infoSummary">
-              <span className="info-field-label">摘要</span>
+              <span className="info-field-label">{t("摘要")}</span>
               <textarea
                 ref={summaryRef}
                 id="infoSummary"
                 rows={2}
                 maxLength={160}
-                placeholder="一句话概括这篇笔记"
+                placeholder={t("一句话概括这篇笔记")}
                 value={summary}
                 onChange={(event) => setSummary(event.target.value)}
                 disabled={busy}
@@ -371,51 +372,51 @@ export function NoteInfoModal({ currentNoteId, noteTitle, metadata, noteChoices,
             </label>
             <div className="info-row">
               <div className="info-field">
-                <span className="info-field-label" id="infoKindLabel">类型</span>
+                <span className="info-field-label" id="infoKindLabel">{t("类型")}</span>
                 <InfoSelect
                   id="infoKind"
-                  label="类型"
+                  label={t("类型")}
                   value={kind}
-                  options={NOTE_KIND_OPTIONS}
+                  options={NOTE_KIND_OPTIONS.map((option) => ({ ...option, label: t(option.label) }))}
                   onChange={(value) => setKind(value as NoteKind)}
                   disabled={busy}
                 />
               </div>
               <div className="info-field">
-                <span className="info-field-label" id="infoStatusLabel">状态</span>
+                <span className="info-field-label" id="infoStatusLabel">{t("状态")}</span>
                 <InfoSelect
                   id="infoStatus"
-                  label="状态"
+                  label={t("状态")}
                   value={status}
-                  options={NOTE_STATUS_OPTIONS}
+                  options={NOTE_STATUS_OPTIONS.map((option) => ({ ...option, label: t(option.label) }))}
                   onChange={(value) => setStatus(value as NoteStatus)}
                   disabled={busy}
                 />
               </div>
             </div>
             <label className="info-field" htmlFor="infoFolder">
-              <span className="info-field-label">文件夹</span>
+              <span className="info-field-label">{t("文件夹")}</span>
               <input
                 ref={folderRef}
                 id="infoFolder"
                 type="text"
                 autoComplete="off"
-                placeholder="留空则按标签映射（默认归入「草稿」）"
+                placeholder={t("留空则按标签映射（默认归入「草稿」）")}
                 value={folder}
                 aria-invalid={invalidField === "folder"}
                 aria-describedby="infoFolderHint"
                 onChange={(event) => setFolder(event.target.value)}
                 disabled={busy}
               />
-              <span className="info-field-hint" id="infoFolderHint">书库按文件夹分组；输入新名称即可新建文件夹。</span>
+              <span className="info-field-hint" id="infoFolderHint">{t("书库按文件夹分组；输入新名称即可新建文件夹。")}</span>
             </label>
             <label className="info-field" htmlFor="infoTags">
-              <span className="info-field-label">标签</span>
+              <span className="info-field-label">{t("标签")}</span>
               <input
                 id="infoTags"
                 type="text"
                 autoComplete="off"
-                placeholder="逗号分隔，如 设计原则, 可靠性"
+                placeholder={t("逗号分隔，如 设计原则, 可靠性")}
                 value={tags}
                 aria-invalid={invalidField === "tags"}
                 onChange={(event) => setTags(event.target.value)}
@@ -424,7 +425,7 @@ export function NoteInfoModal({ currentNoteId, noteTitle, metadata, noteChoices,
             </label>
             <div className="info-row">
               <label className="info-field" htmlFor="infoReviewAfter">
-                <span className="info-field-label">复核日期</span>
+                <span className="info-field-label">{t("复核日期")}</span>
                 <DateInput
                   id="infoReviewAfter"
                   value={reviewAfter}
@@ -435,7 +436,7 @@ export function NoteInfoModal({ currentNoteId, noteTitle, metadata, noteChoices,
                 />
               </label>
               <label className="info-field" htmlFor="infoExpiresAt">
-                <span className="info-field-label">失效日期</span>
+                <span className="info-field-label">{t("失效日期")}</span>
                 <DateInput
                   id="infoExpiresAt"
                   value={expiresAt}
@@ -447,38 +448,38 @@ export function NoteInfoModal({ currentNoteId, noteTitle, metadata, noteChoices,
               </label>
             </div>
             <label className="info-field" htmlFor="infoAppliesTo">
-              <span className="info-field-label">适用范围</span>
+              <span className="info-field-label">{t("适用范围")}</span>
               <textarea
                 id="infoAppliesTo"
                 rows={2}
-                placeholder="每行一项"
+                placeholder={t("每行一项")}
                 value={appliesTo}
                 onChange={(event) => setAppliesTo(event.target.value)}
                 disabled={busy}
               />
             </label>
             <label className="info-field" htmlFor="infoSources">
-              <span className="info-field-label">来源与依据</span>
+              <span className="info-field-label">{t("来源与依据")}</span>
               <textarea
                 id="infoSources"
                 rows={2}
-                placeholder="每行一项"
+                placeholder={t("每行一项")}
                 value={sources}
                 onChange={(event) => setSources(event.target.value)}
                 disabled={busy}
               />
             </label>
             <div className="info-field">
-              <span className="info-field-label" id="infoSupersededByLabel">替代笔记</span>
+              <span className="info-field-label" id="infoSupersededByLabel">{t("替代笔记")}</span>
               <InfoSelect
                 id="infoSupersededBy"
-                label="替代笔记"
+                label={t("替代笔记")}
                 value={supersededBy}
                 options={[
-                  { value: "", label: "无" },
+                  { value: "", label: t("无") },
                   ...noteChoices
                     .filter((choice) => choice.id !== currentNoteId)
-                    .map((choice) => ({ value: choice.id, label: choice.title || "未命名笔记" })),
+                    .map((choice) => ({ value: choice.id, label: choice.title || t("未命名笔记") })),
                 ]}
                 onChange={setSupersededBy}
                 disabled={busy}
@@ -488,9 +489,9 @@ export function NoteInfoModal({ currentNoteId, noteTitle, metadata, noteChoices,
             <p className="info-form-error" id="infoFormError" role="alert" hidden={!error}>{error}</p>
           </div>
           <div className="info-actions">
-            <button className="page-action" type="button" disabled={busy} onClick={onClose}>取消</button>
+            <button className="page-action" type="button" disabled={busy} onClick={onClose}>{t("取消")}</button>
             <button className={`page-action is-primary${busy ? " is-busy" : ""}`} type="submit" disabled={busy} aria-busy={busy}>
-              <span>{busy ? "正在保存信息…" : "保存信息"}</span>
+              <span>{busy ? t("正在保存信息…") : t("保存信息")}</span>
             </button>
           </div>
         </form>
@@ -510,10 +511,10 @@ export function TrustReviewModal({ verification, onClose, onSubmit }: TrustRevie
   const actionRef = useRef<HTMLButtonElement>(null);
   const trusted = verification.trust === "trusted";
   const hint = trusted
-    ? "当前为可信状态。"
+    ? t("当前为可信状态。")
     : verification.trust === "review"
-      ? "原可信状态已失效，需重新确认。"
-      : "设为可信后，才会进入默认检索。";
+      ? t("原可信状态已失效，需重新确认。")
+      : t("设为可信后，才会进入默认检索。");
 
   useEffect(() => {
     actionRef.current?.focus({ preventScroll: true });
@@ -535,22 +536,22 @@ export function TrustReviewModal({ verification, onClose, onSubmit }: TrustRevie
         onMouseDown={stop}
       >
         <header className="trust-review-head">
-          <h1 className="trust-review-title" id="trustReviewTitle">信任状态</h1>
-          <button className="modal-close-btn" type="button" disabled={busy} aria-label="关闭信任状态" title="关闭 (Esc)" onClick={onClose}>
+          <h1 className="trust-review-title" id="trustReviewTitle">{t("信任状态")}</h1>
+          <button className="modal-close-btn" type="button" disabled={busy} aria-label={t("关闭信任状态")} title={t("关闭 (Esc)")} onClick={onClose}>
             <Icon name="ic-tabler-x-outline" />
           </button>
         </header>
-        <div className="trust-review-summary" id="trustReviewSummary" aria-label="当前信任状态" aria-live="polite">
+        <div className="trust-review-summary" id="trustReviewSummary" aria-label={t("当前信任状态")} aria-live="polite">
           <span className="trust-review-mark" aria-hidden="true">
             <Icon name={trusted ? "ic-tabler-shield-check-filled" : "ic-tabler-shield-exclamation-outline"} />
           </span>
           <div className="trust-review-status-copy">
-            <strong>{trusted ? "已可信" : "未信任"}</strong>
+            <strong>{trusted ? t("已可信") : t("未信任")}</strong>
             <span>{hint}</span>
           </div>
         </div>
         <div className="trust-review-actions">
-          <button className="page-action" type="button" disabled={busy} onClick={onClose}>取消</button>
+          <button className="page-action" type="button" disabled={busy} onClick={onClose}>{t("取消")}</button>
           {trusted ? (
             <button
               ref={actionRef}
@@ -560,7 +561,7 @@ export function TrustReviewModal({ verification, onClose, onSubmit }: TrustRevie
               aria-busy={busy}
               onClick={() => submit(false)}
             >
-              <span>{busy ? "正在设为未信任…" : "设为未信任"}</span>
+              <span>{busy ? t("正在设为未信任…") : t("设为未信任")}</span>
             </button>
           ) : (
             <button
@@ -571,7 +572,7 @@ export function TrustReviewModal({ verification, onClose, onSubmit }: TrustRevie
               aria-busy={busy}
               onClick={() => submit(true)}
             >
-              <span>{busy ? "正在设为可信…" : "设为可信"}</span>
+              <span>{busy ? t("正在设为可信…") : t("设为可信")}</span>
             </button>
           )}
         </div>
@@ -601,12 +602,12 @@ export function MoveModal({ currentTitle, onClose, onSubmit, onToast }: MoveModa
     if (busy) return;
     const nextTitle = title.trim();
     if (!nextTitle) {
-      setError("请填写新标题。");
+      setError(t("请填写新标题。"));
       inputRef.current?.focus({ preventScroll: true });
       return;
     }
     if (nextTitle === (currentTitle.trim() || "未命名笔记")) {
-      onToast("标题没有变化");
+      onToast(t("标题没有变化"));
       onClose();
       return;
     }
@@ -625,23 +626,23 @@ export function MoveModal({ currentTitle, onClose, onSubmit, onToast }: MoveModa
       >
         <header className="move-head">
           <div>
-            <h1 className="move-title" id="moveModalTitle">重命名 / 移动</h1>
+            <h1 className="move-title" id="moveModalTitle">{t("重命名 / 移动")}</h1>
           </div>
-          <button className="modal-close-btn" type="button" disabled={busy} aria-label="关闭重命名移动" title="关闭 (Esc)" onClick={onClose}>
+          <button className="modal-close-btn" type="button" disabled={busy} aria-label={t("关闭重命名移动")} title={t("关闭 (Esc)")} onClick={onClose}>
             <Icon name="ic-tabler-x-outline" />
           </button>
         </header>
         <form className="move-form" id="moveForm" noValidate onSubmit={submit}>
-          <p className="move-current">当前：{currentTitle.trim() || "未命名笔记"}</p>
+          <p className="move-current">{t("当前：{title}", { title: currentTitle.trim() || t("未命名笔记") })}</p>
           <label className="info-field" htmlFor="moveTitleInput">
-            <span className="info-field-label">新标题</span>
+            <span className="info-field-label">{t("新标题")}</span>
             <input
               ref={inputRef}
               id="moveTitleInput"
               type="text"
               maxLength={120}
               autoComplete="off"
-              placeholder="输入新标题"
+              placeholder={t("输入新标题")}
               value={title}
               aria-invalid={Boolean(error)}
               onChange={(event) => setTitle(event.target.value)}
@@ -650,9 +651,9 @@ export function MoveModal({ currentTitle, onClose, onSubmit, onToast }: MoveModa
           </label>
           <p className="move-error" id="moveError" role="alert" hidden={!error}>{error}</p>
           <div className="move-actions">
-            <button className="page-action" type="button" disabled={busy} onClick={onClose}>取消</button>
+            <button className="page-action" type="button" disabled={busy} onClick={onClose}>{t("取消")}</button>
             <button className={`page-action is-primary${busy ? " is-busy" : ""}`} type="submit" disabled={busy} aria-busy={busy}>
-              <span>{busy ? "正在重命名…" : "重命名"}</span>
+              <span>{busy ? t("正在重命名…") : t("重命名")}</span>
             </button>
           </div>
         </form>
@@ -662,13 +663,14 @@ export function MoveModal({ currentTitle, onClose, onSubmit, onToast }: MoveModa
 }
 
 interface FolderDeleteModalProps {
+  folderId?: string;
   folderLabel: string;
   noteCount: number;
   onClose: () => void;
   onConfirm: () => void;
 }
 
-export function FolderDeleteModal({ folderLabel, noteCount, onClose, onConfirm }: FolderDeleteModalProps) {
+export function FolderDeleteModal({ folderId, folderLabel, noteCount, onClose, onConfirm }: FolderDeleteModalProps) {
   const { busy, run } = usePendingAction();
   return (
     <ModalBackdrop id="folderDeleteModal" onClose={onClose} busy={busy}>
@@ -683,17 +685,17 @@ export function FolderDeleteModal({ folderLabel, noteCount, onClose, onConfirm }
       >
         <div className="folder-delete-head">
           <span className="folder-delete-icon" aria-hidden="true"><Icon name="ic-tabler-trash-outline" /></span>
-          <h1 className="folder-delete-title" id="folderDeleteTitle">删除文件夹「{folderLabel}」？</h1>
+          <h1 className="folder-delete-title" id="folderDeleteTitle">{t("删除文件夹「{folder}」？", { folder: folderDisplayName({ id: folderId, label: folderLabel }) })}</h1>
         </div>
         <p className="folder-delete-desc" id="folderDeleteDesc">
           {noteCount > 0
-            ? `${noteCount} 篇笔记会按其余标签重新归组，文件不会被删除。`
-            : "这个文件夹里没有笔记，删除不会影响任何文件。"}
+            ? t("{count} 篇笔记会按其余标签重新归组，文件不会被删除。", { count: noteCount })
+            : t("这个文件夹里没有笔记，删除不会影响任何文件。")}
         </p>
         <div className="folder-delete-actions">
-          <button className="page-action" type="button" disabled={busy} onClick={onClose}>取消</button>
+          <button className="page-action" type="button" disabled={busy} onClick={onClose}>{t("取消")}</button>
           <button className={`page-action is-danger${busy ? " is-busy" : ""}`} type="button" disabled={busy} aria-busy={busy} onClick={() => run(onConfirm)}>
-            <span>{busy ? "正在删除文件夹…" : "删除文件夹"}</span>
+            <span>{busy ? t("正在删除文件夹…") : t("删除文件夹")}</span>
           </button>
         </div>
       </section>

@@ -4,6 +4,7 @@ import {
   resolveWikilinkTarget,
   type WikilinkNoteIdentity,
 } from "./backlinks.ts";
+import { t } from "../i18n/core.ts";
 
 export interface LinkTargetNote extends WikilinkNoteIdentity {
   tag?: string;
@@ -32,8 +33,8 @@ export function searchLinkCandidates(
   return notes
     .filter((candidate) => candidate.id !== currentNoteId)
     .map((candidate) => {
-      const title = candidate.title.trim() || "未命名笔记";
-      const tag = candidate.tag || "未分组";
+      const title = candidate.title.trim() || t("未命名笔记");
+      const tag = candidate.tag || t("未分组");
       const titleIndex = title.toLowerCase().indexOf(needle);
       const tagIndex = tag.toLowerCase().indexOf(needle);
       const idIndex = candidate.id.toLowerCase().indexOf(needle);
@@ -131,7 +132,7 @@ export function displayLinkTarget(
   const resolved = resolveWikilinkTarget(notes, rawTarget);
   if (!resolved) return { title: rawTarget, anchor: "", value: rawTarget };
   const note = notes.find((entry) => entry.id === resolved.noteId);
-  const title = note?.title.trim() || "未命名笔记";
+  const title = note?.title.trim() || t("未命名笔记");
   return {
     title,
     anchor: resolved.anchor,

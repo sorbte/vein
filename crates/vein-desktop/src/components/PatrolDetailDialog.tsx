@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { Icon } from "./Icon";
+import { t } from "../i18n";
 import type { RuntimePatrolFinding, RuntimePatrolRun } from "../lib/backend";
 
 export interface PatrolDetailNotice {
@@ -24,17 +25,17 @@ interface PatrolDetailDialogProps {
 function targetLabel(target: string): string {
   switch (target) {
     case "review_due":
-      return "待复核";
+      return t("待复核");
     case "expired":
-      return "已过期";
+      return t("已过期");
     case "broken_link":
-      return "断链 / 引用";
+      return t("断链 / 引用");
     case "index_issue":
-      return "索引";
+      return t("索引");
     case "other":
-      return "其他";
+      return t("其他");
     default:
-      return "巡检";
+      return t("巡检");
   }
 }
 
@@ -160,17 +161,17 @@ export function PatrolDetailDialog({
 
   if (!notice) return null;
   const findings = run?.findings ?? [];
-  const metaParts = [formatRunTime(run, notice.time), "只读巡检"];
+  const metaParts = [formatRunTime(run, notice.time), t("只读巡检")];
   if (run) {
-    metaParts.push(`共 ${run.total_findings} 项`);
-    if (run.new_findings > 0) metaParts.push(`新增 ${run.new_findings} 项`);
+    metaParts.push(t("共 {count} 项", { count: run.total_findings }));
+    if (run.new_findings > 0) metaParts.push(t("新增 {count} 项", { count: run.new_findings }));
   } else {
     // Notifications persisted before per-notification run snapshots existed
     // have no findings detail. Keep their own title, body and time, and label
     // them as historical instead of borrowing the latest run from elsewhere.
-    metaParts.push("历史通知");
+    metaParts.push(t("历史通知"));
   }
-  const summary = run?.summary?.trim() || notice.body || "巡检已完成。";
+  const summary = run?.summary?.trim() || notice.body || t("巡检已完成。");
   const stopBackdrop = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget) onClose();
   };
@@ -191,13 +192,13 @@ export function PatrolDetailDialog({
         onKeyDown={trapTab}
       >
         <header className="app-modal-head patrol-detail-head">
-          <h1 className="patrol-dialog-heading" id="patrolDetailTitle">巡检详情</h1>
+          <h1 className="patrol-dialog-heading" id="patrolDetailTitle">{t("巡检详情")}</h1>
           <div className="app-modal-head-actions">
             <button
               className="modal-close-btn"
               type="button"
-              aria-label="关闭巡检详情"
-              title="关闭 (Esc)"
+              aria-label={t("关闭巡检详情")}
+              title={t("关闭 (Esc)")}
               onClick={onClose}
             >
               <Icon name="ic-tabler-x-outline" />
@@ -221,13 +222,13 @@ export function PatrolDetailDialog({
             <span>{summary}</span>
           </div>
           <div className="patrol-findings-head">
-            <p className="patrol-section-label">本次发现</p>
+            <p className="patrol-section-label">{t("本次发现")}</p>
             <button className="page-action" type="button" onClick={onFilter}>
-              笔记筛选
+              {t("笔记筛选")}
             </button>
           </div>
           {!run ? (
-            <p className="patrol-empty">这条历史通知未保存逐项发现明细。</p>
+            <p className="patrol-empty">{t("这条历史通知未保存逐项发现明细。")}</p>
           ) : findings.length > 0 ? (
             findings.map((finding) => (
               <article className="patrol-finding" key={finding.key}>
@@ -244,16 +245,16 @@ export function PatrolDetailDialog({
               </article>
             ))
           ) : (
-            <p className="patrol-empty">本次巡检没有列出具体问题。</p>
+            <p className="patrol-empty">{t("本次巡检没有列出具体问题。")}</p>
           )}
         </div>
         <footer className="patrol-detail-foot">
           <p>
             <Icon name="ic-tabler-lock-outline" />
-            <span>本次巡检未修改任何笔记或元数据。</span>
+            <span>{t("本次巡检未修改任何笔记或元数据。")}</span>
           </p>
           <button className="page-action" type="button" onClick={onClose}>
-            关闭
+            {t("关闭")}
           </button>
         </footer>
       </section>

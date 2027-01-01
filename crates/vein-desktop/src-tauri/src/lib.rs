@@ -50,6 +50,49 @@ pub const APP_VERSION: &str = env!("VEIN_APP_VERSION");
 /// ordinary `cargo build` / `cargo test`.
 pub const RELEASE_CHANNEL: &str = env!("VEIN_RELEASE_CHANNEL");
 
+/// Interface-language copy for native surfaces that live outside the React
+/// tree (window title, tray tooltip and tray menu).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellLanguage {
+    Chinese,
+    English,
+}
+
+impl ShellLanguage {
+    pub fn from_setting(value: &str) -> Self {
+        if value == "en" {
+            Self::English
+        } else {
+            Self::Chinese
+        }
+    }
+
+    pub fn app_name(self) -> &'static str {
+        match self {
+            Self::Chinese => "知脉",
+            Self::English => "Vein",
+        }
+    }
+
+    pub fn window_title(self) -> &'static str {
+        self.app_name()
+    }
+
+    pub fn tray_show(self) -> &'static str {
+        match self {
+            Self::Chinese => "显示知脉",
+            Self::English => "Show Vein",
+        }
+    }
+
+    pub fn tray_quit(self) -> &'static str {
+        match self {
+            Self::Chinese => "退出知脉",
+            Self::English => "Quit Vein",
+        }
+    }
+}
+
 /// Startup handshake between the single-instance callback and app setup.
 ///
 /// The window is created hidden and the backend opens during setup. A second
@@ -78,6 +121,8 @@ pub struct AppState {
     onboarding: Mutex<Option<OnboardingContext>>,
     tray_available: AtomicBool,
     updates: Arc<updater::UpdateManager>,
+    /// Persisted interface language read at startup for native chrome.
+    language: ShellLanguage,
 }
 
 impl AppState {
@@ -91,6 +136,8 @@ impl AppState {
             APP_VERSION,
             RELEASE_CHANNEL,
         ));
+        let language =
+            ShellLanguage::from_setting(&vein_runtime::settings::saved_ui_language(&config_dir));
         let mut backend = None;
         let mut startup_error = None;
         let mut onboarding = None;
@@ -162,6 +209,7 @@ impl AppState {
             onboarding: Mutex::new(onboarding),
             tray_available: AtomicBool::new(false),
             updates,
+            language,
         }
     }
 }
@@ -305,9 +353,16 @@ fn finish_onboarding_open(
         *guard = Some(opened);
     }
 
-    if !main_already_existed && let Err(error) = build_window_from_config(app, "main") {
-        rollback_opening_backend(state);
-        return Err(error);
+    if !main_already_existed {
+        match build_window_from_config(app, "main") {
+            Ok(window) => {
+                let _ = window.set_title(state.language.window_title());
+            }
+            Err(error) => {
+                rollback_opening_backend(state);
+                return Err(error);
+            }
+        }
     }
     if let Err(error) = vault_location::save_saved_vault(&state.config_dir, &opened_root) {
         if !main_already_existed && let Some(main) = app.get_webview_window("main") {
@@ -858,14 +913,21 @@ fn show_main_window<R: Runtime>(app: &tauri::AppHandle<R>) {
     }
 }
 
-fn setup_tray<R: Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
-    let show_item = MenuItem::with_id(app, "show", "显示知脉", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "退出知脉", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+fn tray_menu<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    language: ShellLanguage,
+) -> tauri::Result<Menu<R>> {
+    let show_item = MenuItem::with_id(app, "show", language.tray_show(), true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", language.tray_quit(), true, None::<&str>)?;
+    Menu::with_items(app, &[&show_item, &quit_item])
+}
+
+fn setup_tray<R: Runtime>(app: &tauri::AppHandle<R>, language: ShellLanguage) -> tauri::Result<()> {
+    let menu = tray_menu(app, language)?;
     let mut builder = TrayIconBuilder::with_id("vein-tray")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .tooltip(APP_NAME);
+        .tooltip(language.app_name());
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
@@ -890,6 +952,35 @@ fn setup_tray<R: Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
         })
         .build(app)?;
     Ok(())
+}
+
+/// Re-label native chrome after the in-app language setting changes. The
+/// persisted runtime setting is the source of truth; this only mirrors it to
+/// the tray menu, tray tooltip and window titles that the webview cannot edit.
+fn apply_shell_language<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    language: ShellLanguage,
+) -> Result<(), String> {
+    if let Some(tray) = app.tray_by_id("vein-tray") {
+        let menu = tray_menu(app, language).map_err(|error| error.to_string())?;
+        tray.set_menu(Some(menu))
+            .map_err(|error| error.to_string())?;
+        tray.set_tooltip(Some(language.app_name()))
+            .map_err(|error| error.to_string())?;
+    }
+    for label in ["main", "onboarding"] {
+        if let Some(window) = app.get_webview_window(label) {
+            window
+                .set_title(language.window_title())
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn shell_set_language(app: tauri::AppHandle, language: String) -> Result<(), String> {
+    apply_shell_language(&app, ShellLanguage::from_setting(&language))
 }
 
 /// Open a local, clearly-marked UI-settings preview. The vault and the
@@ -994,6 +1085,7 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
             // Plugin setup runs before this hook, so a secondary launch exits
             // without starting HTTP/patrol/watchers or touching vault state.
             let state = AppState::open(cli, default_vault);
+            let shell_language = state.language;
             let hidden_start = state.args.hidden;
             let onboarding_pending = state
                 .onboarding
@@ -1001,7 +1093,7 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
                 .map(|guard| guard.is_some())
                 .unwrap_or(false);
             app.manage(state);
-            let tray_ok = match setup_tray(app.handle()) {
+            let tray_ok = match setup_tray(app.handle(), shell_language) {
                 Ok(()) => true,
                 Err(error) => {
                     eprintln!("vein-desktop: 无法创建系统托盘图标：{error}");
@@ -1018,6 +1110,7 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
             };
             let window = build_window_from_config(app.handle(), window_label)
                 .map_err(std::io::Error::other)?;
+            let _ = window.set_title(shell_language.window_title());
             if onboarding_pending {
                 let _ = window.set_fullscreen(false);
             }
@@ -1049,6 +1142,7 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
             window_toggle_maximize,
             window_is_maximized,
             window_set_fullscreen,
+            shell_set_language,
             hide_main_window,
             quit_application,
             open_settings_preview,
@@ -1121,7 +1215,7 @@ pub fn run(cli: CliArgs, default_vault: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::should_show_initial_window;
+    use super::{ShellLanguage, should_show_initial_window};
 
     #[test]
     fn normal_launch_always_shows_the_window_after_setup() {
@@ -1134,5 +1228,24 @@ mod tests {
         assert!(!should_show_initial_window(true, true, false));
         assert!(should_show_initial_window(true, true, true));
         assert!(should_show_initial_window(true, false, false));
+    }
+
+    #[test]
+    fn native_chrome_labels_follow_the_setting_language() {
+        let chinese = ShellLanguage::from_setting("zh-CN");
+        assert_eq!(chinese, ShellLanguage::Chinese);
+        assert_eq!(chinese.window_title(), "知脉");
+        assert_eq!(chinese.tray_show(), "显示知脉");
+        assert_eq!(chinese.tray_quit(), "退出知脉");
+
+        let english = ShellLanguage::from_setting("en");
+        assert_eq!(english, ShellLanguage::English);
+        assert_eq!(english.window_title(), "Vein");
+        assert_eq!(english.tray_show(), "Show Vein");
+        assert_eq!(english.tray_quit(), "Quit Vein");
+
+        // Unknown or missing values keep the default Chinese chrome.
+        assert_eq!(ShellLanguage::from_setting("fr"), ShellLanguage::Chinese);
+        assert_eq!(ShellLanguage::from_setting(""), ShellLanguage::Chinese);
     }
 }

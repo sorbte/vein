@@ -26,6 +26,10 @@ pub const DEFAULT_PATROL_CRON: &str = "30 9 * * *";
 pub const GRAPH_MAX_NODES_DEFAULT: u16 = 200;
 pub const GRAPH_MAX_NODES_MIN: u16 = 1;
 pub const GRAPH_MAX_NODES_MAX: u16 = 5000;
+/// Canonical identifiers for the interface language. Existing settings files
+/// without `[ui].language` default to Simplified Chinese.
+pub const UI_LANGUAGE_DEFAULT: &str = "zh-CN";
+pub const UI_LANGUAGE_ENGLISH: &str = "en";
 
 /// Per-user desktop runtime configuration directory.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -580,6 +584,9 @@ pub struct UiSettings {
     /// UI colour theme preference: "system", "dark" (墨台) or "light" (纸白).
     /// The default opens in the paper-white light theme.
     pub theme: String,
+    /// Interface language: `"zh-CN"` (default) or `"en"`. This changes only
+    /// application chrome, never note content or stored data.
+    pub language: String,
     /// Status a note had before it was archived ("active" / "deprecated"),
     /// keyed by stable note ID. 取消归档 restores that status; permanent delete
     /// removes the entry so nothing is retained after deletion.
@@ -599,6 +606,7 @@ impl Default for UiSettings {
             graph_max_nodes: GRAPH_MAX_NODES_DEFAULT,
             editor_mode_default: "wysiwyg".to_string(),
             theme: "light".to_string(),
+            language: UI_LANGUAGE_DEFAULT.to_string(),
             archived_origin: std::collections::BTreeMap::new(),
             note_style: NoteStyleSettings::default(),
         }
@@ -818,6 +826,15 @@ pub fn validate_settings(settings: &DesktopSettings) -> Result<()> {
         )));
     }
     let note_style = &settings.ui.note_style;
+    if !matches!(
+        settings.ui.language.as_str(),
+        UI_LANGUAGE_DEFAULT | UI_LANGUAGE_ENGLISH
+    ) {
+        return Err(RuntimeError::new(format!(
+            "界面语言（language）必须为 \"zh-CN\" 或 \"en\"，当前值为 {:?}",
+            settings.ui.language
+        )));
+    }
     if !matches!(note_style.page_width.as_str(), "standard" | "wide") {
         return Err(RuntimeError::new(format!(
             "阅读样式页宽（note_style.page_width）必须为 \"standard\" 或 \"wide\"，当前值为 {:?}",
@@ -837,6 +854,28 @@ pub fn validate_settings(settings: &DesktopSettings) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+/// Best-effort read of the persisted interface language before the runtime is
+/// started. The desktop shell uses this for native menu labels and window
+/// titles; malformed or unknown values fall back to Simplified Chinese so the
+/// onboarding window never fails to open because of a display preference.
+pub fn saved_ui_language(config_dir: &Path) -> String {
+    let Ok(text) = fs::read_to_string(config_dir.join(SETTINGS_FILE_NAME)) else {
+        return UI_LANGUAGE_DEFAULT.to_string();
+    };
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return UI_LANGUAGE_DEFAULT.to_string();
+    };
+    match table
+        .get("ui")
+        .and_then(toml::Value::as_table)
+        .and_then(|ui| ui.get("language"))
+        .and_then(toml::Value::as_str)
+    {
+        Some(UI_LANGUAGE_ENGLISH) => UI_LANGUAGE_ENGLISH.to_string(),
+        _ => UI_LANGUAGE_DEFAULT.to_string(),
+    }
 }
 
 /// Write `bytes` to `path` via a uniquely named sibling temp file, fsync and
@@ -972,6 +1011,7 @@ static UI_SCHEMA: Schema = Schema {
         ("graph_max_nodes", None),
         ("editor_mode_default", None),
         ("theme", None),
+        ("language", None),
         ("archived_origin", None),
         ("note_style", Some(&NOTE_STYLE_SCHEMA)),
     ],
@@ -1220,6 +1260,10 @@ fn settings_to_table(settings: &DesktopSettings) -> toml::Table {
     ui.insert(
         "theme".to_string(),
         toml::Value::String(settings.ui.theme.clone()),
+    );
+    ui.insert(
+        "language".to_string(),
+        toml::Value::String(settings.ui.language.clone()),
     );
     let mut archived_origin = toml::Table::new();
     for (id, status) in &settings.ui.archived_origin {
@@ -3074,6 +3118,52 @@ mod tests {
             );
             assert!(err.contains("relaxed"), "{err}");
         }
+    }
+
+    #[test]
+    fn ui_language_defaults_validates_and_roundtrips() {
+        assert_eq!(UiSettings::default().language, UI_LANGUAGE_DEFAULT);
+        assert_eq!(DesktopSettings::default().ui.language, "zh-CN");
+        assert!(validate_settings(&DesktopSettings::default()).is_ok());
+
+        let mut english = DesktopSettings::default();
+        english.ui.language = "en".into();
+        assert!(validate_settings(&english).is_ok());
+
+        for bad in ["", "zh", "en-US", "EN", "zh-TW", "fr"] {
+            let mut candidate = DesktopSettings::default();
+            candidate.ui.language = bad.into();
+            let err = validate_settings(&candidate).unwrap_err().to_string();
+            assert!(err.contains("language"), "language={bad:?}: {err}");
+            assert!(err.contains("zh-CN"), "{err}");
+        }
+
+        // Missing keys in older files default to Chinese; the next save writes
+        // the canonical language without disturbing unknown fields.
+        let dir = temp_dir();
+        let path = dir.path().join(SETTINGS_FILE_NAME);
+        fs::write(&path, "[ui]\ntheme = \"dark\"\ncustom_ui = \"keep\"\n").unwrap();
+        let (mut settings, mut raw) = load_settings(dir.path()).unwrap();
+        assert_eq!(settings.ui.language, "zh-CN");
+        assert_eq!(saved_ui_language(dir.path()), "zh-CN");
+        settings.ui.language = "en".into();
+        save_settings(dir.path(), &mut raw, &settings).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("language = \"en\""), "{text}");
+        assert!(text.contains("custom_ui = \"keep\""), "{text}");
+        let (reloaded, reloaded_raw) = load_settings(dir.path()).unwrap();
+        assert_eq!(reloaded.ui.language, "en");
+        assert_eq!(reloaded, settings);
+        assert_eq!(saved_ui_language(dir.path()), "en");
+        assert_eq!(reloaded_raw["ui"]["language"].as_str(), Some("en"));
+
+        let invalid_dir = temp_dir();
+        fs::write(
+            invalid_dir.path().join(SETTINGS_FILE_NAME),
+            "[ui]\nlanguage = \"fr\"\n",
+        )
+        .unwrap();
+        assert_eq!(saved_ui_language(invalid_dir.path()), "zh-CN");
     }
 
     #[test]

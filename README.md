@@ -25,7 +25,7 @@ The preview pipeline builds desktop installers and separate, desktop-free CLI pa
 ## Features
 
 - **Markdown is the source of truth.** Notes are ordinary Markdown files with YAML frontmatter; indexes are disposable caches you can rebuild.
-- **Desktop workspace.** Block editing and reading, tabs, library folders, archive, themes and reading styles in one local app.
+- **Desktop workspace.** Block editing and reading, tabs, library folders, archive, themes, reading styles and a Chinese/English interface language in one local app.
 - **Connected retrieval.** Chinese/English full-text search with filters, wikilinks, backlinks, outlines and a 3D graph.
 - **Trust and freshness.** Explicit verification and trust records, with freshness states computed when notes are read.
 - **Encrypted secrets.** Keep passwords and keys out of plaintext notes, with local key management and recovery backups.

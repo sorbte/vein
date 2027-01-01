@@ -5,6 +5,7 @@ import { usePopupPlacement, type PopupPosition } from "../usePopupPlacement";
 import { writeClipboard } from "../../editor/markdown";
 import { decryptSecret, type SecretBlockWire } from "../../lib/secrets";
 import { secretErrorMessage } from "../../editor/secretMarkdown";
+import { useI18n } from "../../i18n";
 
 interface SecretReadPreviewProps {
   position: PopupPosition;
@@ -25,6 +26,7 @@ export function SecretReadPreview({
   onPointerEnter,
   onPointerLeave,
 }: SecretReadPreviewProps) {
+  const { t } = useI18n();
   const { ref, style } = usePopupPlacement<HTMLDivElement>(position);
   const mountedRef = useRef(true);
   const [value, setValue] = useState("");
@@ -49,7 +51,7 @@ export function SecretReadPreview({
       })
       .catch((caught) => {
         if (!active) return;
-        setLoadError(`无法解密：${secretErrorMessage(caught)}`);
+        setLoadError(t("无法解密：{error}", { error: secretErrorMessage(caught) }));
         setLoading(false);
       });
     return () => {
@@ -66,7 +68,7 @@ export function SecretReadPreview({
     if (ok) {
       setCopied(true);
     } else {
-      setCopyError("复制失败：无法访问剪贴板");
+      setCopyError(t("复制失败：无法访问剪贴板"));
     }
   };
 
@@ -83,27 +85,27 @@ export function SecretReadPreview({
     >
       <div className="secret-read-head">
         <strong className="secret-read-title" id="secretReadTitle">
-          加密内容
+          {t("加密内容")}
         </strong>
         <button
           className="secret-read-copy"
           id="secretReadCopy"
           type="button"
-          aria-label={copied ? "已复制加密明文" : "复制明文"}
-          title={copied ? "已复制" : "复制明文"}
+          aria-label={copied ? t("已复制加密明文") : t("复制明文")}
+          title={copied ? t("已复制") : t("复制明文")}
           disabled={loading || Boolean(loadError) || !value}
           onClick={() => void copyValue()}
         >
           <Icon name={copied ? "ic-tabler-check-outline" : "ic-tabler-copy-outline"} />
           <span className="secret-read-copy-label" id="secretReadCopyLabel" hidden={!copied}>
-            {copied ? "已复制" : ""}
+            {copied ? t("已复制") : ""}
           </span>
         </button>
       </div>
       <div className="secret-read-text" id="secretReadText">
         {loading ? (
           <span className="secret-read-status" role="status" aria-live="polite">
-            正在解密…
+            {t("正在解密…")}
           </span>
         ) : loadError ? (
           <span className="secret-read-error" role="alert">

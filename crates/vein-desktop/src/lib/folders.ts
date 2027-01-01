@@ -7,6 +7,7 @@
 // labels never leak into DOM ids or CSS selectors.
 
 import type { DocumentMetadata } from "../types/documents";
+import { t } from "../i18n/core.ts";
 
 export interface FolderDescriptor {
   id: string;
@@ -88,6 +89,34 @@ export function folderForId(folderId: string): FolderDescriptor {
 
 export function folderLabelForId(folderId: string): string {
   return folderForId(folderId).label;
+}
+
+/** Built-in folder ids are stable UI identities; custom ids are encoded labels. */
+export function isBuiltinFolderId(folderId: string): boolean {
+  return Object.prototype.hasOwnProperty.call(BUILTIN_LABELS, folderId);
+}
+
+/**
+ * Display name for a folder in the current interface language. Only built-in
+ * folders are translated; a custom user folder keeps its exact label even if
+ * that label happens to match an English catalog key (e.g. "通知").
+ */
+export function folderDisplayName(folder: { id?: string; label?: string }): string {
+  const id = (folder.id ?? "").trim();
+  if (id && isBuiltinFolderId(id)) return t(BUILTIN_LABELS[id]);
+  const raw = (folder.label ?? "").trim();
+  if (!id && raw && Object.prototype.hasOwnProperty.call(BUILTIN_IDS, raw)) {
+    return t(BUILTIN_LABELS[BUILTIN_IDS[raw]]);
+  }
+  if (raw) return raw;
+  if (id) {
+    const decoded = customFolderLabel(id);
+    if (decoded) return decoded;
+    const fallbackId = folderForId(id).id;
+    const fallback = folderForId(id).label;
+    return isBuiltinFolderId(fallbackId) ? t(fallback) : fallback;
+  }
+  return t(BUILTIN_LABELS[DRAFT_FOLDER_ID]);
 }
 
 /** Legacy tag → folder id mapping for notes without an explicit `folder`. */
@@ -224,10 +253,10 @@ export function folderInputProblem(raw: string): string {
   const value = raw.trim();
   if (!value) return "";
   if (Array.from(value).length > FOLDER_NAME_MAX_CHARS) {
-    return `文件夹名称不能超过 ${FOLDER_NAME_MAX_CHARS} 个字符。`;
+    return t("文件夹名称不能超过 {count} 个字符。", { count: FOLDER_NAME_MAX_CHARS });
   }
   if (/[\/\\\u0000-\u001f\u007f]/.test(value)) {
-    return "文件夹名称不能包含 /、\\ 或控制字符。";
+    return t("文件夹名称不能包含 /、\\ 或控制字符。");
   }
   return "";
 }
@@ -243,7 +272,7 @@ export function folderNameProblem(raw: string, existingLabels: Iterable<string> 
   const syntax = folderInputProblem(value);
   if (syntax) return syntax;
   for (const label of existingLabels) {
-    if (label.trim() === value) return `已有同名文件夹「${value}」，请换一个名称。`;
+    if (label.trim() === value) return t("已有同名文件夹「{name}」，请换一个名称。", { name: value });
   }
   return "";
 }
@@ -262,10 +291,10 @@ export function knownFolderNames(folders: ReadonlyArray<{ label: string }>): str
 export function folderCreateErrorText(rawError: string, rawName: string): string {
   const name = rawName.trim();
   if (rawError.includes("TARGET_EXISTS")) {
-    return `已有同名文件夹「${name}」，请换一个名称。`;
+    return t("已有同名文件夹「{name}」，请换一个名称。", { name });
   }
   if (rawError.includes("INVALID_INPUT")) {
-    return folderInputProblem(name) || "文件夹名称无效，请检查后重试。";
+    return folderInputProblem(name) || t("文件夹名称无效，请检查后重试。");
   }
-  return rawError.trim() || "创建文件夹失败，请稍后重试。";
+  return rawError.trim() || t("创建文件夹失败，请稍后重试。");
 }

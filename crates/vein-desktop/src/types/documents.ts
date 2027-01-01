@@ -1,3 +1,5 @@
+import { t } from "../i18n/core.ts";
+
 export type NoteKind = "knowledge" | "project" | "log";
 export type NoteStatus = "active" | "deprecated" | "archived";
 export type TrustState = "trusted" | "review" | "untrusted";
@@ -136,13 +138,13 @@ export const formatLocalTimestamp = (date = new Date()): string => {
 };
 
 export const actorLabel = (actor: ReviewActor): string =>
-  actor === "human" ? "本人（人工核实）" : actor === "ai" ? "AI 核实" : "未记录";
+  actor === "human" ? t("本人（人工核实）") : actor === "ai" ? t("AI 核实") : t("未记录");
 
 export const trustReviewActorLabel = (actor: ReviewActor): string =>
-  actor === "human" ? "人工（human）" : actor === "ai" ? "AI（ai）" : "未评审";
+  actor === "human" ? t("人工（human）") : actor === "ai" ? t("AI（ai）") : t("未评审");
 
 export const trustStateLabel = (record: VerificationRecord): string => {
-  if (record.trust === "trusted") return "有效可信（trusted）";
-  if (record.trust === "untrusted") return "未信任（untrusted）";
-  return "需要重新评审（review）";
+  if (record.trust === "trusted") return t("有效可信（trusted）");
+  if (record.trust === "untrusted") return t("未信任（untrusted）");
+  return t("需要重新评审（review）");
 };

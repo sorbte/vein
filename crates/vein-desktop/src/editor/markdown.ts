@@ -7,6 +7,7 @@ import {
   type CodeLanguage,
   type HeadingLevel,
 } from "../data/workspace.ts";
+import { getLocale, t } from "../i18n/core.ts";
 import { listItemsOf } from "./listModel.ts";
 import {
   buildSecretMarkdownFromPayload,
@@ -79,7 +80,8 @@ export function normalizeCodeLanguage(value: string | undefined | null): string 
 
 export function codeLanguageLabel(value: string | undefined | null): string {
   const id = normalizeCodeLanguage(value);
-  return CODE_LANGUAGES.find((language) => language.id === id)?.label ?? id;
+  const label = CODE_LANGUAGES.find((language) => language.id === id)?.label;
+  return label ? t(label) : id;
 }
 
 /** Derived searchable projection stored on code blocks (consumed by search). */
@@ -997,7 +999,7 @@ function exportBlockHtml(block: Block, orderedStart = 1): string {
 export function buildExportHtml(title: string, blocks: Block[]): string {
   let previousKind = "";
   let nextOrdered = 1;
-  const safeTitle = maskInlineSecretSyntax(title.trim() || "未命名笔记");
+  const safeTitle = maskInlineSecretSyntax(title.trim() || t("未命名笔记"));
   const body = blocks
     .map((block) => {
       if (block.type !== "list") {
@@ -1016,7 +1018,7 @@ export function buildExportHtml(title: string, blocks: Block[]): string {
     .join("\n");
   return [
     "<!doctype html>",
-    '<html lang="zh-CN">',
+    `<html lang="${getLocale() === "en" ? "en" : "zh-CN"}">`,
     "<head>",
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
@@ -1047,7 +1049,7 @@ export function buildExportHtml(title: string, blocks: Block[]): string {
     "<body>",
     `<h1>${escapeHtml(safeTitle)}</h1>`,
     body || "<p></p>",
-    "<footer>由知脉桌面端从当前笔记导出；这是静态快照，不包含脚本或远程资源。</footer>",
+    `<footer>${t("由知脉桌面端从当前笔记导出；这是静态快照，不包含脚本或远程资源。")}</footer>`,
     "</body>",
     "</html>",
   ].join("\n");

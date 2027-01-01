@@ -14,6 +14,7 @@ import {
   type SecretTokenPayload,
 } from "../../editor/secretMarkdown";
 import { decryptSecret } from "../../lib/secrets";
+import { useI18n } from "../../i18n";
 
 interface SecretEditFormProps {
   position: PopupPosition;
@@ -37,6 +38,7 @@ export function SecretEditForm({
   onClose,
   onBusyChange,
 }: SecretEditFormProps) {
+  const { t } = useI18n();
   const { ref: formRef, style } = usePopupPlacement<HTMLDivElement>(position);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const mountedRef = useRef(true);
@@ -62,7 +64,7 @@ export function SecretEditForm({
       })
       .catch((caught) => {
         if (!active) return;
-        setLoadError(`无法解密：${secretErrorMessage(caught)}`);
+        setLoadError(t("无法解密：{error}", { error: secretErrorMessage(caught) }));
         setLoading(false);
       });
     return () => {
@@ -98,7 +100,7 @@ export function SecretEditForm({
     if (ok) {
       setCopied(true);
     } else {
-      setSaveError("复制失败：无法访问剪贴板");
+      setSaveError(t("复制失败：无法访问剪贴板"));
     }
   };
 
@@ -117,7 +119,7 @@ export function SecretEditForm({
       if (!mountedRef.current) return;
       setSaving(false);
       onBusyChange?.(false);
-      setSaveError(`保存失败：${secretErrorMessage(caught)}`);
+      setSaveError(t("保存失败：{error}", { error: secretErrorMessage(caught) }));
     }
   };
 
@@ -150,18 +152,18 @@ export function SecretEditForm({
     >
       <div className="secret-pop-head">
         <strong className="secret-pop-title" id="secretEditTitle">
-          编辑加密内容
+          {t("编辑加密内容")}
         </strong>
       </div>
       <p className="secret-pop-status" role="status" aria-live="polite" hidden={!loading}>
-        正在解密…
+        {t("正在解密…")}
       </p>
       <textarea
         className="secret-pop-textarea"
         id="secretEditPlaintext"
         ref={textareaRef}
-        aria-label="加密内容"
-        placeholder={loading ? "正在解密…" : "输入要加密保存的内容…"}
+        aria-label={t("加密内容")}
+        placeholder={loading ? t("正在解密…") : t("输入要加密保存的内容…")}
         spellCheck={false}
         value={value}
         disabled={locked}
@@ -186,13 +188,13 @@ export function SecretEditForm({
           className="page-action secret-pop-copy"
           id="secretEditCopy"
           type="button"
-          aria-label={copied ? "已复制加密内容" : "复制加密内容"}
-          title={copied ? "已复制" : "复制加密内容"}
+          aria-label={copied ? t("已复制加密内容") : t("复制加密内容")}
+          title={copied ? t("已复制") : t("复制加密内容")}
           disabled={locked}
           onClick={() => void copyValue()}
         >
           <Icon name={copied ? "ic-tabler-check-outline" : "ic-tabler-copy-outline"} />
-          <span aria-live="polite">{copied ? "已复制" : "复制"}</span>
+          <span aria-live="polite">{copied ? t("已复制") : t("复制")}</span>
         </button>
         <button
           className="page-action"
@@ -201,7 +203,7 @@ export function SecretEditForm({
           disabled={saving}
           onClick={() => onClose(true)}
         >
-          取消
+          {t("取消")}
         </button>
         <button
           className="page-action is-primary"
@@ -210,7 +212,7 @@ export function SecretEditForm({
           disabled={locked}
           onClick={() => void save()}
         >
-          {saving ? "保存中…" : "保存"}
+          {saving ? t("保存中…") : t("保存")}
         </button>
       </div>
     </div>,

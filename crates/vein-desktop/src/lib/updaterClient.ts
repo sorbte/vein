@@ -1,3 +1,4 @@
+import { t } from "../i18n/core.ts";
 import {
   backendUpdateCancelDownload,
   backendUpdateCheck,
@@ -100,7 +101,7 @@ const demoUpdaterApi: UpdaterApi = {
   async startDownload() {
     if (demoState.status === "downloading" || demoState.status === "ready") return demoSnapshot();
     if (demoState.status !== "available" || !demoState.release) {
-      throw new Error("当前没有可下载的更新，请先检查更新");
+      throw new Error(t("当前没有可下载的更新，请先检查更新"));
     }
     stopDemoDownload();
     demoCancel = false;

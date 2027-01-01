@@ -20,6 +20,9 @@ import { Editable } from "./Editable";
 import { UtilityPane } from "./UtilityPane";
 import type { NoteStyle, NoteStyleField, NoteStylePatch } from "../lib/noteStyle";
 import {
+  backlinkContextLabel,
+  backlinkSourceLabel,
+  backlinkTypeLabel,
   findHeadingForAnchor,
   isStableNoteId,
   noteIdLinkTarget,
@@ -197,6 +200,7 @@ import {
   RICH_TEXT_COLORS,
   richColorIsLight,
 } from "./editor/richTextData";
+import { useI18n } from "../i18n";
 import "../styles/editor.css";
 
 export type { BlockTransform } from "../editor/blocks";
@@ -1157,6 +1161,7 @@ export function PaperEditor({
   onAdoptNote,
   onTakeOverLease,
 }: PaperEditorProps) {
+  const { t } = useI18n();
   const [activeBlockId, setActiveBlockId] = useState<string | null>(note.blocks[0]?.id ?? null);
   const [epoch, setEpoch] = useState(0);
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
@@ -2418,14 +2423,14 @@ export function PaperEditor({
     return Object.values(allNotesRef.current)
       .filter((candidate) => {
         if (!needle) return true;
-        const title = (candidate.title.trim() || "未命名笔记").toLowerCase();
+        const title = (candidate.title.trim() || t("未命名笔记")).toLowerCase();
         return title.includes(needle) || candidate.id.toLowerCase().includes(needle);
       })
       .slice(0, 8)
       .map((candidate) => ({
         id: candidate.id,
-        title: candidate.title.trim() || "未命名笔记",
-        tag: candidate.tag || "笔记",
+        title: candidate.title.trim() || t("未命名笔记"),
+        tag: candidate.tag || t("笔记"),
       }));
   }
 
@@ -2630,7 +2635,7 @@ export function PaperEditor({
       }
       if (overLimit) limited = true;
     }
-    if (limited) onToast(`显示文本最多 ${SECRET_LABEL_MAX_CHARS} 个字符`);
+    if (limited) onToast(t("显示文本最多 {count} 个字符", { count: SECRET_LABEL_MAX_CHARS }));
     return changed;
   }
 
@@ -2662,7 +2667,7 @@ export function PaperEditor({
     const insertedLength = Array.from(cleanedInsert).length;
     if (currentLength - selectedLength + insertedLength > SECRET_LABEL_MAX_CHARS) {
       event.preventDefault();
-      onToast(`显示文本最多 ${SECRET_LABEL_MAX_CHARS} 个字符`);
+      onToast(t("显示文本最多 {count} 个字符", { count: SECRET_LABEL_MAX_CHARS }));
       return;
     }
     if (!lineBreak && cleanedInsert === event.data) return;
@@ -3076,18 +3081,24 @@ export function PaperEditor({
     closeAllMenus();
     const snippet = plainTextFor(block).replace(/\s+/g, " ").trim().slice(0, 26);
     const title =
-      titleOverride ?? (block.type === "hr" ? "删除这条分割线？" : block.type === "table" ? "删除这个表格？" : "删除这个内容块？");
-    const description = `将移除「${metaForBlock(block).label}」${snippet ? `：${snippet}${snippet.length >= 26 ? "…" : ""}` : ""}。此操作只修改当前界面中的笔记，可用撤销恢复。`;
+      titleOverride ?? (block.type === "hr" ? t("删除这条分割线？") : block.type === "table" ? t("删除这个表格？") : t("删除这个内容块？"));
+    const label = metaForBlock(block).label;
+    const description = snippet
+      ? t("将移除「{label}」：{snippet}。此操作只修改当前界面中的笔记，可用撤销恢复。", {
+          label,
+          snippet: `${snippet}${snippet.length >= 26 ? "…" : ""}`,
+        })
+      : t("将移除「{label}」。此操作只修改当前界面中的笔记，可用撤销恢复。", { label });
     const perform = () => {
       const base = prepareStructural();
       deleteBlockFromSnapshot(base, blockId);
-      onToast("已删除内容块（可撤销）");
+      onToast(t("已删除内容块（可撤销）"));
     };
     if (onRequestConfirm) {
       onRequestConfirm({
         title,
         description,
-        confirmLabel: "删除",
+        confirmLabel: t("删除"),
         danger: true,
         onConfirm: () => {
           onRequestConfirm(null);
@@ -3110,16 +3121,16 @@ export function PaperEditor({
     const markdown = blocksToMarkdownSafe([block]);
     const ok = await writeClipboard(markdown);
     if (!ok) {
-      onToast("复制失败：无法访问剪贴板");
+      onToast(t("复制失败：无法访问剪贴板"));
       return;
     }
     if (cut) {
       const latest = prepareStructural();
       if (!latest.blocks.some((entry) => entry.id === blockId)) return;
       deleteBlockFromSnapshot(latest, blockId);
-      onToast("已剪切内容块（Markdown 已复制）");
+      onToast(t("已剪切内容块（Markdown 已复制）"));
     } else {
-      onToast("已复制内容块 Markdown");
+      onToast(t("已复制内容块 Markdown"));
     }
   }
 
@@ -3131,7 +3142,11 @@ export function PaperEditor({
     const snapshot = collectSnapshot();
     const markdown = blocksToMarkdownSafe(snapshot.blocks);
     void writeClipboard(markdown).then((ok) =>
-      onToast(ok ? `已复制全文 Markdown（${markdown.length} 字符）` : "复制失败：无法访问剪贴板"),
+      onToast(
+        ok
+          ? t("已复制全文 Markdown（{count} 字符）", { count: markdown.length })
+          : t("复制失败：无法访问剪贴板"),
+      ),
     );
   }
 
@@ -3139,10 +3154,10 @@ export function PaperEditor({
     const snapshot = collectSnapshot();
     // Neither the HTML body nor the suggested filename may carry an inline
     // secret token/payload from the note title.
-    const title = maskInlineSecretSyntax(snapshot.title.trim() || "未命名笔记");
-    const filename = `${title.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60) || "未命名笔记"}.html`;
+    const title = maskInlineSecretSyntax(snapshot.title.trim() || t("未命名笔记"));
+    const filename = `${title.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60) || t("未命名笔记")}.html`;
     downloadTextFile(filename, buildExportHtml(snapshot.title, snapshot.blocks), "text/html;charset=utf-8");
-    onToast("已生成 HTML 文件并触发本地下载（未写入 vault）");
+    onToast(t("已生成 HTML 文件并触发本地下载（未写入 vault）"));
   }
 
   /* ───────────────────────── Inline formatting ───────────────────────── */
@@ -3323,19 +3338,19 @@ export function PaperEditor({
     }
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) {
-      onToast("先把光标放进可编辑的正文内容中");
+      onToast(t("先把光标放进可编辑的正文内容中"));
       return;
     }
     const range = selection.getRangeAt(0);
     if (rangeIntersectsSecretField(range)) {
-      onToast("加密字段内仅支持纯文本编辑");
+      onToast(t("加密字段内仅支持纯文本编辑"));
       return;
     }
     const editor = closestEditable(range.commonAncestorContainer);
     const startEditor = closestEditable(range.startContainer);
     const endEditor = closestEditable(range.endContainer);
     if (!editor || editor !== startEditor || editor !== endEditor || !editor.matches(INLINE_EDITABLE_SELECTOR)) {
-      onToast("请把光标放进正文、引用、待办或列表的文字中");
+      onToast(t("请把光标放进正文、引用、待办或列表的文字中"));
       return;
     }
     const unit = closestBlockUnit(editor);
@@ -3360,7 +3375,7 @@ export function PaperEditor({
         selectRange(after);
       }
     } else if (collapsed) {
-      onToast("先选中要设置格式的文字");
+      onToast(t("先选中要设置格式的文字"));
       return;
     } else if (format === "code") {
       const existingStart = closestInlineCode(range.startContainer);
@@ -3385,7 +3400,7 @@ export function PaperEditor({
             range.insertNode(code);
           }
         } catch {
-          onToast("行内代码应用失败");
+          onToast(t("行内代码应用失败"));
           return;
         }
       }
@@ -3393,11 +3408,11 @@ export function PaperEditor({
       const command = format === "bold" ? "bold" : format === "italic" ? "italic" : "strikeThrough";
       try {
         if (!document.execCommand(command, false)) {
-          onToast("格式应用失败，请重试");
+          onToast(t("格式应用失败，请重试"));
           return;
         }
       } catch {
-        onToast("格式应用失败，请重试");
+        onToast(t("格式应用失败，请重试"));
         return;
       }
     }
@@ -3446,7 +3461,7 @@ export function PaperEditor({
     const current = linkInsertRef.current;
     if (!current?.range) return null;
     return rangeEndpointsInsideWikilink(current.range)
-      ? "选区已经在链接内；请把光标移到链接外再插入。"
+      ? t("选区已经在链接内；请把光标移到链接外再插入。")
       : null;
   }
 
@@ -3455,11 +3470,11 @@ export function PaperEditor({
     const selection = window.getSelection();
     const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
     if (!range) {
-      onToast("先把光标放进正文、引用、待办或列表的文字中");
+      onToast(t("先把光标放进正文、引用、待办或列表的文字中"));
       return;
     }
     if (rangeIntersectsSecretField(range)) {
-      onToast("加密字段内仅支持纯文本，无法插入链接");
+      onToast(t("加密字段内仅支持纯文本，无法插入链接"));
       return;
     }
     const editor = closestEditable(range.commonAncestorContainer);
@@ -3473,13 +3488,13 @@ export function PaperEditor({
       !editor.matches(INLINE_EDITABLE_SELECTOR) ||
       !unit?.dataset.blockId
     ) {
-      onToast("先把光标放进正文、引用、待办或列表的文字中");
+      onToast(t("先把光标放进正文、引用、待办或列表的文字中"));
       return;
     }
     const selectedText = range.collapsed ? "" : range.toString().replace(/\s+/g, " ").trim();
     if (!selectedText) {
       if (rangeEndpointsInsideWikilink(range)) {
-        onToast("选区已经在链接内；请把光标移到链接外再插入。");
+        onToast(t("选区已经在链接内；请把光标移到链接外再插入。"));
         return;
       }
     }
@@ -3499,7 +3514,7 @@ export function PaperEditor({
       draftLink.className = "wikilink";
       draftLink.dataset.link = "";
       draftLink.dataset.insertLinkDraft = "true";
-      draftLink.textContent = "链接";
+      draftLink.textContent = t("链接");
       range.deleteContents();
       range.insertNode(draftLink);
       syncEditableEmptyState(editor);
@@ -3579,11 +3594,11 @@ export function PaperEditor({
     if (!label || !target) return;
     if (!current.editable.isConnected) {
       closeLinkPopover(false);
-      onToast("链接所在内容已变化，请重新插入");
+      onToast(t("链接所在内容已变化，请重新插入"));
       return;
     }
     if (!current.draftLink && current.range && rangeEndpointsInsideWikilink(current.range)) {
-      onToast("选区已经在链接内；请把光标移到链接外再插入。");
+      onToast(t("选区已经在链接内；请把光标移到链接外再插入。"));
       return;
     }
     const linkTarget = resolveInsertLinkTarget(target, draft.chosenNoteId);
@@ -3591,7 +3606,7 @@ export function PaperEditor({
       const draftLink = current.draftLink;
       if (!draftLink.isConnected) {
         closeLinkPopover(false);
-        onToast("链接占位内容已变化，请重新插入");
+        onToast(t("链接占位内容已变化，请重新插入"));
         return;
       }
       draftLink.className = "wikilink";
@@ -3609,7 +3624,7 @@ export function PaperEditor({
     }
     if (!current.range || !current.editable.contains(current.range.commonAncestorContainer)) {
       closeLinkPopover(false);
-      onToast("原选区已失效，请重新选中文字后再试");
+      onToast(t("原选区已失效，请重新选中文字后再试"));
       return;
     }
     const range = current.range.cloneRange();
@@ -3686,7 +3701,7 @@ export function PaperEditor({
     if (mode !== "edit" || !anchor.isConnected) return;
     const target = inlineEditTargetForNode(anchor);
     if (!target) {
-      onToast("链接所在内容不可编辑");
+      onToast(t("链接所在内容不可编辑"));
       return;
     }
     const notes = Object.values(allNotesRef.current);
@@ -3758,7 +3773,7 @@ export function PaperEditor({
     const { anchor, editable, blockId, itemId, initialTargetRaw } = current;
     if (!anchor.isConnected || !editable.isConnected) {
       closeEditLinkForm(false);
-      onToast("链接所在内容已变化，请重新点击链接再试");
+      onToast(t("链接所在内容已变化，请重新点击链接再试"));
       return;
     }
     const label = draft.label.trim();
@@ -3794,8 +3809,8 @@ export function PaperEditor({
     updateInlineStateFromSelection();
     const resolved = resolveWikilinkTarget(notes, linkTarget);
     const targetNote = resolved ? allNotesRef.current[resolved.noteId] : null;
-    const targetTitle = targetNote ? targetNote.title.trim() || "未命名笔记" : linkTarget || label;
-    onToast(`已更新链接《${label}》→《${targetTitle}》`);
+    const targetTitle = targetNote ? targetNote.title.trim() || t("未命名笔记") : linkTarget || label;
+    onToast(t("已更新链接《{label}》→《{target}》", { label, target: targetTitle }));
   }
 
   function removeExistingWikilink(anchor: HTMLAnchorElement): void {
@@ -3809,14 +3824,14 @@ export function PaperEditor({
     commitEditedInlineTarget(target);
     focusAfterEditorNode(textNode, target.editable);
     updateInlineStateFromSelection();
-    onToast("已移除链接，保留文字");
+    onToast(t("已移除链接，保留文字"));
   }
 
   function copyExistingWikilinkMarkdown(anchor: HTMLAnchorElement): void {
     const markdown = inlineHtmlToMarkdown(anchor.outerHTML);
     if (!markdown) return;
     void writeClipboard(markdown).then((ok) =>
-      onToast(ok ? `已复制链接 ${markdown}` : "复制链接失败，请稍后再试"),
+      onToast(ok ? t("已复制链接 {markdown}", { markdown }) : t("复制链接失败，请稍后再试")),
     );
   }
 
@@ -4094,11 +4109,11 @@ export function PaperEditor({
     const selection = window.getSelection();
     const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
     if (!range) {
-      onToast("先把光标放进正文、引用、待办或列表的文字中");
+      onToast(t("先把光标放进正文、引用、待办或列表的文字中"));
       return;
     }
     if (rangeInsideProtectedInline(range)) {
-      onToast("不能在链接、行内代码或加密字段内插入加密内容");
+      onToast(t("不能在链接、行内代码或加密字段内插入加密内容"));
       return;
     }
     const editor = closestEditable(range.commonAncestorContainer);
@@ -4112,7 +4127,7 @@ export function PaperEditor({
       !editor.matches(INLINE_EDITABLE_SELECTOR) ||
       !unit?.dataset.blockId
     ) {
-      onToast("先把光标放进正文、引用、待办或列表的文字中");
+      onToast(t("先把光标放进正文、引用、待办或列表的文字中"));
       return;
     }
     const blockId = unit.dataset.blockId;
@@ -4139,7 +4154,7 @@ export function PaperEditor({
       // Like the link insertion flow, a bare caret receives a real inline
       // placeholder at once. It stays DOM-only (no ciphertext payload and not
       // written to the model) until encryption succeeds.
-      initialDisplay = "加密文本";
+      initialDisplay = t("加密文本");
       draftField = createSecretDraftElement(initialDisplay);
       const draftRange = range.cloneRange();
       draftRange.deleteContents();
@@ -4203,7 +4218,7 @@ export function PaperEditor({
   async function submitSecretInsert(display: string, secret: string): Promise<void> {
     const saved = secretInsertRangeRef.current;
     if (!saved || !saved.editable.isConnected) {
-      throw new Error("原选区已失效，请重新选中文字后再试");
+      throw new Error(t("原选区已失效，请重新选中文字后再试"));
     }
     const draftField = saved.draftField?.isConnected ? saved.draftField : null;
     let range: Range | null = null;
@@ -4211,15 +4226,15 @@ export function PaperEditor({
       try {
         range = saved.range.cloneRange();
       } catch {
-        throw new Error("原选区已失效，请重新选中文字后再试");
+        throw new Error(t("原选区已失效，请重新选中文字后再试"));
       }
       if (!saved.editable.contains(range.commonAncestorContainer)) {
-        throw new Error("原选区已失效，请重新选中文字后再试");
+        throw new Error(t("原选区已失效，请重新选中文字后再试"));
       }
     }
     const cleanedDisplay = cleanSecretLabelText(display);
     if (Array.from(cleanedDisplay).length > SECRET_LABEL_MAX_CHARS) {
-      throw new Error(`显示文本最多 ${SECRET_LABEL_MAX_CHARS} 个字符`);
+      throw new Error(t("显示文本最多 {count} 个字符", { count: SECRET_LABEL_MAX_CHARS }));
     }
     const label = cleanedDisplay.trim();
     // Empty labels remain valid encrypted fields; only a missing ciphertext
@@ -4227,13 +4242,13 @@ export function PaperEditor({
     // shows that error while leaving any placeholder/cancel path intact.
     const block = await createSecret(label, secret);
     const payload = secretPayloadFromBlock(block);
-    if (!payload) throw new Error("加密服务返回了无效的密文引用");
+    if (!payload) throw new Error(t("加密服务返回了无效的密文引用"));
     if (secretInsertRangeRef.current !== saved || !saved.editable.isConnected) {
-      throw new Error("插入窗口已关闭，请重新选择位置后再试");
+      throw new Error(t("插入窗口已关闭，请重新选择位置后再试"));
     }
     if (draftField) {
       if (!draftField.isConnected) {
-        throw new Error("加密占位内容已变化，请重新插入");
+        throw new Error(t("加密占位内容已变化，请重新插入"));
       }
       const field = createSecretFieldElement(label, payload);
       draftField.replaceWith(field);
@@ -4249,7 +4264,7 @@ export function PaperEditor({
       return;
     }
     if (!range || !saved.editable.contains(range.commonAncestorContainer)) {
-      throw new Error("原选区已失效，请重新选中文字后再试");
+      throw new Error(t("原选区已失效，请重新选中文字后再试"));
     }
     const field = createSecretFieldElement(label, payload);
     range.deleteContents();
@@ -4269,12 +4284,12 @@ export function PaperEditor({
     const payload = field.dataset.secret ?? "";
     const block = decodeSecretPayload(payload);
     if (!block) {
-      onToast("加密字段缺少有效的密文信息，无法编辑");
+      onToast(t("加密字段缺少有效的密文信息，无法编辑"));
       return;
     }
     const target = inlineEditTargetForNode(field);
     if (!target) {
-      onToast("加密字段所在内容不可编辑");
+      onToast(t("加密字段所在内容不可编辑"));
       return;
     }
     const position = placePopup(rectAnchor(field.getBoundingClientRect()), 330, 280, {
@@ -4315,29 +4330,29 @@ export function PaperEditor({
 
   async function saveEditSecretForm(plaintext: string): Promise<void> {
     const current = editSecretRef.current;
-    if (!current) throw new Error("编辑窗口已关闭");
+    if (!current) throw new Error(t("编辑窗口已关闭"));
     const { field, editable, blockId, itemId, block, payload } = current;
     if (!field.isConnected || !editable.isConnected) {
       closeEditSecretForm(false);
-      throw new Error("字段所在内容已变化，请重新打开编辑");
+      throw new Error(t("字段所在内容已变化，请重新打开编辑"));
     }
     if ((field.dataset.secret ?? "") !== payload) {
-      throw new Error("字段已被其他操作更新，请重新打开编辑");
+      throw new Error(t("字段已被其他操作更新，请重新打开编辑"));
     }
     // The plaintext stays in the popup and is re-encrypted here; only the new
     // ciphertext reference is written back to data-secret and block HTML.
     const updated = await updateSecret(block, plaintext);
     const nextPayload = secretPayloadFromBlock(updated);
-    if (!nextPayload) throw new Error("加密服务返回了无效的密文引用");
+    if (!nextPayload) throw new Error(t("加密服务返回了无效的密文引用"));
     if (!field.isConnected || (field.dataset.secret ?? "") !== payload) {
-      throw new Error("字段所在内容已变化，无法应用更新");
+      throw new Error(t("字段所在内容已变化，无法应用更新"));
     }
     field.dataset.secret = nextPayload;
     commitEditedInlineTarget({ editable, blockId, itemId });
     if (editSecretRef.current === current) closeEditSecretForm(false);
     if (editable.isContentEditable) focusAfterEditorNode(field, editable);
     updateInlineStateFromSelection();
-    onToast("已保存加密内容");
+    onToast(t("已保存加密内容"));
   }
 
   /**
@@ -4401,12 +4416,12 @@ export function PaperEditor({
     const payload = field.dataset.secret ?? "";
     const block = decodeSecretPayload(payload);
     if (!block) {
-      onToast("加密字段缺少有效的密文信息，无法移除");
+      onToast(t("加密字段缺少有效的密文信息，无法移除"));
       return;
     }
     const target = inlineEditTargetForNode(field);
     if (!target) {
-      onToast("加密字段所在内容不可编辑");
+      onToast(t("加密字段所在内容不可编辑"));
       return;
     }
     if (editSecretRef.current?.field === field) closeEditSecretForm(false);
@@ -4422,7 +4437,7 @@ export function PaperEditor({
     if (target.editable.isContentEditable) focusAfterEditorNode(textNode, target.editable);
     updateInlineStateFromSelection();
     onSecretUnreferenced?.(block.id);
-    onToast("已解除加密，保留显示文本；密钥库条目会在笔记保存后清理");
+    onToast(t("已解除加密，保留显示文本；密钥库条目会在笔记保存后清理"));
   }
 
   /* ───────────────────────── Keyboard: inline + code + table ───────────────────────── */
@@ -4444,7 +4459,7 @@ export function PaperEditor({
       // block or insert a <br> that could duplicate/drop the encrypted field.
       event.preventDefault();
       event.stopPropagation();
-      onToast("加密字段的显示文本不支持换行");
+      onToast(t("加密字段的显示文本不支持换行"));
       return;
     }
 
@@ -5463,7 +5478,9 @@ export function PaperEditor({
   function handleCodeCopy(blockId: string): void {
     const block = codeBlockById(blockId);
     if (!block) return;
-    void writeClipboard(block.text).then((ok) => onToast(ok ? "已复制代码" : "复制失败：无法访问剪贴板"));
+    void writeClipboard(block.text).then((ok) =>
+      onToast(ok ? t("已复制代码") : t("复制失败：无法访问剪贴板")),
+    );
   }
 
   function computeMenuPositionForTrigger(trigger: HTMLElement, width: number, height: number): PopupPosition {
@@ -5519,7 +5536,7 @@ export function PaperEditor({
     setCodeOptions(null);
     activeTableCellRef.current = { blockId: id, row: 0, col: 0 };
     commitBlocks(base, next, { blockId: id, cell: { row: 0, col: 0 }, position: "start" });
-    onToast(`已插入 ${rows} 行 × ${cols} 列表格`);
+    onToast(t("已插入 {rows} 行 × {cols} 列表格", { rows, cols }));
   }
 
   function openTableOptions(blockId: string, trigger: HTMLElement): void {
@@ -5619,7 +5636,7 @@ export function PaperEditor({
       );
       setCodeOptions(null);
       commitBlocks(base, next, { blockId: state.blockId, position: "end" });
-      onToast(`代码语言已切换为 ${codeLanguageLabel(patch.language)}`);
+      onToast(t("代码语言已切换为 {language}", { language: codeLanguageLabel(patch.language) }));
       return;
     }
     onUpdateCode(state.blockId, patch);
@@ -5827,7 +5844,7 @@ export function PaperEditor({
       return;
     }
     if (action === "hr:delete") {
-      requestDeleteBlock(state.blockId, "删除这条分割线？");
+      requestDeleteBlock(state.blockId, t("删除这条分割线？"));
       return;
     }
   }
@@ -5835,7 +5852,7 @@ export function PaperEditor({
   async function copyTableMarkdown(block: Block): Promise<void> {
     const markdown = blocksToMarkdownSafe([block]);
     const ok = await writeClipboard(markdown);
-    onToast(ok ? "已复制表格 Markdown" : "复制失败：无法访问剪贴板");
+    onToast(ok ? t("已复制表格 Markdown") : t("复制失败：无法访问剪贴板"));
   }
 
   /* ───────────────────────── Block handle: click menu + drag reorder ───────────────────────── */
@@ -5852,7 +5869,7 @@ export function PaperEditor({
     if (!moved) return;
     next.splice(insertAt, 0, moved);
     commitBlocks(base, next, { blockId, position: "end" });
-    onToast("已移动内容块");
+    onToast(t("已移动内容块"));
   }
 
   function beginHandlePointerDown(event: ReactPointerEvent<HTMLButtonElement>, blockId: string): void {
@@ -6821,7 +6838,7 @@ export function PaperEditor({
     if (rangeIntersectsSecretField(activeRange)) {
       // A selection that merely crosses or only partially covers a field must
       // not delete/replace it and drop its ciphertext reference.
-      onToast("所选内容包含加密字段，请先在加密字段外操作或不要跨字段");
+      onToast(t("所选内容包含加密字段，请先在加密字段外操作或不要跨字段"));
       return;
     }
     scheduleEditorCaretReveal();
@@ -6989,7 +7006,7 @@ export function PaperEditor({
 
     if (kind === "textStyle") {
       id = "rtTextStylePop";
-      label = "文本样式";
+      label = t("文本样式");
       widthClass = "rt-popover--text-style";
       content = (
         <>
@@ -7004,7 +7021,7 @@ export function PaperEditor({
             <span className="rt-style-sample rt-style-sup" aria-hidden="true">
               x<sup>2</sup>
             </span>
-            <span className="menu-label">上标</span>
+            <span className="menu-label">{t("上标")}</span>
             <Icon name="ic-tabler-check-outline" className="icon rt-item-check" />
           </button>
           <button
@@ -7018,7 +7035,7 @@ export function PaperEditor({
             <span className="rt-style-sample rt-style-sub" aria-hidden="true">
               x<sub>2</sub>
             </span>
-            <span className="menu-label">下标</span>
+            <span className="menu-label">{t("下标")}</span>
             <Icon name="ic-tabler-check-outline" className="icon rt-item-check" />
           </button>
           <button
@@ -7032,7 +7049,7 @@ export function PaperEditor({
             <span className="rt-style-sample rt-style-code" aria-hidden="true">
               &lt;/&gt;
             </span>
-            <span className="menu-label">行内代码</span>
+            <span className="menu-label">{t("行内代码")}</span>
             <Icon name="ic-tabler-check-outline" className="icon rt-item-check" />
           </button>
         </>
@@ -7040,7 +7057,7 @@ export function PaperEditor({
     } else if (kind === "textColor" || kind === "bgColor") {
       const prop = kind === "textColor" ? "color" : "background";
       id = prop === "color" ? "rtTextColorPop" : "rtBgColorPop";
-      label = prop === "color" ? "字体颜色" : "背景颜色";
+      label = prop === "color" ? t("字体颜色") : t("背景颜色");
       widthClass = "rt-popover--color";
       const colors = prop === "color" ? RICH_TEXT_COLORS : RICH_BACKGROUND_COLORS;
       const current = prop === "color" ? richTools.color : richTools.background;
@@ -7058,10 +7075,10 @@ export function PaperEditor({
             onClick={() => runRichColor(prop, null)}
           >
             <span className="rt-swatch rt-swatch--reset" aria-hidden="true" />
-            <span className="menu-label">{prop === "color" ? "默认字体颜色" : "无背景颜色"}</span>
+            <span className="menu-label">{prop === "color" ? t("默认字体颜色") : t("无背景颜色")}</span>
             <Icon name="ic-tabler-check-outline" className="icon rt-item-check" />
           </button>
-          <div className="rt-swatch-grid" role="group" aria-label={prop === "color" ? "字体色板" : "背景色板"}>
+          <div className="rt-swatch-grid" role="group" aria-label={prop === "color" ? t("字体色板") : t("背景色板")}>
             {colors.map((value) => (
               <button
                 key={value}
@@ -7072,7 +7089,7 @@ export function PaperEditor({
                 data-rt-swatch-light={light(value) ? "true" : undefined}
                 data-rt-color-prop={prop}
                 data-rt-color-value={value}
-                aria-label={`${prop === "color" ? "字体颜色" : "背景颜色"} ${value}`}
+                aria-label={`${prop === "color" ? t("字体颜色") : t("背景颜色")} ${value}`}
                 title={value}
                 style={{ "--rt-swatch": value } as CSSProperties}
                 onClick={() => runRichColor(prop, value)}
@@ -7093,17 +7110,17 @@ export function PaperEditor({
             }}
           >
             <span className="rt-color-wheel" aria-hidden="true" />
-            <span className="menu-label">自定义颜色…</span>
+            <span className="menu-label">{t("自定义颜色…")}</span>
             <Icon name="ic-tabler-chevron-right-outline" className="icon rt-color-custom-arrow" />
           </button>
         </>
       );
     } else if (kind === "listStyle") {
       id = "rtListStylePop";
-      label = "有序列表";
+      label = t("有序列表");
       widthClass = "rt-popover--list";
       content = (
-        <div className="rt-list-grid" role="group" aria-label="有序编号样式">
+        <div className="rt-list-grid" role="group" aria-label={t("有序编号样式")}>
           {RICH_LIST_CARDS.map((card) => (
             <button
               key={card.style}
@@ -7111,7 +7128,7 @@ export function PaperEditor({
               type="button"
               role="menuitemradio"
               aria-checked={richTools.ordered && richTools.listStyle === card.style}
-              aria-label={card.label}
+              aria-label={t(card.label)}
               data-rt-list-style={card.style}
               data-rt-ordered="true"
               onClick={() => runRichListStyle(card.style)}
@@ -7130,7 +7147,7 @@ export function PaperEditor({
       );
     } else if (kind === "indent") {
       id = "rtIndentPop";
-      label = "缩进";
+      label = t("缩进");
       widthClass = "rt-popover--indent";
       content = (
         <>
@@ -7143,7 +7160,7 @@ export function PaperEditor({
             onClick={() => runRichIndent(1)}
           >
             <Icon name="ic-tabler-chevron-right-outline" />
-            <span className="menu-label">增加缩进</span>
+            <span className="menu-label">{t("增加缩进")}</span>
           </button>
           <button
             className="menu-item rt-menu-item"
@@ -7154,13 +7171,13 @@ export function PaperEditor({
             onClick={() => runRichIndent(-1)}
           >
             <Icon name="ic-tabler-chevron-left-outline" />
-            <span className="menu-label">减少缩进</span>
+            <span className="menu-label">{t("减少缩进")}</span>
           </button>
         </>
       );
     } else if (kind === "lineHeight") {
       id = "rtLineHeightPop";
-      label = "行高";
+      label = t("行高");
       widthClass = "rt-popover--lineheight";
       content = RICH_LINE_HEIGHTS.map((item) => (
         <button
@@ -7172,7 +7189,7 @@ export function PaperEditor({
           data-rt-lineheight={item.value === null ? "" : String(item.value)}
           onClick={() => runRichLineHeight(item.value)}
         >
-          <span className="rt-value-number">{item.label}</span>
+          <span className="rt-value-number">{t(item.label)}</span>
           <Icon name="ic-tabler-check-outline" className="icon rt-item-check" />
         </button>
       ));
@@ -7225,25 +7242,25 @@ export function PaperEditor({
     }[] = [
       {
         id: "undo",
-        label: "撤销",
+        label: t("撤销"),
         icon: "ic-tabler-arrow-back-up-outline",
-        title: "撤销 (Ctrl+Z)",
+        title: t("撤销 (Ctrl+Z)"),
         disabled: !historyState.canUndo,
         action: () => applyHistory("undo"),
       },
       {
         id: "redo",
-        label: "重做",
+        label: t("重做"),
         icon: "ic-tabler-arrow-forward-up-outline",
-        title: "重做 (Ctrl+Shift+Z)",
+        title: t("重做 (Ctrl+Shift+Z)"),
         disabled: !historyState.canRedo,
         action: () => applyHistory("redo"),
       },
       {
         id: "clearFormat",
-        label: "清除格式",
+        label: t("清除格式"),
         icon: "ic-tabler-clear-formatting-outline",
-        title: "清除所选文字或当前块的字符格式",
+        title: t("清除所选文字或当前块的字符格式"),
         disabled: false,
         action: () => runInline("clear"),
         preventMouseDown: true,
@@ -7270,10 +7287,10 @@ export function PaperEditor({
 
   const renderFormatButtons = (inOverflow: boolean) => {
     const tools = [
-      ["bold", "粗体", "ic-tabler-bold-outline", "Ctrl+B"],
-      ["italic", "斜体", "ic-tabler-italic-outline", "Ctrl+I"],
-      ["underline", "下划线", "", "Ctrl+U"],
-      ["strike", "删除线", "ic-tabler-strikethrough-outline", "Ctrl+Shift+X"],
+      ["bold", t("粗体"), "ic-tabler-bold-outline", "Ctrl+B"],
+      ["italic", t("斜体"), "ic-tabler-italic-outline", "Ctrl+I"],
+      ["underline", t("下划线"), "", "Ctrl+U"],
+      ["strike", t("删除线"), "ic-tabler-strikethrough-outline", "Ctrl+Shift+X"],
     ] as const;
     return tools
       .filter(([format]) => toolbarButtonVisible(format, inOverflow))
@@ -7347,7 +7364,7 @@ export function PaperEditor({
         "textStyle",
         "rtTextStyleBtn",
         "textStyle",
-        "文本样式",
+        t("文本样式"),
         <TextStyleGlyph />,
         richTools.sup || richTools.sub || richTools.inlineCode,
         !richTools.inlineActive,
@@ -7357,7 +7374,7 @@ export function PaperEditor({
         "textColor",
         "rtTextColorBtn",
         "textColor",
-        "字体颜色",
+        t("字体颜色"),
         <TextColorGlyph color={richTools.color} />,
         Boolean(richTools.color),
         !richTools.inlineActive,
@@ -7368,7 +7385,7 @@ export function PaperEditor({
         "bgColor",
         "rtBgColorBtn",
         "bgColor",
-        "背景颜色",
+        t("背景颜色"),
         <BackgroundColorGlyph color={richTools.background} />,
         Boolean(richTools.background),
         !richTools.inlineActive,
@@ -7388,9 +7405,9 @@ export function PaperEditor({
           className="editor-tool-button editor-icon-button rt-list-mode-btn"
           id="rtUnorderedListBtn"
           type="button"
-          aria-label="无序列表"
+          aria-label={t("无序列表")}
           aria-pressed={richTools.unordered}
-          title={inOverflow ? undefined : "无序列表"}
+          title={inOverflow ? undefined : t("无序列表")}
           disabled={paragraphDisabled}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => runToolbarAction(() => rich.toggleUnorderedList?.(), inOverflow)}
@@ -7403,7 +7420,7 @@ export function PaperEditor({
         "ol",
         "rtListStyleBtn",
         "listStyle",
-        "有序列表",
+        t("有序列表"),
         <Icon name="ic-tabler-list-numbers-outline" className="icon rt-list-icon" />,
         richTools.ordered,
         paragraphDisabled,
@@ -7413,7 +7430,7 @@ export function PaperEditor({
         "indent",
         "rtIndentBtn",
         "indent",
-        "缩进",
+        t("缩进"),
         <IndentGlyph />,
         richTools.indentCurrent > 0,
         paragraphDisabled,
@@ -7423,7 +7440,7 @@ export function PaperEditor({
         "lineHeight",
         "rtLineHeightBtn",
         "lineHeight",
-        "行高",
+        t("行高"),
         <LineHeightGlyph />,
         richTools.lineHeight !== null,
         paragraphDisabled,
@@ -7440,11 +7457,11 @@ export function PaperEditor({
         data-link-insert-trigger="true"
         className="editor-tool-button editor-icon-button"
         type="button"
-        aria-label="插入链接"
+        aria-label={t("插入链接")}
         aria-haspopup="dialog"
         aria-expanded={Boolean(linkInsert)}
         aria-controls="insertLinkPopover"
-        title={inOverflow ? undefined : "插入指向其他笔记的链接"}
+        title={inOverflow ? undefined : t("插入指向其他笔记的链接")}
         disabled={!inlineEditableActive && !linkInsert}
         onMouseDown={(event) => event.preventDefault()}
         onClick={openLinkPopoverFromToolbar}
@@ -7461,8 +7478,8 @@ export function PaperEditor({
         className="editor-tool-button editor-icon-button editor-secret-trigger"
         id={inOverflow ? "insertSecretOverflowBtn" : "insertSecretBtn"}
         type="button"
-        aria-label="插入加密内容"
-          title={inOverflow ? undefined : "插入加密内容"}
+        aria-label={t("插入加密内容")}
+          title={inOverflow ? undefined : t("插入加密内容")}
           aria-haspopup="dialog"
           aria-expanded={Boolean(secretInsert)}
           aria-controls={secretInsert ? "secretInsertPopover" : undefined}
@@ -7483,8 +7500,8 @@ export function PaperEditor({
           className="editor-tool-button editor-icon-button"
           id="insertTableBtn"
           type="button"
-          aria-label="插入表格"
-          title={inOverflow ? undefined : "插入表格"}
+          aria-label={t("插入表格")}
+          title={inOverflow ? undefined : t("插入表格")}
           aria-haspopup="dialog"
           aria-controls="tableSizePicker"
           aria-expanded={
@@ -7516,8 +7533,8 @@ export function PaperEditor({
           data-tool-id="insertDivider"
           className="editor-tool-button editor-icon-button"
           type="button"
-          aria-label="插入分割线"
-          title={inOverflow ? undefined : "插入分割线"}
+          aria-label={t("插入分割线")}
+          title={inOverflow ? undefined : t("插入分割线")}
           onClick={() =>
             runToolbarAction(
               () => insertBelow("hr", activeBlock?.id, { replaceBlank: true }),
@@ -7552,7 +7569,7 @@ export function PaperEditor({
                 );
       return (
         <Fragment key={group.label}>
-          <p className="toolbar-more-heading">{group.label}</p>
+          <p className="toolbar-more-heading">{t(group.label)}</p>
           {buttons}
         </Fragment>
       );
@@ -7588,7 +7605,7 @@ export function PaperEditor({
       <main
         className="paper"
         id="paper"
-        aria-label="笔记编辑器"
+        aria-label={t("笔记编辑器")}
         data-mode={mode}
         data-trust="trusted"
         data-width-mode={noteStyle.pageWidth}
@@ -7610,13 +7627,13 @@ export function PaperEditor({
             className="editor-toolbar"
             id="editorToolbar"
             role="toolbar"
-            aria-label="内容编辑快捷操作"
+            aria-label={t("内容编辑快捷操作")}
             hidden={mode !== "edit"}
             ref={toolbarRef}
           >
             {historyToolCount > 0 ? (
               <>
-                <div className="editor-tool-group editor-history-group" role="group" aria-label="编辑历史">
+                <div className="editor-tool-group editor-history-group" role="group" aria-label={t("编辑历史")}>
                   {renderHistoryButtons(false)}
                 </div>
                 <span className="editor-tool-sep" aria-hidden="true" />
@@ -7631,7 +7648,7 @@ export function PaperEditor({
                 aria-haspopup="menu"
                 aria-expanded={blockMenuOpen}
                 aria-controls="blockTypeMenu"
-                title="更改当前块类型"
+                title={t("更改当前块类型")}
                 disabled={!activeBlock || structuralLock}
                 onClick={() => {
                   const next = !blockMenuOpen;
@@ -7650,12 +7667,12 @@ export function PaperEditor({
                 className="popover block-type-menu"
                 id="blockTypeMenu"
                 role="menu"
-                aria-label="块类型"
+                aria-label={t("块类型")}
                 hidden={!blockMenuOpen}
               >
                 <BlockMenuItem
                   icon="ic-tabler-pilcrow-outline"
-                  label="正文"
+                  label={t("正文")}
                   checked={activeBlock?.type === "p" || activeBlock?.type === "lead"}
                   onSelect={() => applyTransform("p", false)}
                 />
@@ -7681,14 +7698,14 @@ export function PaperEditor({
                     }}
                   >
                     <Icon name="ic-tabler-heading-outline" />
-                    <span className="menu-label">标题</span>
+                    <span className="menu-label">{t("标题")}</span>
                     <Icon name="ic-tabler-check-outline" className="icon menu-check" />
                   </button>
                   <div
                     className="popover block-heading-submenu"
                     id="blockHeadingMenu"
                     role="menu"
-                    aria-label="标题级别"
+                    aria-label={t("标题级别")}
                     hidden={!headingSubmenuOpen}
                     ref={blockHeadingSubmenuRef}
                     onPointerEnter={cancelBlockHeadingClose}
@@ -7705,7 +7722,7 @@ export function PaperEditor({
                       <BlockMenuItem
                         key={level}
                         icon="ic-tabler-heading-outline"
-                        label={`标题 ${level}（H${level}）`}
+                        label={t("标题 {level}（H{level}）", { level })}
                         checked={activeBlock?.type === "heading" && activeBlock.level === level}
                         onSelect={() => applyTransform(`heading-${level}` as BlockTransform, true)}
                       />
@@ -7714,31 +7731,31 @@ export function PaperEditor({
                 </div>
                 <BlockMenuItem
                   icon="ic-tabler-code-outline"
-                  label="代码块"
+                  label={t("代码块")}
                   checked={activeBlock?.type === "code"}
                   onSelect={() => applyTransform("code", false)}
                 />
                 <BlockMenuItem
                   icon="ic-tabler-blockquote-outline"
-                  label="引用"
+                  label={t("引用")}
                   checked={activeBlock?.type === "quote"}
                   onSelect={() => applyTransform("quote", false)}
                 />
                 <BlockMenuItem
                   icon="ic-tabler-list-check-outline"
-                  label="待办列表"
+                  label={t("待办列表")}
                   checked={activeBlock?.type === "tasks"}
                   onSelect={() => applyTransform("tasks", false)}
                 />
                 <BlockMenuItem
                   icon="ic-tabler-list-outline"
-                  label="无序列表"
+                  label={t("无序列表")}
                   checked={activeBlock?.type === "list" && !activeBlock.ordered}
                   onSelect={() => applyTransform("ul", false)}
                 />
                 <BlockMenuItem
                   icon="ic-tabler-list-numbers-outline"
-                  label="有序列表"
+                  label={t("有序列表")}
                   checked={activeBlock?.type === "list" && activeBlock.ordered}
                   onSelect={() => applyTransform("ol", false)}
                 />
@@ -7747,7 +7764,7 @@ export function PaperEditor({
             {formatToolCount > 0 ? (
               <>
                 <span className="editor-tool-sep" aria-hidden="true" />
-                <div className="editor-tool-group" role="group" aria-label="文字格式">
+                <div className="editor-tool-group" role="group" aria-label={t("文字格式")}>
                   {renderFormatButtons(false)}
                 </div>
               </>
@@ -7755,7 +7772,7 @@ export function PaperEditor({
             {styleGroupVisible ? (
               <>
                 {formatToolCount > 0 ? <span className="editor-tool-sep" aria-hidden="true" /> : null}
-                <div className="editor-tool-group rt-style-group" role="group" aria-label="文字样式">
+                <div className="editor-tool-group rt-style-group" role="group" aria-label={t("文字样式")}>
                   {renderStyleButtons(false)}
                 </div>
               </>
@@ -7763,7 +7780,7 @@ export function PaperEditor({
             {paragraphGroupVisible ? (
               <>
                 {styleGroupVisible ? <span className="editor-tool-sep" aria-hidden="true" /> : null}
-                <div className="editor-tool-group rt-paragraph-group" role="group" aria-label="列表与段落">
+                <div className="editor-tool-group rt-paragraph-group" role="group" aria-label={t("列表与段落")}>
                   {renderParagraphButtons(false)}
                 </div>
               </>
@@ -7771,7 +7788,7 @@ export function PaperEditor({
             {insertGroupVisible ? (
               <>
                 {paragraphGroupVisible ? <span className="editor-tool-sep" aria-hidden="true" /> : null}
-                <div className="editor-tool-group editor-insert-group editor-link-anchor" role="group" aria-label="插入">
+                <div className="editor-tool-group editor-insert-group editor-link-anchor" role="group" aria-label={t("插入")}>
                   {renderInsertLinkButton(false)}
                   {renderInsertMovableButtons(false)}
                 </div>
@@ -7785,10 +7802,10 @@ export function PaperEditor({
                   className="editor-tool-button editor-icon-button editor-overflow-btn"
                   id="toolbarOverflowBtn"
                   type="button"
-                  aria-label="更多编辑操作"
+                  aria-label={t("更多编辑操作")}
                   aria-haspopup="dialog"
                   aria-expanded={overflowOpen}
-                  title="更多编辑操作"
+                  title={t("更多编辑操作")}
                   onClick={(event) => {
                     if (!overflowOpen) placeOverflowMenu(event.currentTarget);
                     setOverflowOpen((open) => !open);
@@ -7803,7 +7820,7 @@ export function PaperEditor({
                   className={`popover toolbar-more-menu${overflowOpen && tableSizePicker?.nested ? " has-table-submenu" : ""}`}
                   id="toolbarMoreMenu"
                   role="dialog"
-                  aria-label="更多编辑操作"
+                  aria-label={t("更多编辑操作")}
                   hidden={!overflowOpen}
                   style={{
                     left: overflowPosition.left,
@@ -7833,7 +7850,7 @@ export function PaperEditor({
             <div
               className="mode-switch"
               role="tablist"
-              aria-label="编辑器模式"
+              aria-label={t("编辑器模式")}
               style={{ "--segment-count": 2, "--segment-index": mode === "edit" ? 0 : 1 } as CSSProperties}
             >
               <span className="segment-indicator" aria-hidden="true" />
@@ -7843,14 +7860,14 @@ export function PaperEditor({
                 role="tab"
                 aria-selected={mode === "edit"}
                 data-mode="edit"
-                title="编辑"
+                title={t("编辑")}
                 tabIndex={mode === "edit" ? 0 : -1}
                 onClick={() => {
                   onModeChange("edit");
                 }}
               >
                 <Icon name="ic-tabler-pencil-outline" />
-                <span>编辑</span>
+                <span>{t("编辑")}</span>
               </button>
               <button
                 className={`mode-btn${mode === "read" ? " is-active" : ""}`}
@@ -7858,14 +7875,14 @@ export function PaperEditor({
                 role="tab"
                 aria-selected={mode === "read"}
                 data-mode="read"
-                title="阅读"
+                title={t("阅读")}
                 tabIndex={mode === "read" ? 0 : -1}
                 onClick={() => {
                   onModeChange("read");
                 }}
               >
                 <Icon name="ic-tabler-eye-outline" />
-                <span>阅读</span>
+                <span>{t("阅读")}</span>
               </button>
             </div>
             <button
@@ -7874,20 +7891,20 @@ export function PaperEditor({
               type="button"
               aria-label={
                 contextDisabled
-                  ? "窗口较窄，暂时无法显示附加功能"
+                  ? t("窗口较窄，暂时无法显示附加功能")
                   : showUtility
-                    ? "关闭附加功能，回到脉络面板"
-                    : "打开附加功能"
+                    ? t("关闭附加功能，回到脉络面板")
+                    : t("打开附加功能")
               }
               aria-pressed={contextDisabled ? false : showUtility}
               aria-controls="utilityPane"
               aria-disabled={contextDisabled || undefined}
               title={
                 contextDisabled
-                  ? "窗口较窄，暂时无法显示附加功能"
+                  ? t("窗口较窄，暂时无法显示附加功能")
                   : showUtility
-                    ? "关闭附加功能，回到脉络"
-                    : "附加功能：当前笔记的排版"
+                    ? t("关闭附加功能，回到脉络")
+                    : t("附加功能：当前笔记的排版")
               }
               disabled={contextDisabled}
               onClick={() => {
@@ -7903,23 +7920,23 @@ export function PaperEditor({
               type="button"
               aria-label={
                 contextDisabled
-                  ? "窗口较窄，暂时无法显示脉络面板"
+                  ? t("窗口较窄，暂时无法显示脉络面板")
                   : showUtility
-                    ? "切换到脉络面板"
+                    ? t("切换到脉络面板")
                     : showContext
-                      ? "隐藏脉络面板"
-                      : "显示脉络面板"
+                      ? t("隐藏脉络面板")
+                      : t("显示脉络面板")
               }
               aria-pressed={contextDisabled ? false : showContext && !showUtility}
               aria-disabled={contextDisabled || undefined}
               title={
                 contextDisabled
-                  ? "窗口较窄，暂时无法显示脉络面板"
+                  ? t("窗口较窄，暂时无法显示脉络面板")
                   : showUtility
-                    ? "切换到脉络面板"
+                    ? t("切换到脉络面板")
                     : showContext
-                      ? "隐藏脉络面板"
-                      : "显示脉络面板"
+                      ? t("隐藏脉络面板")
+                      : t("显示脉络面板")
               }
               disabled={contextDisabled}
               onClick={() => {
@@ -7937,10 +7954,10 @@ export function PaperEditor({
               className="icon-btn"
               id="moreBtn"
               type="button"
-              aria-label="更多笔记操作"
+              aria-label={t("更多笔记操作")}
               aria-expanded={moreOpen}
               aria-controls="moreMenu"
-              title="更多操作"
+              title={t("更多操作")}
               onClick={() => {
                 setMoreOpen((open) => !open);
                 setBlockMenuOpen(false);
@@ -7961,8 +7978,8 @@ export function PaperEditor({
               className="doc-title"
               initialHtml={escapeHtml(note.title)}
               editable={mode === "edit"}
-              placeholder="未命名笔记"
-              ariaLabel="笔记标题"
+              placeholder={t("未命名笔记")}
+              ariaLabel={t("笔记标题")}
               onInput={(_, text) => handleTitleInput(text)}
               onFocus={() => {
                 const first = note.blocks[0];
@@ -7990,7 +8007,7 @@ export function PaperEditor({
               className={`blocks${customSelection ? " is-custom-selection" : ""}`}
               id="blocks"
               ref={blocksRef}
-              aria-label="正文"
+              aria-label={t("正文")}
               onContextMenu={handleBlocksContextMenu}
               onPointerDown={beginBlocksPointerDown}
           onPointerOver={handleBlocksPointerOver}
@@ -8039,11 +8056,11 @@ export function PaperEditor({
                       <button
                         className="block-handle"
                         type="button"
-                        aria-label={`块快捷操作：${blockMeta(block).handleLabel}`}
+                        aria-label={t("块快捷操作：{label}", { label: blockMeta(block).handleLabel })}
                         aria-haspopup="menu"
                         aria-expanded={context?.blockId === block.id}
                         aria-controls={context?.blockId === block.id ? "editorContextMenu" : undefined}
-                        title="块快捷操作（拖动可排序）"
+                        title={t("块快捷操作（拖动可排序）")}
                         onPointerDown={(event) => beginHandlePointerDown(event, block.id)}
                         onClick={(event) => handleBlockHandleClick(event, block.id)}
                       >
@@ -8069,33 +8086,33 @@ export function PaperEditor({
           <div
             className={`save-state${dirty ? " is-dirty" : ""}`}
             aria-live="polite"
-            title={persistedToDisk ? "自动保存会写入本地 vault 的 Markdown 文件（经 vein-core 校验 revision 并原子写入）。" : "演示模式：自动保存只更新当前进程内的界面快照，不会写入磁盘或真实 vault。"}
+            title={persistedToDisk ? t("自动保存会写入本地 vault 的 Markdown 文件（经 vein-core 校验 revision 并原子写入）。") : t("演示模式：自动保存只更新当前进程内的界面快照，不会写入磁盘或真实 vault。")}
           >
             <span className="state-dot" aria-hidden="true" />
             <span>
               {dirty
                 ? note.title.trim()
                   ? persistedToDisk
-                    ? "正在自动保存到本地 Markdown…"
-                    : "正在自动保存到界面演示快照（未写盘）…"
+                    ? t("正在自动保存到本地 Markdown…")
+                    : t("正在自动保存到界面演示快照（未写盘）…")
                   : persistedToDisk
-                    ? "填写标题后自动保存到本地 Markdown"
-                    : "填写标题后自动保存到界面演示快照（未写盘）"
+                    ? t("填写标题后自动保存到本地 Markdown")
+                    : t("填写标题后自动保存到界面演示快照（未写盘）")
                 : persistedToDisk
-                  ? "已保存到本地 Markdown"
-                  : "已保存到本地界面演示快照（未写盘）"}
+                  ? t("已保存到本地 Markdown")
+                  : t("已保存到本地界面演示快照（未写盘）")}
             </span>
           </div>
           <div className="doc-meta">
-            <span>约 {characterCount} 字</span>
+            <span>{t("约 {count} 字", { count: characterCount })}</span>
             <span className="meta-dot" aria-hidden="true">·</span>
-            <span>约 {Math.max(1, Math.ceil(characterCount / 360))} 分钟</span>
+            <span>{t("约 {minutes} 分钟", { minutes: Math.max(1, Math.ceil(characterCount / 360)) })}</span>
           </div>
         </footer>
 
-        <div className="popover more-menu" id="moreMenu" role="menu" aria-label="更多笔记操作" hidden={!moreOpen}>
+        <div className="popover more-menu" id="moreMenu" role="menu" aria-label={t("更多笔记操作")} hidden={!moreOpen}>
           <button className="menu-item" type="button" role="menuitem" onClick={() => { setMoreOpen(false); onOpenNoteInfo?.(); }}>
-            <Icon name="ic-tabler-info-circle-outline" /><span className="menu-label">笔记信息与时效</span>
+            <Icon name="ic-tabler-info-circle-outline" /><span className="menu-label">{t("笔记信息与时效")}</span>
           </button>
           <button
             className="menu-item"
@@ -8106,7 +8123,7 @@ export function PaperEditor({
               onSaveNow();
             }}
           >
-            <Icon name="ic-tabler-file-check-outline" /><span className="menu-label">保存当前修改</span>
+            <Icon name="ic-tabler-file-check-outline" /><span className="menu-label">{t("保存当前修改")}</span>
           </button>
           <button
             className="menu-item"
@@ -8117,7 +8134,7 @@ export function PaperEditor({
               copyAllMarkdown();
             }}
           >
-            <Icon name="ic-tabler-copy-outline" /><span className="menu-label">复制 Markdown</span>
+            <Icon name="ic-tabler-copy-outline" /><span className="menu-label">{t("复制 Markdown")}</span>
           </button>
           <button
             className="menu-item"
@@ -8128,7 +8145,7 @@ export function PaperEditor({
               exportHtmlFile();
             }}
           >
-            <Icon name="ic-tabler-download-outline" /><span className="menu-label">导出为独立 HTML</span>
+            <Icon name="ic-tabler-download-outline" /><span className="menu-label">{t("导出为独立 HTML")}</span>
           </button>
           <button
             className="menu-item"
@@ -8139,7 +8156,7 @@ export function PaperEditor({
               onResetNote();
             }}
           >
-            <Icon name="ic-tabler-arrow-back-up-outline" /><span className="menu-label">还原到上次保存</span>
+            <Icon name="ic-tabler-arrow-back-up-outline" /><span className="menu-label">{t("还原到上次保存")}</span>
           </button>
           <div className="menu-separator" role="separator" />
           <button
@@ -8151,7 +8168,7 @@ export function PaperEditor({
               onOpenTrustReview?.();
             }}
           >
-            <Icon name="ic-tabler-shield-exclamation-outline" /><span className="menu-label">信任状态…</span>
+            <Icon name="ic-tabler-shield-exclamation-outline" /><span className="menu-label">{t("信任状态…")}</span>
           </button>
           <button
             className="menu-item"
@@ -8162,10 +8179,10 @@ export function PaperEditor({
               onReloadFromDisk();
             }}
           >
-            <Icon name="ic-tabler-arrow-up-outline" /><span className="menu-label">从磁盘重新加载</span>
+            <Icon name="ic-tabler-arrow-up-outline" /><span className="menu-label">{t("从磁盘重新加载")}</span>
           </button>
           <button className="menu-item" type="button" role="menuitem" onClick={() => { setMoreOpen(false); onOpenMove?.(); }}>
-            <Icon name="ic-tabler-pencil-outline" /><span className="menu-label">重命名 / 移动…</span>
+            <Icon name="ic-tabler-pencil-outline" /><span className="menu-label">{t("重命名 / 移动…")}</span>
           </button>
           <div className="menu-separator" role="separator" />
           <button
@@ -8175,16 +8192,16 @@ export function PaperEditor({
             onClick={() => {
               setMoreOpen(false);
               if (onArchiveNote) onArchiveNote();
-              else onToast("请在左侧笔记行使用归档按钮");
+              else onToast(t("请在左侧笔记行使用归档按钮"));
             }}
           >
-            <Icon name="ic-vein-archive-outline" /><span className="menu-label">归档（移出笔记树）</span>
+            <Icon name="ic-vein-archive-outline" /><span className="menu-label">{t("归档（移出笔记树）")}</span>
           </button>
           <button className="menu-item" type="button" role="menuitem" onClick={() => { setMoreOpen(false); onAdoptNote?.(); }}>
-            <Icon name="ic-tabler-file-check-outline" /><span className="menu-label">纳管（保留原文）</span>
+            <Icon name="ic-tabler-file-check-outline" /><span className="menu-label">{t("纳管（保留原文）")}</span>
           </button>
           <button className="menu-item" type="button" role="menuitem" onClick={() => { setMoreOpen(false); onTakeOverLease?.(); }}>
-            <Icon name="ic-tabler-lock-outline" /><span className="menu-label">接管 AI 租约</span>
+            <Icon name="ic-tabler-lock-outline" /><span className="menu-label">{t("接管 AI 租约")}</span>
           </button>
         </div>
       </main>
@@ -8192,27 +8209,27 @@ export function PaperEditor({
       <aside
         className={`context${showContext ? "" : " context-off"}`}
         id="context"
-        aria-label={showUtility ? "附加功能" : "笔记脉络"}
+        aria-label={showUtility ? t("附加功能") : t("笔记脉络")}
         aria-hidden={!showContext}
       >
         <div className="rail-card context-card" id="contextCard" hidden={showUtility}>
           <div className="context-head">
             <div className="context-title">
-              <span>脉络</span>
-              <span className="context-count">{headings.length} 节</span>
+              <span>{t("脉络")}</span>
+              <span className="context-count">{t("{count} 节", { count: headings.length })}</span>
             </div>
           </div>
-          <div className="context-tabs" role="tablist" aria-label="脉络内容" style={contextStyle}>
+          <div className="context-tabs" role="tablist" aria-label={t("脉络内容")} style={contextStyle}>
             <span className="segment-indicator" aria-hidden="true" />
-            <button className={`context-tab${contextTab === "outline" ? " is-active" : ""}`} type="button" role="tab" aria-selected={contextTab === "outline"} tabIndex={contextTab === "outline" ? 0 : -1} onClick={() => onContextTabChange("outline")}>大纲</button>
+            <button className={`context-tab${contextTab === "outline" ? " is-active" : ""}`} type="button" role="tab" aria-selected={contextTab === "outline"} tabIndex={contextTab === "outline" ? 0 : -1} onClick={() => onContextTabChange("outline")}>{t("大纲")}</button>
             <button className={`context-tab${contextTab === "links" ? " is-active" : ""}`} type="button" role="tab" aria-selected={contextTab === "links"} tabIndex={contextTab === "links" ? 0 : -1} onClick={() => onContextTabChange("links")}>
-              反向链接 <span className="tab-count">{backlinkSourceCount}</span>
+              {t("反向链接")} <span className="tab-count">{backlinkSourceCount}</span>
             </button>
           </div>
           <div className="context-panel" id="outlinePanel" role="tabpanel" hidden={contextTab !== "outline"}>
             <nav
               className="outline-list"
-              aria-label="本文大纲"
+              aria-label={t("本文大纲")}
               ref={outlineListRef}
               onPointerOver={handleOutlinePointerOver}
               onPointerOut={handleOutlinePointerOut}
@@ -8234,35 +8251,35 @@ export function PaperEditor({
                   >
                     <span className="outline-item-label">
                       <span className="outline-item-travel">
-                        {heading.text.trim() || "无标题小节"}
+                        {heading.text.trim() || t("无标题小节")}
                       </span>
                     </span>
                   </button>
                 ))
               ) : (
-                <p className="outline-empty">还没有小节标题。写下「## 标题」，或在正文输入 / 插入标题块，它就会出现在这里。</p>
+                <p className="outline-empty">{t("还没有小节标题。写下「## 标题」，或在正文输入 / 插入标题块，它就会出现在这里。")}</p>
               )}
             </nav>
           </div>
           <div className="context-panel links-panel" id="linksPanel" role="tabpanel" hidden={contextTab !== "links"}>
-            <p className="panel-caption">{backlinkSourceCount ? `有 ${backlinkSourceCount} 篇笔记提到了这里` : "还没有笔记提到这里"}</p>
+            <p className="panel-caption">{backlinkSourceCount ? t("有 {count} 篇笔记提到了这里", { count: backlinkSourceCount }) : t("还没有笔记提到这里")}</p>
             <div>
               {note.backlinks.map((item) => (
                 <button
                   className="backlink"
                   type="button"
-                  aria-label={`打开来源笔记：${item.source}`}
+                  aria-label={t("打开来源笔记：{source}", { source: item.source })}
                   title={
                     item.target != null
-                      ? "点击定位到来源笔记中的链接位置；Ctrl/⌘+点击在新标签页打开"
-                      : "打开来源笔记；Ctrl/⌘+点击在新标签页打开"
+                      ? t("点击定位到来源笔记中的链接位置；Ctrl/⌘+点击在新标签页打开")
+                      : t("打开来源笔记；Ctrl/⌘+点击在新标签页打开")
                   }
                   key={`${item.sourceId ?? item.source}-${item.occurrence ?? 0}-${item.type}-${item.quote}`}
                   onClick={(event) => onOpenBacklink(item, event.ctrlKey || event.metaKey)}
                 >
-                  <div className="backlink-top"><span className="backlink-source">{item.source}</span><span className="backlink-type">{item.type}</span></div>
+                  <div className="backlink-top"><span className="backlink-source">{backlinkSourceLabel(item.source)}</span><span className="backlink-type">{backlinkTypeLabel(item.type)}</span></div>
                   <p className="backlink-quote">{item.quote}</p>
-                  <p className="backlink-context">{item.context}</p>
+                  <p className="backlink-context">{backlinkContextLabel(item.context)}</p>
                 </button>
               ))}
             </div>
@@ -8373,7 +8390,7 @@ export function PaperEditor({
               className="popover link-hover-bar secret-hover-bar"
               id="secretHoverBar"
               role="toolbar"
-              aria-label="加密内容操作"
+              aria-label={t("加密内容操作")}
               ref={secretHoverBarRef}
               style={{ left: secretHover.left, top: secretHover.top }}
               onPointerDown={(event) => event.preventDefault()}
@@ -8384,8 +8401,8 @@ export function PaperEditor({
                 className="link-hover-btn"
                 id="secretHoverEdit"
                 type="button"
-                aria-label="编辑加密内容"
-                title="编辑加密内容"
+                aria-label={t("编辑加密内容")}
+                title={t("编辑加密内容")}
                 onClick={() => openEditSecretForm(secretHover.anchor)}
               >
                 <Icon name="ic-tabler-pencil-outline" />
@@ -8394,8 +8411,8 @@ export function PaperEditor({
                 className="link-hover-btn"
                 id="secretHoverRemove"
                 type="button"
-                aria-label="移除加密"
-                title="移除加密（解除加密并保留显示文本）"
+                aria-label={t("移除加密")}
+                title={t("移除加密（解除加密并保留显示文本）")}
                 onClick={() => removeSecretField(secretHover.anchor)}
               >
                 <Icon name="ic-tabler-link-off-outline" />
@@ -8432,7 +8449,7 @@ export function PaperEditor({
               className="popover link-hover-bar"
               id="linkHoverBar"
               role="toolbar"
-              aria-label="链接操作"
+              aria-label={t("链接操作")}
               ref={linkHoverBarRef}
               style={{ left: linkHover.left, top: linkHover.top }}
               onPointerDown={(event) => event.preventDefault()}
@@ -8443,8 +8460,8 @@ export function PaperEditor({
                 className="link-hover-btn"
                 id="linkHoverOpen"
                 type="button"
-                aria-label="打开笔记"
-                title="打开笔记"
+                aria-label={t("打开笔记")}
+                title={t("打开笔记")}
                 onClick={(event) => openExistingWikilink(linkHover.anchor, event.ctrlKey || event.metaKey)}
               >
                 <Icon name="ic-tabler-external-link-outline" />
@@ -8453,8 +8470,8 @@ export function PaperEditor({
                 className="link-hover-btn"
                 id="linkHoverEdit"
                 type="button"
-                aria-label="编辑链接"
-                title="编辑链接"
+                aria-label={t("编辑链接")}
+                title={t("编辑链接")}
                 onClick={() => openEditLinkForm(linkHover.anchor)}
               >
                 <Icon name="ic-tabler-pencil-outline" />
@@ -8463,8 +8480,8 @@ export function PaperEditor({
                 className="link-hover-btn"
                 id="linkHoverCopy"
                 type="button"
-                aria-label="复制链接"
-                title="复制链接"
+                aria-label={t("复制链接")}
+                title={t("复制链接")}
                 onClick={() => copyExistingWikilinkMarkdown(linkHover.anchor)}
               >
                 <Icon name="ic-tabler-copy-outline" />
@@ -8473,8 +8490,8 @@ export function PaperEditor({
                 className="link-hover-btn"
                 id="linkHoverRemove"
                 type="button"
-                aria-label="移除链接"
-                title="移除链接"
+                aria-label={t("移除链接")}
+                title={t("移除链接")}
                 onClick={() => removeExistingWikilink(linkHover.anchor)}
               >
                 <Icon name="ic-tabler-link-off-outline" />
@@ -8491,7 +8508,7 @@ export function PaperEditor({
           position={linkInsert.position}
           notes={Object.values(allNotes)}
           currentNoteId={note.id}
-          initialLabel={linkInsert.selectedText || "链接"}
+          initialLabel={linkInsert.selectedText || t("链接")}
           initialTargetValue=""
           initialTargetTitle=""
           initialFocus={linkInsert.selectedText ? "label" : "target"}

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  backlinkContextLabel,
+  backlinkSourceLabel,
+  backlinkTypeLabel,
   deriveBacklinks,
   extractWikilinks,
   findHeadingForAnchor,
@@ -12,6 +15,7 @@ import {
   parseWikilinkTarget,
   resolveWikilinkTarget,
 } from "./backlinks.ts";
+import { setLocale } from "../i18n/core.ts";
 import type { Block } from "../data/workspace.ts";
 
 function wiki(target: string, label = target): string {
@@ -274,4 +278,27 @@ test("link identity comparison notices path or alias changes only", () => {
   assert.equal(linkIdentityChanged(base, { ...base, path: "notes/two.md" }), true);
   assert.equal(linkIdentityChanged(base, { ...base, aliases: ["另一个"] }), true);
   assert.equal(linkIdentityChanged({ id: "n", title: "标题" }, { id: "n", title: "标题" }), false);
+});
+
+test("backlink render labels localize the empty source fallback and distinguish reference types", () => {
+  try {
+    setLocale("zh-CN");
+    assert.equal(backlinkSourceLabel(""), "未命名笔记");
+    assert.equal(backlinkTypeLabel("引用"), "引用");
+    assert.equal(backlinkContextLabel("提到了这篇笔记"), "提到了这篇笔记");
+    setLocale("en");
+    const source = note("s", "", [{ type: "p", id: "p", html: wiki("目标") }]);
+    const target = note("t", "目标", []);
+    const derived = deriveBacklinks([source, target]);
+    assert.equal(derived.t[0].source, "", "derivation keeps an empty title language-neutral");
+    assert.equal(backlinkSourceLabel(derived.t[0].source), "Untitled note");
+    assert.equal(backlinkSourceLabel("未命名笔记"), "未命名笔记", "a real note with that title is not rewritten");
+    assert.equal(backlinkTypeLabel("引用"), "Reference");
+    assert.equal(backlinkTypeLabel("块引用"), "Block reference");
+    assert.equal(backlinkTypeLabel("标题引用"), "Heading reference");
+    assert.equal(backlinkContextLabel(derived.t[0].context), "Mentioned in this note");
+    assert.equal(backlinkContextLabel("来自「方法」"), "From “方法”");
+  } finally {
+    setLocale("zh-CN");
+  }
 });

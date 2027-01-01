@@ -1,5 +1,6 @@
 import { Icon } from "./Icon";
-import { folderLabel, type Folder, type Note } from "../data/workspace";
+import type { Folder, Note } from "../data/workspace";
+import { folderDisplayName } from "../lib/folders";
 import {
   useEffect,
   useRef,
@@ -14,6 +15,7 @@ import {
   usePopupPlacement,
   type PopupPosition,
 } from "./usePopupPlacement";
+import { t } from "../i18n";
 
 // DSH MarqueeText constants from the design prototype: ignore overflow that
 // hides almost nothing, travel at a readable 30px/s, then hold at the far edge.
@@ -213,12 +215,12 @@ export function Library({
     return placePopup(rectAnchor(trigger.getBoundingClientRect()), width, height, { align: "end" });
   };
   const copyNoteName = async (note: Note) => {
-    const title = (note.title.trim() || "未命名笔记");
+    const title = (note.title.trim() || t("未命名笔记"));
     try {
       await navigator.clipboard.writeText(title);
-      onToast?.(`已复制笔记名称《${title}》`);
+      onToast?.(t("已复制笔记名称《{title}》", { title }));
     } catch {
-      onToast?.("复制失败，请检查系统剪贴板权限");
+      onToast?.(t("复制失败，请检查系统剪贴板权限"));
     }
   };
   const visibleNotes = Object.values(notes).filter(
@@ -241,7 +243,7 @@ export function Library({
       const next = loadedBatches + 1;
       setLoadedBatches(next);
       setBatchLoading(false);
-      setPagingLiveText(next > highestBatch ? "已加载全部可用笔记。" : "已加载更多笔记。");
+      setPagingLiveText(next > highestBatch ? t("已加载全部可用笔记。") : t("已加载更多笔记。"));
     }, 380);
   };
   const revealedFolders = folders.filter((folder) => !largeLibrary || (folder.batch ?? 0) < loadedBatches);
@@ -296,7 +298,7 @@ export function Library({
     let touchTimer: number | null = null;
     let autoScrollFrame = 0;
     let captured = false;
-    const title = note.title.trim() || "未命名笔记";
+    const title = note.title.trim() || t("未命名笔记");
     const sourceFolderId = note.folder;
 
     function updateGhost(x: number, y: number) {
@@ -536,7 +538,7 @@ export function Library({
   };
 
   return (
-    <aside className="library" id="library" aria-label="书库">
+    <aside className="library" id="library" aria-label={t("书库")}>
       <div className="library-scroll-region">
         <div
           className="library-main"
@@ -547,40 +549,40 @@ export function Library({
             if (el.scrollHeight - el.scrollTop - el.clientHeight < 52) loadNextBatch();
           }}
         >
-          <nav className="primary-nav" aria-label="主导航">
+          <nav className="primary-nav" aria-label={t("主导航")}>
             <button
               className="page-action is-primary sidebar-new-note-btn"
               id="newNoteBtn"
               type="button"
-              title="新建笔记"
+              title={t("新建笔记")}
               onClick={onCreateNewNote}
             >
               <Icon name="ic-tabler-plus-outline" />
-              <span>新建笔记</span>
+              <span>{t("新建笔记")}</span>
             </button>
             <button
               className={`nav-item${activeView === "graph" ? " is-active" : ""}`}
               type="button"
               data-view="graph"
-              title="图谱"
+              title={t("图谱")}
               aria-current={activeView === "graph" ? "page" : undefined}
               onClick={onOpenGraph}
             >
               <Icon name="ic-tabler-share-outline" />
-              <span className="nav-label">图谱</span>
+              <span className="nav-label">{t("图谱")}</span>
             </button>
           </nav>
 
           <div className="workspace-header">
-            <span className="workspace-title">笔记库</span>
+            <span className="workspace-title">{t("笔记库")}</span>
             <div className="workspace-tools">
               <button
                 className="workspace-tool-btn"
                 type="button"
-                aria-label="搜索笔记"
+                aria-label={t("搜索笔记")}
                 aria-haspopup="dialog"
                 aria-expanded={false}
-                title="搜索笔记 (Ctrl + K)"
+                title={t("搜索笔记 (Ctrl + K)")}
                 onClick={onOpenSearch}
               >
                 <Icon name="ic-tabler-search-outline" />
@@ -588,9 +590,9 @@ export function Library({
               <button
                 className="workspace-tool-btn"
                 type="button"
-                aria-label="归档笔记"
+                aria-label={t("归档笔记")}
                 aria-haspopup="dialog"
-                title="归档笔记"
+                title={t("归档笔记")}
                 onClick={onOpenArchive}
               >
                 <Icon name="ic-vein-archive-outline" />
@@ -599,11 +601,11 @@ export function Library({
                 id="workspaceFilterBtn"
                 className={`workspace-tool-btn${filterOpen ? " is-active" : ""}`}
                 type="button"
-                aria-label="筛选笔记"
+                aria-label={t("筛选笔记")}
                 aria-haspopup="menu"
                 aria-expanded={filterOpen}
                 aria-controls="workspaceFilterPop"
-                title="视图选项"
+                title={t("视图选项")}
                 onClick={onToggleFilter}
               >
                 <Icon name="ic-tabler-adjustments-horizontal-outline" />
@@ -612,11 +614,11 @@ export function Library({
                 id="workspaceNewFolderBtn"
                 className="workspace-tool-btn"
                 type="button"
-                aria-label="新建文件夹"
+                aria-label={t("新建文件夹")}
                 aria-haspopup="dialog"
                 aria-controls="newFolderModal"
                 aria-expanded={newFolderOpen}
-                title="新建文件夹"
+                title={t("新建文件夹")}
                 onClick={onOpenNewFolder}
               >
                 <Icon name="ic-tabler-folder-plus" />
@@ -628,7 +630,7 @@ export function Library({
             className={`note-tree${drag ? " is-note-dragging" : ""}`}
             id="noteTree"
             role="tree"
-            aria-label="笔记树"
+            aria-label={t("笔记树")}
           >
             {revealedFolders.map((folder) => {
               const children = visibleNotes.filter((note) => note.folder === folder.id);
@@ -638,6 +640,7 @@ export function Library({
               const shownChildren = children.slice(0, visibleLimit);
               const hiddenCount = children.length - shownChildren.length;
               const dropTarget = drag?.targetFolderId === folder.id;
+              const folderName = folderDisplayName(folder);
               return (
                 <div
                   className={`tree-group${open ? " is-open" : ""}${dropTarget ? " is-drop-target" : ""}`}
@@ -665,17 +668,17 @@ export function Library({
                         <path d="M8 5.5 18 12 8 18.5Z" fill="currentColor" />
                       </svg>
                     </span>
-                    <span className="tree-label">{folder.label || folderLabel(folder.id)}</span>
+                    <span className="tree-label">{folderName}</span>
                     {dropTarget ? (
-                      <span className="folder-drop-hint" aria-hidden="true">松开移至此处</span>
+                      <span className="folder-drop-hint" aria-hidden="true">{t("松开移至此处")}</span>
                     ) : (
                       <>
                         <button
                           className="folder-action-btn"
                           data-size="small"
                           type="button"
-                          aria-label={`文件夹操作：${folder.label}`}
-                          title="文件夹操作"
+                          aria-label={t("文件夹操作：{folder}", { folder: folderName })}
+                          title={t("文件夹操作")}
                           aria-expanded={folderMenu?.folderId === folder.id}
                           onClick={(event) => {
                             event.stopPropagation();
@@ -691,8 +694,8 @@ export function Library({
                           className="folder-new-btn"
                           data-size="small"
                           type="button"
-                          aria-label={`在“${folder.label}”中新建笔记`}
-                          title="新建笔记"
+                          aria-label={t("在“{folder}”中新建笔记", { folder: folderName })}
+                          title={t("新建笔记")}
                           onClick={(event) => {
                             event.stopPropagation();
                             onNewNote(folder.id);
@@ -711,13 +714,14 @@ export function Library({
                   >
                     {children.length === 0 ? (
                       <div className="tree-empty" data-folder-empty={folder.id}>
-                        <span className="tree-empty-text">空文件夹 · 把笔记拖到这里，或点 + 新建笔记</span>
+                        <span className="tree-empty-text">{t("空文件夹 · 把笔记拖到这里，或点 + 新建笔记")}</span>
                       </div>
                     ) : null}
                     {shownChildren.map((note) => {
                       const current = activeNoteId === note.id && activeView === "editor";
                       const draggingSource =
                         drag?.noteId === note.id && drag.sourceFolderId === note.folder;
+                      const noteDisplayTitle = note.title || t("未命名笔记");
                       return (
                         <div
                           className={`tree-row note-row${current ? " is-current" : ""}${noteMenu?.noteId === note.id ? " has-open-menu" : ""}${draggingSource ? " is-drag-source" : ""}`}
@@ -725,7 +729,7 @@ export function Library({
                           tabIndex={0}
                           data-note={note.id}
                           aria-current={current ? "true" : undefined}
-                          title={note.title || "未命名笔记"}
+                          title={noteDisplayTitle}
                           key={note.id}
                           ref={(node) => {
                             if (node) noteRowRefs.current.set(note.id, node);
@@ -778,19 +782,19 @@ export function Library({
                           }}
                         >
                           {note.reviewRequired ? (
-                            <span className="note-review-mark" role="img" aria-label="需要评审" title="需要评审">
+                            <span className="note-review-mark" role="img" aria-label={t("需要评审")} title={t("需要评审")}>
                               <Icon name="ic-vein-review-mark" />
                             </span>
                           ) : null}
                           <span className="note-title">
-                            <span className="note-title-travel">{note.title || "未命名笔记"}</span>
+                            <span className="note-title-travel">{noteDisplayTitle}</span>
                           </span>
                           <span className="note-row-actions">
                             <button
                               className="note-quick-btn note-quick-more"
                               type="button"
-                              aria-label={`更多操作：${note.title || "未命名笔记"}`}
-                              title="更多操作"
+                              aria-label={t("更多操作：{title}", { title: noteDisplayTitle })}
+                              title={t("更多操作")}
                               aria-expanded={noteMenu?.noteId === note.id}
                               onClick={(event) => {
                                 event.stopPropagation();
@@ -805,9 +809,9 @@ export function Library({
                             <button
                               className="note-quick-btn note-quick-archive"
                               type="button"
-                              aria-label={`归档：${note.title || "未命名笔记"}`}
+                              aria-label={t("归档：{title}", { title: noteDisplayTitle })}
                               aria-pressed={false}
-                              title="归档"
+                              title={t("归档")}
                               onClick={(event) => {
                                 event.stopPropagation();
                                 onArchiveNote(note.id);
@@ -824,11 +828,11 @@ export function Library({
                         className="tree-show-more"
                         type="button"
                         aria-expanded="false"
-                        aria-label={`显示更多「${folder.label || folderLabel(folder.id)}」笔记，还有 ${hiddenCount} 篇`}
+                        aria-label={t("显示更多「{folder}」笔记，还有 {count} 篇", { folder: folderName, count: hiddenCount })}
                         data-folder-more={folder.id}
                         onClick={() => expandFolder(folder.id, children.length, visibleLimit)}
                       >
-                        <span>展开其余 {hiddenCount} 篇笔记</span>
+                        <span>{t("展开其余 {count} 篇笔记", { count: hiddenCount })}</span>
                       </button>
                     ) : null}
                   </div>
@@ -848,12 +852,12 @@ export function Library({
                 {batchLoading ? (
                   <>
                     <span className="tree-load-spinner" aria-hidden="true" />
-                    <span>正在加载更多笔记…</span>
+                    <span>{t("正在加载更多笔记…")}</span>
                   </>
                 ) : (
                   <>
                     <Icon name="ic-tabler-chevron-down-outline" />
-                    <span>上滑加载更多笔记</span>
+                    <span>{t("上滑加载更多笔记")}</span>
                   </>
                 )}
               </button>
@@ -863,8 +867,8 @@ export function Library({
                 <span className="tree-filter-empty-icon" aria-hidden="true">
                   <Icon name="ic-tabler-shield-check-outline" />
                 </span>
-                <strong>当前分类没有笔记</strong>
-                <span>切换其它评审分类，或选择全部笔记。</span>
+                <strong>{t("当前分类没有笔记")}</strong>
+                <span>{t("切换其它评审分类，或选择全部笔记。")}</span>
               </div>
             ) : null}
           </div>
@@ -880,15 +884,15 @@ export function Library({
           aria-expanded={aiOpen}
           aria-haspopup="dialog"
           aria-controls="aiAccessModal"
-          title="查看 AI 访问权限"
+          title={t("查看 AI 访问权限")}
           onClick={onToggleAi}
         >
           <span className="ai-glyph" aria-hidden="true">
             <Icon name="ic-vein-spark" size={16} />
           </span>
           <span className="ai-copy">
-            <span className="ai-title">AI 可读</span>
-            <span className="ai-sub">只读 · 本机 MCP</span>
+            <span className="ai-title">{t("AI 可读")}</span>
+            <span className="ai-sub">{t("只读 · 本机 MCP")}</span>
           </span>
           <Icon name="ic-tabler-chevron-right-outline" className="icon ai-chevron" />
         </button>
@@ -899,14 +903,14 @@ export function Library({
         className="popover note-row-menu"
         id="noteRowMenu"
         role="menu"
-        aria-label={noteMenu ? `${notes[noteMenu.noteId]?.title || "未命名笔记"} · 笔记操作` : "笔记操作"}
+        aria-label={noteMenu ? t("{title} · 笔记操作", { title: notes[noteMenu.noteId]?.title || t("未命名笔记") }) : t("笔记操作")}
         hidden={!noteMenu}
         ref={noteMenuPlacement.ref}
         style={noteMenuPlacement.style}
       >
         <button className="menu-item" type="button" role="menuitem" disabled={!noteMenu || !notes[noteMenu.noteId]} onClick={() => { const id = noteMenu?.noteId; setNoteMenu(null); if (id) onArchiveNote(id); }}>
           <Icon name="ic-vein-archive-outline" />
-          <span className="menu-label">归档笔记</span>
+          <span className="menu-label">{t("归档笔记")}</span>
         </button>
         <button
           className="menu-item"
@@ -920,7 +924,7 @@ export function Library({
           }}
         >
           <Icon name="ic-tabler-pencil-outline" />
-          <span className="menu-label">重命名 / 移动…</span>
+          <span className="menu-label">{t("重命名 / 移动…")}</span>
         </button>
         <div className="menu-separator" role="separator" />
         <button
@@ -935,7 +939,7 @@ export function Library({
           }}
         >
           <Icon name="ic-tabler-copy-outline" />
-          <span className="menu-label">复制笔记名称</span>
+          <span className="menu-label">{t("复制笔记名称")}</span>
         </button>
         <button
           className="menu-item"
@@ -949,7 +953,7 @@ export function Library({
           }}
         >
           <Icon name="ic-tabler-external-link-outline" />
-          <span className="menu-label">在应用中打开</span>
+          <span className="menu-label">{t("在应用中打开")}</span>
         </button>
       </section>
 
@@ -957,7 +961,7 @@ export function Library({
         className="popover folder-action-menu"
         id="folderActionMenu"
         role="menu"
-        aria-label="文件夹操作"
+        aria-label={t("文件夹操作")}
         hidden={!folderMenu}
         ref={folderMenuPlacement.ref}
         style={folderMenuPlacement.style}
@@ -973,7 +977,7 @@ export function Library({
           }}
         >
           <Icon name="ic-tabler-file-plus-outline" />
-          <span className="menu-label">新建笔记</span>
+          <span className="menu-label">{t("新建笔记")}</span>
         </button>
         <div className="menu-separator" role="separator" />
         <button
@@ -988,7 +992,7 @@ export function Library({
           }}
         >
           <Icon name="ic-tabler-trash-outline" />
-          <span className="menu-label">删除文件夹</span>
+          <span className="menu-label">{t("删除文件夹")}</span>
         </button>
       </section>
     </aside>

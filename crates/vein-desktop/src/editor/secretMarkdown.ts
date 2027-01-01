@@ -3,9 +3,11 @@
  *
  * Storage format: `[display](vein-secret:<base64url(compact JSON)>)`, where
  * display text escapes `\\` and `\]`, and the JSON carries only
- * `{v,id,alg,nonce,ciphertext}`. This module deliberately has no runtime
- * imports and touches no globals, so `node --test` can load it directly.
+ * `{v,id,alg,nonce,ciphertext}`. Its only runtime import is the dependency-free
+ * i18n core and it touches no globals, so `node --test` can load it directly.
  */
+
+import { t } from "../i18n/core.ts";
 
 export interface SecretTokenPayload {
   v: number;
@@ -116,7 +118,7 @@ function normalizeSecretBlock(value: unknown): SecretTokenPayload | null {
 /** Serialize a ciphertext reference into the fixed compact JSON payload. */
 export function encodeSecretPayload(block: SecretTokenPayload): string {
   const normalized = normalizeSecretBlock(block);
-  if (!normalized) throw new Error("无效的密文引用");
+  if (!normalized) throw new Error(t("无效的密文引用"));
   const json = JSON.stringify({
     v: normalized.v,
     id: normalized.id,
@@ -496,7 +498,7 @@ export function maskInlineSecretSyntax(text: string): string {
   }
   return output
     .replace(/\]\(vein-secret:[^\s)]*\)?/g, "]")
-    .replace(/vein-secret:[A-Za-z0-9_-]+/g, "加密内容");
+    .replace(/vein-secret:[A-Za-z0-9_-]+/g, t("加密内容"));
 }
 
 /** Text shown by desktop HTML export in place of a legacy secret fence. */
@@ -519,7 +521,7 @@ function escapeExportHtml(value: string): string {
 export function renderExportCodeBlock(language: string | null | undefined, text: string): string {
   const normalized = String(language ?? "").trim().toLowerCase() || "text";
   if (normalized === "vein-secret") {
-    return `<p class="secret-placeholder">${escapeExportHtml(SECRET_EXPORT_PLACEHOLDER)}</p>`;
+    return `<p class="secret-placeholder">${escapeExportHtml(t(SECRET_EXPORT_PLACEHOLDER))}</p>`;
   }
   // Even a regular code block may contain an example inline token; mask any
   // ciphertext reference while keeping ordinary code text intact.
@@ -559,5 +561,5 @@ export function secretErrorMessage(error: unknown): string {
     const message = (error as { message?: unknown }).message;
     if (typeof message === "string" && message.trim()) return message.trim();
   }
-  return "操作失败，请稍后重试";
+  return t("操作失败，请稍后重试");
 }

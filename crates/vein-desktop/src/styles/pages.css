@@ -3124,6 +3124,10 @@
   width: 190px;
 }
 
+.settings-language-control {
+  width: 196px;
+}
+
 .settings-typography-control .segmented-btn {
   padding: 0 var(--control-padding-x);
 }

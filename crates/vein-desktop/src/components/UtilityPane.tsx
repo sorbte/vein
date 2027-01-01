@@ -9,6 +9,7 @@ import {
   type NoteStyleField,
   type NoteStylePatch,
 } from "../lib/noteStyle";
+import { t } from "../i18n";
 
 interface UtilityPaneProps {
   noteStyle: NoteStyle;
@@ -51,19 +52,21 @@ export function UtilityPane({
       });
     });
   };
-  const followGlobalButton = (field: NoteStyleField, label: string) =>
-    canReset(field) ? (
+  const followGlobalButton = (field: NoteStyleField, label: string) => {
+    const labelText = t(label);
+    return canReset(field) ? (
       <button
         className="utility-follow-btn"
         type="button"
         data-follow-global={field}
-        aria-label={`${label}：清除单篇设置，跟随全局`}
-        title={`清除${label}的单篇设置，重新跟随全局`}
+        aria-label={t("{label}：清除单篇设置，跟随全局", { label: labelText })}
+        title={t("清除{label}的单篇设置，重新跟随全局", { label: labelText })}
         onClick={() => resetField(field)}
       >
-        跟随全局
+        {t("跟随全局")}
       </button>
     ) : null;
+  };
 
   const moveChoice = (
     event: KeyboardEvent<HTMLButtonElement>,
@@ -105,23 +108,23 @@ export function UtilityPane({
       <header className="utility-head">
         <div className="utility-heading">
           <Icon name="ic-vein-sliders" />
-          <h2 className="utility-title">附加功能</h2>
+          <h2 className="utility-title">{t("附加功能")}</h2>
         </div>
       </header>
 
       <div className="utility-body">
-        <section className="utility-panel" id="utilityStyle" aria-label="样式设置">
+        <section className="utility-panel" id="utilityStyle" aria-label={t("样式设置")}>
           <div className="utility-scope">
             <div className="utility-section-top">
-              <h3 className="utility-section-title">文档样式</h3>
-              <span className="utility-badge">仅当前笔记</span>
+              <h3 className="utility-section-title">{t("文档样式")}</h3>
+              <span className="utility-badge">{t("仅当前笔记")}</span>
             </div>
-            <p className="utility-helper">调整只影响这篇笔记的显示，不改动正文。</p>
+            <p className="utility-helper">{t("调整只影响这篇笔记的显示，不改动正文。")}</p>
           </div>
 
           <div className="utility-field">
             <div className="utility-field-head">
-              <span className="utility-label" id="utilityWidthLabel">页面宽度</span>
+              <span className="utility-label" id="utilityWidthLabel">{t("页面宽度")}</span>
               {followGlobalButton("pageWidth", "页面宽度")}
             </div>
             <div className="utility-width-options" role="radiogroup" aria-labelledby="utilityWidthLabel">
@@ -138,8 +141,8 @@ export function UtilityPane({
                     tabIndex={selected ? 0 : -1}
                     title={
                       mode === "standard"
-                        ? "标宽：适合长文阅读的行宽"
-                        : "超宽：自适应铺满可用纸面宽度"
+                        ? t("标宽：适合长文阅读的行宽")
+                        : t("超宽：自适应铺满可用纸面宽度")
                     }
                     key={mode}
                     onClick={() => onChange({ pageWidth: mode })}
@@ -154,7 +157,7 @@ export function UtilityPane({
                       <span />
                       <span />
                     </span>
-                    <span className="utility-width-name">{mode === "standard" ? "标宽" : "超宽"}</span>
+                    <span className="utility-width-name">{mode === "standard" ? t("标宽") : t("超宽")}</span>
                     <span className="utility-width-mark" aria-hidden="true">
                       <Icon name="ic-tabler-check-outline" />
                     </span>
@@ -166,7 +169,7 @@ export function UtilityPane({
 
           <div className="utility-field">
             <div className="utility-field-head">
-              <label className="utility-label" htmlFor="utilityFontSize">正文大小</label>
+              <label className="utility-label" htmlFor="utilityFontSize">{t("正文大小")}</label>
               {followGlobalButton("bodySize", "正文大小")}
             </div>
             <div className="utility-size-box">
@@ -179,8 +182,8 @@ export function UtilityPane({
                   max={NOTE_BODY_SIZE_MAX}
                   step="1"
                   value={noteStyle.bodySize}
-                  aria-label="正文字号"
-                  aria-valuetext={`${noteStyle.bodySize} 像素`}
+                  aria-label={t("正文字号")}
+                  aria-valuetext={t("{size} 像素", { size: noteStyle.bodySize })}
                   onChange={(event) => onChange({ bodySize: Number(event.currentTarget.value) })}
                 />
                 <div className="utility-range-ticks" aria-hidden="true">
@@ -195,7 +198,7 @@ export function UtilityPane({
 
           <div className="utility-field">
             <div className="utility-field-head">
-              <span className="utility-label" id="utilitySpacingLabel">段间距</span>
+              <span className="utility-label" id="utilitySpacingLabel">{t("段间距")}</span>
               {followGlobalButton("paragraphSpacing", "段间距")}
             </div>
             <div
@@ -228,25 +231,26 @@ export function UtilityPane({
                       )
                     }
                   >
-                    {spacing === "normal" ? "常规" : "宽松"}
+                    {spacing === "normal" ? t("常规") : t("宽松")}
                   </button>
                 );
               })}
             </div>
-            <p className="utility-hint">宽松会在段落、列表与引用之间多留 8&nbsp;px。</p>
+            <p className="utility-hint">{t("宽松会在段落、列表与引用之间多留 8")}&nbsp;{t("px。")}</p>
           </div>
 
           <div className="utility-field utility-autospace-row">
             <div className="utility-switch-copy">
               <div className="utility-field-head">
-                <span className="utility-label" id="utilityAutospaceLabel">中英文自动间距</span>
+                <span className="utility-label" id="utilityAutospaceLabel">{t("中英文自动间距")}</span>
                 {followGlobalButton("autospace", "中英文自动间距")}
               </div>
               <p className="utility-hint" id="utilityAutospaceHint">
-                在中文与英文、数字之间留出细小空隙，不改动原文。例：
+                {t("在中文与英文、数字之间留出细小空隙，不改动原文。例：")}
                 <span
                   className={`utility-autospace-sample${noteStyle.autospace ? " is-on" : ""}`}
                   id="utilityAutospaceSample"
+                  lang="zh-CN"
                 >
                   在Vein写10分钟
                 </span>

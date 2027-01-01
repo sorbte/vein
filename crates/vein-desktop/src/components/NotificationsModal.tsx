@@ -1,4 +1,5 @@
 import { Icon } from "./Icon";
+import { t } from "../i18n";
 import type { NotificationItem } from "../data/workspace";
 
 interface NotificationsModalProps {
@@ -48,9 +49,9 @@ export function NotificationsModal({
         onMouseDown={(event) => event.stopPropagation()}
       >
         <header className="app-modal-head">
-          <h1 className="notifications-modal-title" id="notificationsModalTitle">通知</h1>
+          <h1 className="notifications-modal-title" id="notificationsModalTitle">{t("通知")}</h1>
           <div className="app-modal-head-actions">
-            <button className="modal-close-btn" type="button" aria-label="关闭通知中心" title="关闭 (Esc)" onClick={onClose}>
+            <button className="modal-close-btn" type="button" aria-label={t("关闭通知中心")} title={t("关闭 (Esc)")} onClick={onClose}>
               <Icon name="ic-tabler-x-outline" />
             </button>
           </div>
@@ -60,30 +61,30 @@ export function NotificationsModal({
             <div
               className="segmented notice-filter"
               role="tablist"
-              aria-label="通知筛选"
+              aria-label={t("通知筛选")}
               style={{ "--segment-count": 2, "--segment-index": filter === "all" ? 0 : 1 } as React.CSSProperties}
             >
               <span className="segment-indicator" aria-hidden="true" />
               <button className={`segmented-btn${filter === "all" ? " is-active" : ""}`} type="button" role="tab" aria-selected={filter === "all"} tabIndex={filter === "all" ? 0 : -1} onClick={() => onFilterChange("all")}>
-                全部 <span className="segmented-count" id="noticeAllCount">{items.length}</span>
+                {t("全部")} <span className="segmented-count" id="noticeAllCount">{items.length}</span>
               </button>
               <button className={`segmented-btn${filter === "unread" ? " is-active" : ""}`} type="button" role="tab" aria-selected={filter === "unread"} tabIndex={filter === "unread" ? 0 : -1} onClick={() => onFilterChange("unread")}>
-                未读 <span className="segmented-count" id="noticeUnreadCount">{unread}</span>
+                {t("未读")} <span className="segmented-count" id="noticeUnreadCount">{unread}</span>
               </button>
             </div>
             <div className="notice-toolbar-actions">
               <button id="notificationsDeleteAllBtn" className="page-action is-danger" type="button" disabled={allCleared} onClick={onDeleteAll}>
-                全部删除
+                {t("全部删除")}
               </button>
               <button id="notificationsReadAllBtn" className="page-action" type="button" disabled={unread === 0} onClick={onReadAll}>
-                全部已读
+                {t("全部已读")}
               </button>
             </div>
           </div>
           {visible.length ? (
             <div className="notice-list" aria-live="polite">
               {groups.map((group) => (
-                <section className="notice-group" aria-label={`${group.name}的通知`} key={group.name}>
+                <section className="notice-group" aria-label={t("{group}的通知", { group: group.name })} key={group.name}>
                   <span className="notice-group-label">{group.name}</span>
                   {group.items.map((item) => (
                     <article className={`notice-item${item.unread ? " is-unread" : ""}`} key={item.id} data-notice-id={item.id}>
@@ -92,7 +93,7 @@ export function NotificationsModal({
                         <div className="notice-meta">
                           <span className="notice-kind">{item.kind}</span>
                           <span>{item.time}</span>
-                          {item.unread ? <span>· 未读</span> : null}
+                          {item.unread ? <span>{t("· 未读")}</span> : null}
                         </div>
                         <h2>{item.title}</h2>
                         <p>{item.body}</p>
@@ -109,10 +110,10 @@ export function NotificationsModal({
           ) : (
             <div className="notice-empty">
               <Icon name={allCleared ? "ic-tabler-bell-outline" : "ic-tabler-circle-check-outline"} />
-              <h2>{allCleared ? "还没有通知" : "没有未读通知了"}</h2>
-              <p>巡检与复核提醒会出现在这里。</p>
+              <h2>{allCleared ? t("还没有通知") : t("没有未读通知了")}</h2>
+              <p>{t("巡检与复核提醒会出现在这里。")}</p>
               {allCleared ? null : (
-                <button className="page-action" type="button" onClick={() => onFilterChange("all")}>查看全部</button>
+                <button className="page-action" type="button" onClick={() => onFilterChange("all")}>{t("查看全部")}</button>
               )}
             </div>
           )}

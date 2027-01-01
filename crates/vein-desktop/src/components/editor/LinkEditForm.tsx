@@ -17,6 +17,7 @@ import {
   type LinkTargetNote,
 } from "../../lib/linkEditing";
 import { RemoteSearchMenu, RemoteSearchTrigger, SEARCH_DELAY_MS } from "./RemoteSearch";
+import { useI18n } from "../../i18n";
 
 export interface LinkEditFormDraft {
   label: string;
@@ -74,6 +75,7 @@ export function LinkEditForm({
   validateDraft,
 }: LinkEditFormProps) {
   const isInsert = variant === "insert";
+  const { t } = useI18n();
   const ids = isInsert
     ? {
         form: "insertLinkPopover",
@@ -85,9 +87,9 @@ export function LinkEditForm({
         optionPrefix: "insertLinkOption",
         error: "insertLinkError",
         save: "insertLinkConfirm",
-        dialogLabel: "插入链接",
-        targetLabel: "链接到笔记",
-        emptyHint: "仍可按当前文字插入链接",
+        dialogLabel: t("插入链接"),
+        targetLabel: t("链接到笔记"),
+        emptyHint: t("仍可按当前文字插入链接"),
       }
     : {
         form: "editLinkPopover",
@@ -99,9 +101,9 @@ export function LinkEditForm({
         optionPrefix: "editLinkOption",
         error: "editLinkError",
         save: "editLinkSave",
-        dialogLabel: "编辑链接",
-        targetLabel: "链接到笔记",
-        emptyHint: "仍可按当前文字保存链接",
+        dialogLabel: t("编辑链接"),
+        targetLabel: t("链接到笔记"),
+        emptyHint: t("仍可按当前文字保存链接"),
       };
   const { ref: formRef, style: formStyle } = usePopupPlacement<HTMLDivElement>(position);
   const labelRef = useRef<HTMLInputElement>(null);
@@ -246,13 +248,13 @@ export function LinkEditForm({
     // auto-follows a title-like label; insertion always keeps the label user-owned.
     const nextLabel = (!isInsert && labelAuto && highlighted ? highlighted.title : label).trim();
     if (!nextLabel) {
-      setError({ message: "显示文字不能为空", field: "label" });
+      setError({ message: t("显示文字不能为空"), field: "label" });
       labelRef.current?.focus({ preventScroll: true });
       return;
     }
     const nextTarget = highlighted ? highlighted.title : targetValue.trim();
     if ((isInsert || targetDirty || highlighted) && !nextTarget) {
-      setError({ message: "请选择或输入要链接到的笔记", field: "target" });
+      setError({ message: t("请选择或输入要链接到的笔记"), field: "target" });
       targetRef.current?.focus({ preventScroll: true });
       return;
     }
@@ -324,16 +326,16 @@ export function LinkEditForm({
           onKeyDown={handleFormKeyDown}
         >
           <label className="link-edit-field" htmlFor={ids.label}>
-            <span className="link-edit-label">文本</span>
+            <span className="link-edit-label">{t("文本")}</span>
             <input
               ref={labelRef}
               className="link-edit-input"
               id={ids.label}
               type="text"
-              aria-label="链接显示文本"
+              aria-label={t("链接显示文本")}
               aria-describedby={ids.error}
               aria-invalid={error?.field === "label" ? true : undefined}
-              placeholder="显示文字"
+              placeholder={t("显示文字")}
               autoComplete="off"
               spellCheck={false}
               value={label}
@@ -348,7 +350,7 @@ export function LinkEditForm({
           </label>
           <div className="link-edit-field">
             <label className="link-edit-label" htmlFor={ids.input}>
-              链接
+              {t("链接")}
             </label>
             <RemoteSearchTrigger
               rootId={ids.targetRoot}
@@ -362,7 +364,7 @@ export function LinkEditForm({
                 menuOpen && !loading && selected >= 0 ? `${ids.optionPrefix}-${selected}` : undefined
               }
               aria-describedby={ids.error}
-              placeholder="搜索笔记标题或标签…"
+              placeholder={t("搜索笔记标题或标签…")}
               autoComplete="off"
               spellCheck={false}
               value={targetValue}
@@ -376,7 +378,7 @@ export function LinkEditForm({
           </p>
           <div className="link-edit-actions">
             <button className="page-action is-primary" id={ids.save} type="button" disabled={loading} onClick={submit}>
-              确定
+              {t("确定")}
             </button>
           </div>
         </div>,

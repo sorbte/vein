@@ -22,6 +22,7 @@ import {
   type ListBlockModel,
   type ListItemModel,
 } from "./listModel";
+import { t } from "../i18n/core.ts";
 
 /** Every block conversion the toolbar, slash menu and context menu can request. */
 export type BlockTransform =
@@ -343,36 +344,36 @@ export interface EditorBlockMeta {
 }
 
 export function blockMeta(block: Block | null | undefined): EditorBlockMeta {
-  if (!block) return { label: "正文", handleLabel: "段落", icon: "ic-tabler-pilcrow-outline" };
+  if (!block) return { label: t("正文"), handleLabel: t("段落"), icon: "ic-tabler-pilcrow-outline" };
   switch (block.type) {
     case "lead":
-      return { label: "正文", handleLabel: "导语", icon: "ic-tabler-pilcrow-outline" };
+      return { label: t("正文"), handleLabel: t("导语"), icon: "ic-tabler-pilcrow-outline" };
     case "p":
-      return { label: "正文", handleLabel: "段落", icon: "ic-tabler-pilcrow-outline" };
+      return { label: t("正文"), handleLabel: t("段落"), icon: "ic-tabler-pilcrow-outline" };
     case "heading":
       return {
-        label: `H${block.level} 标题`,
-        handleLabel: `H${block.level} 标题`,
+        label: t("H{level} 标题", { level: block.level }),
+        handleLabel: t("H{level} 标题", { level: block.level }),
         icon: "ic-tabler-heading-outline",
       };
     case "quote":
-      return { label: "引用", handleLabel: "引用", icon: "ic-tabler-blockquote-outline" };
+      return { label: t("引用"), handleLabel: t("引用"), icon: "ic-tabler-blockquote-outline" };
     case "tasks":
-      return { label: "待办列表", handleLabel: "待办列表", icon: "ic-tabler-list-check-outline" };
+      return { label: t("待办列表"), handleLabel: t("待办列表"), icon: "ic-tabler-list-check-outline" };
     case "list":
       return block.ordered
-        ? { label: "有序列表", handleLabel: "有序列表", icon: "ic-tabler-list-numbers-outline" }
-        : { label: "无序列表", handleLabel: "无序列表", icon: "ic-tabler-list-outline" };
+        ? { label: t("有序列表"), handleLabel: t("有序列表"), icon: "ic-tabler-list-numbers-outline" }
+        : { label: t("无序列表"), handleLabel: t("无序列表"), icon: "ic-tabler-list-outline" };
     case "code":
-      return { label: "代码块", handleLabel: "代码块", icon: "ic-tabler-code-outline" };
+      return { label: t("代码块"), handleLabel: t("代码块"), icon: "ic-tabler-code-outline" };
     case "table":
-      return { label: "表格", handleLabel: "表格", icon: "ic-tabler-table-outline" };
+      return { label: t("表格"), handleLabel: t("表格"), icon: "ic-tabler-table-outline" };
     case "callout":
-      return { label: "提示块", handleLabel: "提示块", icon: "ic-tabler-info-circle-outline" };
+      return { label: t("提示块"), handleLabel: t("提示块"), icon: "ic-tabler-info-circle-outline" };
     case "hr":
-      return { label: "分割线", handleLabel: "分割线", icon: "ic-tabler-separator-outline" };
+      return { label: t("分割线"), handleLabel: t("分割线"), icon: "ic-tabler-separator-outline" };
     default:
-      return { label: "正文", handleLabel: "段落", icon: "ic-tabler-pilcrow-outline" };
+      return { label: t("正文"), handleLabel: t("段落"), icon: "ic-tabler-pilcrow-outline" };
   }
 }
 

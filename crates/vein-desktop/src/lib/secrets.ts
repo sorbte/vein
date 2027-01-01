@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { t } from "../i18n/core.ts";
 
 /** Wire shape of a `vein-secret` ciphertext reference (same as the Markdown payload). */
 export interface SecretBlockWire {
@@ -24,7 +25,7 @@ export function nativeSecretBackendAvailable(): boolean {
 }
 
 function requireSecretBackend(): void {
-  if (!isTauri()) throw new Error("加密功能仅在桌面应用中可用");
+  if (!isTauri()) throw new Error(t("加密功能仅在桌面应用中可用"));
 }
 
 /** Ensure the per-vault keystore exists and return its current status. */

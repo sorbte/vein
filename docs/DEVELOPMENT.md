@@ -105,7 +105,7 @@ pnpm build
 
 ### 前端纯逻辑测试
 
-以下 18 个 `.test.ts` 文件可以由 Node.js 24 的测试运行器直接执行（无需启动 Vite）；CI 的 Frontend job 会逐个运行它们：
+以下 19 个 `.test.ts` 文件可以由 Node.js 24 的测试运行器直接执行（无需启动 Vite）；CI 的 Frontend job 会逐个运行它们：
 
 ```sh
 # crates/vein-desktop
@@ -127,11 +127,12 @@ node --test src/editor/richTextInline.test.ts
 node --test src/lib/secretPrune.test.ts
 node --test src/lib/lazyDesktop.test.ts
 node --test src/lib/presentation.test.ts
+node --test src/i18n/i18n.test.ts
 ```
 
 ### 前端 UI 交互测试（真实浏览器）
 
-桌面端的关键交互由 [desktop-ui.test.mjs](../crates/vein-desktop/tests/desktop-ui.test.mjs) 在无头 Chrome/Chromium 中通过原生 DevTools 协议验证，覆盖编辑器富文本工具栏与弹层、行内颜色/背景色与自定义取色器、行内代码、链接/加密胶囊及其点击边界、行高与块缩进、块级呈现的保存与重载、书库与弹窗、设置与权限控件、启动页、更新与关于、笔记正文按需加载后的浏览器状态等。完整用例在无头 Chrome 与 mock Tauri 命令上运行；真实 Rust 后端的加载/保存契约由桌面 crate 测试覆盖。
+桌面端的关键交互由 [desktop-ui.test.mjs](../crates/vein-desktop/tests/desktop-ui.test.mjs) 在无头 Chrome/Chromium 中通过原生 DevTools 协议验证，覆盖编辑器富文本工具栏与弹层、行内颜色/背景色与自定义取色器、行内代码、链接/加密胶囊及其点击边界、行高与块缩进、块级呈现的保存与重载、书库与弹窗、设置与权限控件、界面语言切换与持久化、启动页、更新与关于、笔记正文按需加载后的浏览器状态等。完整用例在无头 Chrome 与 mock Tauri 命令上运行；真实 Rust 后端的加载/保存契约由桌面 crate 测试覆盖。
 
 ```sh
 # crates/vein-desktop（先构建，再跑 UI 测试）
@@ -207,7 +208,7 @@ node scripts/smoke-cli.mjs
 - **[.github/workflows/ci.yml](../.github/workflows/ci.yml)** 在推送到 `main`、Pull Request 与手动触发时运行：
   - **Rust**：Linux `1.100.1`（MSRV）与 Linux/Windows/macOS 当前稳定版；先构建供 Tauri 嵌入的前端 `dist`，再运行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo test --workspace --all-targets -- --test-threads=1`。
   - **CLI 轻量包**：Windows/Ubuntu 22.04/macOS 三个原生 runner 构建归档、生成校验和并执行解包冒烟，上传临时 artifact，不发布。
-  - **Frontend**：Ubuntu 上运行 `pnpm typecheck`、18 个纯逻辑测试文件、`pnpm build`，随后在真实 Chrome 中运行 `pnpm test:ui`。
+  - **Frontend**：Ubuntu 上运行 `pnpm typecheck`、19 个纯逻辑测试文件、`pnpm build`，随后在真实 Chrome 中运行 `pnpm test:ui`。
 - **[.github/workflows/capabilities.yml](../.github/workflows/capabilities.yml)** 在三平台运行 `vein-core`/`vein-cli`/`vein-mcp` 的全部测试（含新增加密/Agent 泄漏模拟与已有 secret/HTTP/索引测试）及 10 秒 HTTP soak 冒烟；不运行 8 小时 soak、桌面 GUI 或发布步骤。记录与范围见 [TESTING.md](TESTING.md)。
 - **[.github/workflows/release.yml](../.github/workflows/release.yml)** 仅处理 preview 标签与手动演练；它同时构建桌面安装包与独立 CLI 包，只有标签 push 才创建 Pre-release。详见 [RELEASE.md](RELEASE.md)。
 

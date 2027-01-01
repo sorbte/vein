@@ -1,3 +1,5 @@
+import { t } from "../i18n/core.ts";
+
 const AUTO_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export function autoCheckDue(lastCheckedAt: string | null, now = Date.now()): boolean {
@@ -10,15 +12,15 @@ export function autoCheckDue(lastCheckedAt: string | null, now = Date.now()): bo
 export function formatUpdateBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "";
   const mb = bytes / (1024 * 1024);
-  if (mb >= 1) return `约 ${mb.toFixed(1)} MB`;
-  return `约 ${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (mb >= 1) return t("约 {value} MB", { value: mb.toFixed(1) });
+  return t("约 {value} KB", { value: Math.max(1, Math.round(bytes / 1024)) });
 }
 
 export function formatLastChecked(lastCheckedAt: string | null, now = Date.now()): string {
-  if (!lastCheckedAt) return "尚未检查";
+  if (!lastCheckedAt) return t("尚未检查");
   const timestamp = Date.parse(lastCheckedAt);
-  if (!Number.isFinite(timestamp)) return "尚未检查";
-  if (now - timestamp < 2 * 60 * 1000) return "刚刚";
+  if (!Number.isFinite(timestamp)) return t("尚未检查");
+  if (now - timestamp < 2 * 60 * 1000) return t("刚刚");
   const date = new Date(timestamp);
   const hours = String(date.getHours()).padStart(2, "0");
   const minutes = String(date.getMinutes()).padStart(2, "0");
@@ -26,11 +28,11 @@ export function formatLastChecked(lastCheckedAt: string | null, now = Date.now()
 }
 
 export function updateChannelLabel(channel: string): string {
-  return channel === "production" ? "正式版通道" : "预览版通道";
+  return channel === "production" ? t("正式版通道") : t("预览版通道");
 }
 
 export function updateErrorTitle(stage: string | null): string {
-  if (stage === "download") return "下载更新失败";
-  if (stage === "install") return "无法启动安装程序";
-  return "无法检查更新";
+  if (stage === "download") return t("下载更新失败");
+  if (stage === "install") return t("无法启动安装程序");
+  return t("无法检查更新");
 }

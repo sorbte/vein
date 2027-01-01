@@ -1,5 +1,6 @@
 // @ts-nocheck -- ported from the approved rich-text wireframe; DOM algorithms are kept close to the design source.
 /* Input, IME and selection glue for the rich-text prototype. */
+import { subscribeLocale, t } from "../i18n/core.ts";
 (() => {
   "use strict";
 
@@ -380,8 +381,8 @@
     code.textContent = empty ? "\u200b" : text;
     code.classList.toggle("rt-code-empty", empty);
     if (empty) {
-      code.dataset.placeholder = "输入代码";
-      code.setAttribute("title", "行内代码：输入内容后继续输入即可回到普通文本");
+      code.dataset.placeholder = t("输入代码");
+      code.setAttribute("title", t("行内代码：输入内容后继续输入即可回到普通文本"));
     } else {
       code.removeAttribute("data-placeholder");
       code.removeAttribute("title");
@@ -1038,8 +1039,8 @@
     if (!plain) {
       if (!code.classList.contains("rt-code-empty")) {
         code.classList.add("rt-code-empty");
-        code.dataset.placeholder = "输入代码";
-        code.setAttribute("title", "行内代码：输入内容后继续输入即可回到普通文本");
+        code.dataset.placeholder = t("输入代码");
+        code.setAttribute("title", t("行内代码：输入内容后继续输入即可回到普通文本"));
         changed = true;
       }
       let anchor = Array.from(code.childNodes).find(
@@ -1261,4 +1262,14 @@
 
   RT.syncInlineEditAnchors = syncInlineEditAnchors;
   RT.clearInlineEditAnchors = clearInlineEditAnchors;
+
+  function refreshInlineCodeText() {
+    if (typeof document === "undefined") return;
+    for (const code of Array.from(document.querySelectorAll("code.inline-code"))) {
+      if (!code.dataset.placeholder) continue;
+      code.dataset.placeholder = t("输入代码");
+      code.setAttribute("title", t("行内代码：输入内容后继续输入即可回到普通文本"));
+    }
+  }
+  subscribeLocale(refreshInlineCodeText);
 })();

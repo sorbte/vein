@@ -30,6 +30,7 @@ import {
   codeLanguageLabel,
   normalizeCodeLanguage,
 } from "../../editor/markdown";
+import { useI18n } from "../../i18n";
 
 /* ───────────────────────── Slash menu ───────────────────────── */
 
@@ -43,13 +44,14 @@ export interface SlashMenuProps {
 
 export function SlashMenu({ position, commands, selected, onHover, onSelect }: SlashMenuProps) {
   const { ref, style } = usePopupPlacement<HTMLDivElement>(position);
+  const { t } = useI18n();
   if (typeof document === "undefined") return null;
   return createPortal(
     <div
       className="popover slash-menu"
       id="slashMenu"
       role="listbox"
-      aria-label="插入块"
+      aria-label={t("插入块")}
       ref={ref}
       style={style}
       onMouseDown={(event) => event.preventDefault()}
@@ -68,11 +70,11 @@ export function SlashMenu({ position, commands, selected, onHover, onSelect }: S
             onClick={() => onSelect(command.id)}
           >
             <Icon name={command.icon} />
-            <span className="menu-label">{command.label}</span>
+            <span className="menu-label">{t(command.label)}</span>
           </button>
         ))
       ) : (
-        <p className="slash-empty">没有匹配的块类型，试试“标题”或“代码”</p>
+        <p className="slash-empty">{t("没有匹配的块类型，试试“标题”或“代码”")}</p>
       )}
     </div>,
     document.body,
@@ -97,13 +99,14 @@ export interface WikiLinkMenuProps {
 
 export function WikiLinkMenu({ position, candidates, selected, onHover, onSelect }: WikiLinkMenuProps) {
   const { ref, style } = usePopupPlacement<HTMLDivElement>(position);
+  const { t } = useI18n();
   if (typeof document === "undefined") return null;
   return createPortal(
     <div
       className="popover slash-menu wiki-link-menu"
       id="wikiLinkMenu"
       role="listbox"
-      aria-label="链接到笔记"
+      aria-label={t("链接到笔记")}
       ref={ref}
       style={style}
       onMouseDown={(event) => event.preventDefault()}
@@ -123,11 +126,11 @@ export function WikiLinkMenu({ position, candidates, selected, onHover, onSelect
           >
             <Icon name="ic-tabler-file-outline" />
             <span className="menu-label wiki-link-title">{note.title}</span>
-            <span className="wiki-link-meta">{note.tag || "笔记"}</span>
+            <span className="wiki-link-meta">{note.tag || t("笔记")}</span>
           </button>
         ))
       ) : (
-        <p className="slash-empty">没有匹配的笔记，试试输入其它标题</p>
+        <p className="slash-empty">{t("没有匹配的笔记，试试输入其它标题")}</p>
       )}
     </div>,
     document.body,
@@ -161,6 +164,7 @@ export function CodeOptionsMenu({
 }: CodeOptionsMenuProps) {
   const [query, setQuery] = useState("");
   const { ref: menuRef, style: menuStyle } = usePopupPlacement<HTMLDivElement>(position);
+  const { t } = useI18n();
   const current = normalizeCodeLanguage(block.language);
   const fontSize = normalizeCodeFontSize(block.fontSize);
 
@@ -172,7 +176,7 @@ export function CodeOptionsMenu({
   const needle = query.trim().toLowerCase();
   const languages = CODE_LANGUAGES.filter((language) => {
     if (!needle) return true;
-    const haystack = `${language.label} ${language.id} ${language.keywords}`.toLowerCase();
+    const haystack = `${t(language.label)} ${language.label} ${language.id} ${language.keywords}`.toLowerCase();
     return haystack.includes(needle) || needle.split(/\s+/).every((part) => haystack.includes(part));
   });
 
@@ -194,7 +198,7 @@ export function CodeOptionsMenu({
       className="popover code-options-menu"
       id="codeOptionsMenu"
       role="menu"
-      aria-label={kind === "language" ? "代码语言" : "更多代码块选项"}
+      aria-label={kind === "language" ? t("代码语言") : t("更多代码块选项")}
       ref={menuRef}
       style={menuStyle}
       onKeyDown={handleKeyDown}
@@ -206,8 +210,8 @@ export function CodeOptionsMenu({
             <input
               id="codeLanguageSearch"
               type="search"
-              placeholder="搜索语言，如 js / rust"
-              aria-label="搜索代码语言"
+              placeholder={t("搜索语言，如 js / rust")}
+              aria-label={t("搜索代码语言")}
               autoComplete="off"
               spellCheck={false}
               autoFocus
@@ -239,16 +243,16 @@ export function CodeOptionsMenu({
                 onClick={() => onPickLanguage(language.id)}
               >
                 <Icon name="ic-tabler-code-outline" />
-                <span className="menu-label">{language.label}</span>
+                <span className="menu-label">{t(language.label)}</span>
                 <Icon name="ic-tabler-check-outline" className="icon menu-check" />
               </button>
             );
           })}
-          {languages.length === 0 ? <p className="slash-empty code-language-empty">没有匹配的语言</p> : null}
+          {languages.length === 0 ? <p className="slash-empty code-language-empty">{t("没有匹配的语言")}</p> : null}
         </>
       ) : (
         <>
-          <p className="code-options-label">显示与排版</p>
+          <p className="code-options-label">{t("显示与排版")}</p>
           <button
             className="menu-item"
             type="button"
@@ -257,7 +261,7 @@ export function CodeOptionsMenu({
             onClick={onToggleWrap}
           >
             <Icon name="ic-tabler-repeat-outline" />
-            <span className="menu-label">自动换行</span>
+            <span className="menu-label">{t("自动换行")}</span>
             <Icon name="ic-tabler-check-outline" className="icon menu-check" />
           </button>
           <button
@@ -268,7 +272,7 @@ export function CodeOptionsMenu({
             onClick={onToggleLineNumbers}
           >
             <Icon name="ic-tabler-list-numbers-outline" />
-            <span className="menu-label">显示行号</span>
+            <span className="menu-label">{t("显示行号")}</span>
             <Icon name="ic-tabler-check-outline" className="icon menu-check" />
           </button>
           <button
@@ -280,7 +284,7 @@ export function CodeOptionsMenu({
             onClick={onToggleAutoIndent}
           >
             <Icon name="ic-tabler-menu-outline" />
-            <span className="menu-label">自动缩进</span>
+            <span className="menu-label">{t("自动缩进")}</span>
             <Icon name="ic-tabler-check-outline" className="icon menu-check" />
           </button>
           <button
@@ -292,11 +296,11 @@ export function CodeOptionsMenu({
             onClick={onToggleShowTitle}
           >
             <Icon name="ic-tabler-pilcrow-outline" />
-            <span className="menu-label">显示代码块名称</span>
+            <span className="menu-label">{t("显示代码块名称")}</span>
             <Icon name="ic-tabler-check-outline" className="icon menu-check" />
           </button>
           <div className="menu-separator" role="separator" />
-          <p className="code-options-label">字号</p>
+          <p className="code-options-label">{t("字号")}</p>
           {CODE_FONT_SIZES.map((size) => (
             <button
               className="menu-item code-size-option"
@@ -336,6 +340,7 @@ export function TableOptionsMenu({
   onPickScheme,
 }: TableOptionsMenuProps) {
   const { ref: menuRef, style: menuStyle } = usePopupPlacement<HTMLDivElement>(position);
+  const { t } = useI18n();
   const scheme = normalizeTableScheme(block.scheme);
 
   useEffect(() => {
@@ -359,12 +364,12 @@ export function TableOptionsMenu({
       className="popover code-options-menu table-options-menu"
       id="tableOptionsMenu"
       role="menu"
-      aria-label="表格设置"
+      aria-label={t("表格设置")}
       ref={menuRef}
       style={menuStyle}
       onKeyDown={handleKeyDown}
     >
-      <p className="code-options-label">表格样式</p>
+      <p className="code-options-label">{t("表格样式")}</p>
       <button
         className="menu-item"
         type="button"
@@ -374,7 +379,7 @@ export function TableOptionsMenu({
         onClick={onToggleHeaderRow}
       >
         <Icon name="ic-tabler-table-outline" />
-        <span className="menu-label">标题行</span>
+        <span className="menu-label">{t("标题行")}</span>
         <Icon name="ic-tabler-check-outline" className="icon menu-check" />
       </button>
       <button
@@ -386,11 +391,11 @@ export function TableOptionsMenu({
         onClick={onToggleHeaderCol}
       >
         <Icon name="ic-tabler-table-outline" />
-        <span className="menu-label">标题列</span>
+        <span className="menu-label">{t("标题列")}</span>
         <Icon name="ic-tabler-check-outline" className="icon menu-check" />
       </button>
       <div className="menu-separator" role="separator" />
-      <p className="code-options-label">配色方案</p>
+      <p className="code-options-label">{t("配色方案")}</p>
       {TABLE_SCHEME_OPTIONS.map((item) => (
         <button
           className="menu-item table-scheme-option"
@@ -402,7 +407,7 @@ export function TableOptionsMenu({
           onClick={() => onPickScheme(item.id)}
         >
           <span className={`table-scheme-swatch is-${item.id}`} aria-hidden="true" />
-          <span className="menu-label">{item.label}</span>
+          <span className="menu-label">{t(item.label)}</span>
           <Icon name="ic-tabler-check-outline" className="icon menu-check" />
         </button>
       ))}
@@ -432,6 +437,7 @@ export function TableSizePicker({ position, nested = false, trigger = null, onPi
   const [submenuStyle, setSubmenuStyle] = useState<{ left: number; top: number } | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const { ref: pickerRef, style: pickerStyle } = usePopupPlacement<HTMLDivElement>(position);
+  const { t } = useI18n();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -537,7 +543,7 @@ export function TableSizePicker({ position, nested = false, trigger = null, onPi
       const anchor = row === rows && col === cols;
       cells.push(
         <button
-          aria-label={`${row} 行 ${col} 列`}
+          aria-label={t("{rows} 行 {cols} 列", { rows: row, cols: col })}
           aria-selected={selected}
           className={`table-size-cell${selected ? " is-selected" : ""}`}
           data-table-pick-col={col}
@@ -556,17 +562,17 @@ export function TableSizePicker({ position, nested = false, trigger = null, onPi
       className={`popover table-size-picker${nested ? " is-submenu" : ""}`}
       id="tableSizePicker"
       role="dialog"
-      aria-label="选择新表格的行列数"
+      aria-label={t("选择新表格的行列数")}
       ref={pickerRef}
       style={style}
       onKeyDown={handleKeyDown}
     >
-      <p className="table-size-title">表格</p>
+      <p className="table-size-title">{t("表格")}</p>
       <div
         className="table-size-grid"
         ref={gridRef}
         role="grid"
-        aria-label={`选择行数与列数，当前 ${rows} 行 ${cols} 列`}
+        aria-label={t("选择行数与列数，当前 {rows} 行 {cols} 列", { rows, cols })}
         onFocus={(event) => selectCell(event.target)}
         onPointerOver={(event) => selectCell(event.target)}
         onClick={(event) => {
@@ -599,39 +605,40 @@ export interface SelectionToolbarProps {
 }
 
 export function SelectionToolbar({ position, pressed, onFormat, onLink, onClear }: SelectionToolbarProps) {
+  const { t } = useI18n();
   if (typeof document === "undefined") return null;
   return createPortal(
     <div
       className="popover selection-toolbar"
       id="selectionToolbar"
       role="toolbar"
-      aria-label="选中文字格式"
+      aria-label={t("选中文字格式")}
       style={{ left: position.left, top: position.top }}
       onMouseDown={(event) => event.preventDefault()}
     >
-      <button className="selection-tool-button" type="button" aria-label="粗体" title="粗体" aria-pressed={pressed.bold} data-selection-format="bold" onClick={() => onFormat("bold")}>
+      <button className="selection-tool-button" type="button" aria-label={t("粗体")} title={t("粗体")} aria-pressed={pressed.bold} data-selection-format="bold" onClick={() => onFormat("bold")}>
         <Icon name="ic-tabler-bold-outline" />
       </button>
-      <button className="selection-tool-button" type="button" aria-label="斜体" title="斜体" aria-pressed={pressed.italic} data-selection-format="italic" onClick={() => onFormat("italic")}>
+      <button className="selection-tool-button" type="button" aria-label={t("斜体")} title={t("斜体")} aria-pressed={pressed.italic} data-selection-format="italic" onClick={() => onFormat("italic")}>
         <Icon name="ic-tabler-italic-outline" />
       </button>
-      <button className="selection-tool-button" type="button" aria-label="下划线" title="下划线" aria-pressed={pressed.underline} data-selection-format="underline" onClick={() => onFormat("underline")}>
+      <button className="selection-tool-button" type="button" aria-label={t("下划线")} title={t("下划线")} aria-pressed={pressed.underline} data-selection-format="underline" onClick={() => onFormat("underline")}>
         <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M7 4v8a5 5 0 0 0 10 0V4" />
           <path d="M5 20h14" />
         </svg>
       </button>
-      <button className="selection-tool-button" type="button" aria-label="删除线" title="删除线" aria-pressed={pressed.strike} data-selection-format="strike" onClick={() => onFormat("strike")}>
+      <button className="selection-tool-button" type="button" aria-label={t("删除线")} title={t("删除线")} aria-pressed={pressed.strike} data-selection-format="strike" onClick={() => onFormat("strike")}>
         <Icon name="ic-tabler-strikethrough-outline" />
       </button>
-      <button className="selection-tool-button" type="button" aria-label="行内代码" title="行内代码" aria-pressed={pressed.code} data-selection-format="code" onClick={() => onFormat("code")}>
+      <button className="selection-tool-button" type="button" aria-label={t("行内代码")} title={t("行内代码")} aria-pressed={pressed.code} data-selection-format="code" onClick={() => onFormat("code")}>
         <Icon name="ic-tabler-code-outline" />
       </button>
       <span className="selection-toolbar-sep" aria-hidden="true" />
-      <button className="selection-tool-button" type="button" aria-label="插入链接" title="插入链接" onClick={onLink}>
+      <button className="selection-tool-button" type="button" aria-label={t("插入链接")} title={t("插入链接")} onClick={onLink}>
         <Icon name="ic-tabler-link-plus-outline" />
       </button>
-      <button className="selection-tool-button" type="button" aria-label="清除格式" title="清除格式" onClick={onClear}>
+      <button className="selection-tool-button" type="button" aria-label={t("清除格式")} title={t("清除格式")} onClick={onClear}>
         <Icon name="ic-tabler-clear-formatting-outline" />
       </button>
     </div>,
@@ -669,6 +676,7 @@ export interface EditorContextMenuProps {
 
 export function EditorContextMenu({ state, block, onClose, onAction }: EditorContextMenuProps) {
   const { ref: menuRef, style: menuStyle } = usePopupPlacement<HTMLDivElement>(state.position);
+  const { t } = useI18n();
   const [submenuPos, setSubmenuPos] = useState<PopupPosition>(POPUP_CLOSED);
   const { ref: submenuRef, style: submenuStyle } = usePopupPlacement<HTMLDivElement>(submenuPos);
   const closeTimer = useRef<number | null>(null);
@@ -800,7 +808,7 @@ export function EditorContextMenu({ state, block, onClose, onAction }: EditorCon
         className="popover editor-context-menu"
         id="editorContextMenu"
         role="menu"
-        aria-label={isTable ? "表格操作" : isHr ? "分割线操作" : "块快捷操作"}
+        aria-label={isTable ? t("表格操作") : isHr ? t("分割线操作") : t("块快捷操作")}
         ref={menuRef}
         style={menuStyle}
         onKeyDown={moveMainFocus}
@@ -809,41 +817,41 @@ export function EditorContextMenu({ state, block, onClose, onAction }: EditorCon
         {isTable ? (
           <>
             <button className="menu-item" type="button" role="menuitem" data-table-action="row-above" onClick={() => runAction("table:row-above")}>
-              <Icon name="ic-tabler-row-insert-top-outline" /><span className="menu-label">在上方插入行</span>
+              <Icon name="ic-tabler-row-insert-top-outline" /><span className="menu-label">{t("在上方插入行")}</span>
             </button>
             <button className="menu-item" type="button" role="menuitem" data-table-action="row-below" onClick={() => runAction("table:row-below")}>
-              <Icon name="ic-tabler-row-insert-bottom-outline" /><span className="menu-label">在下方插入行</span>
+              <Icon name="ic-tabler-row-insert-bottom-outline" /><span className="menu-label">{t("在下方插入行")}</span>
             </button>
             <div className="menu-separator" role="separator" />
             <button className="menu-item" type="button" role="menuitem" data-table-action="col-left" onClick={() => runAction("table:col-left")}>
-              <Icon name="ic-tabler-column-insert-left-outline" /><span className="menu-label">在左侧插入列</span>
+              <Icon name="ic-tabler-column-insert-left-outline" /><span className="menu-label">{t("在左侧插入列")}</span>
             </button>
             <button className="menu-item" type="button" role="menuitem" data-table-action="col-right" onClick={() => runAction("table:col-right")}>
-              <Icon name="ic-tabler-column-insert-right-outline" /><span className="menu-label">在右侧插入列</span>
+              <Icon name="ic-tabler-column-insert-right-outline" /><span className="menu-label">{t("在右侧插入列")}</span>
             </button>
             <div className="menu-separator" role="separator" />
             <button className="menu-item" type="button" role="menuitem" data-table-action="delete-row" onClick={() => runAction("table:delete-row")}>
-              <Icon name="ic-tabler-row-remove-outline" /><span className="menu-label">删除当前行</span>
+              <Icon name="ic-tabler-row-remove-outline" /><span className="menu-label">{t("删除当前行")}</span>
             </button>
             <button className="menu-item" type="button" role="menuitem" data-table-action="delete-col" onClick={() => runAction("table:delete-col")}>
-              <Icon name="ic-tabler-column-remove-outline" /><span className="menu-label">删除当前列</span>
+              <Icon name="ic-tabler-column-remove-outline" /><span className="menu-label">{t("删除当前列")}</span>
             </button>
             <div className="menu-separator" role="separator" />
             <button className="menu-item is-danger" type="button" role="menuitem" data-table-action="delete-table" onClick={() => runAction("delete")}>
-              <Icon name="ic-tabler-trash-outline" /><span className="menu-label">删除表格</span>
+              <Icon name="ic-tabler-trash-outline" /><span className="menu-label">{t("删除表格")}</span>
             </button>
           </>
         ) : isHr ? (
           <>
             <button className="menu-item" type="button" role="menuitem" data-editor-action="hr-add" onClick={() => runAction("hr:add-paragraph")}>
-              <Icon name="ic-tabler-pilcrow-outline" /><span className="menu-label">在下方添加段落</span>
+              <Icon name="ic-tabler-pilcrow-outline" /><span className="menu-label">{t("在下方添加段落")}</span>
             </button>
             <button className="menu-item" type="button" role="menuitem" data-editor-action="copy" onClick={() => runAction("copy")}>
-              <Icon name="ic-tabler-copy-outline" /><span className="menu-label">复制</span>
+              <Icon name="ic-tabler-copy-outline" /><span className="menu-label">{t("复制")}</span>
             </button>
             <div className="menu-separator" role="separator" />
             <button className="menu-item is-danger" type="button" role="menuitem" data-editor-action="delete" onClick={() => runAction("delete")}>
-              <Icon name="ic-tabler-trash-outline" /><span className="menu-label">删除分割线</span>
+              <Icon name="ic-tabler-trash-outline" /><span className="menu-label">{t("删除分割线")}</span>
             </button>
           </>
         ) : (
@@ -859,13 +867,13 @@ export function EditorContextMenu({ state, block, onClose, onAction }: EditorCon
               onClick={() => openSubmenu("convert", true)}
               onPointerEnter={(event) => hoverParent("convert", event)}
             >
-              <Icon name="ic-tabler-repeat-outline" /><span className="menu-label">转化为</span>
+              <Icon name="ic-tabler-repeat-outline" /><span className="menu-label">{t("转化为")}</span>
             </button>
             <button className="menu-item" type="button" role="menuitem" data-editor-action="copy" onClick={() => runAction("copy")}>
-              <Icon name="ic-tabler-copy-outline" /><span className="menu-label">复制</span>
+              <Icon name="ic-tabler-copy-outline" /><span className="menu-label">{t("复制")}</span>
             </button>
             <button className="menu-item" type="button" role="menuitem" data-editor-action="cut" onClick={() => runAction("cut")}>
-              <Icon name="ic-tabler-scissors-outline" /><span className="menu-label">剪切</span>
+              <Icon name="ic-tabler-scissors-outline" /><span className="menu-label">{t("剪切")}</span>
             </button>
             <div className="menu-separator" role="separator" />
             <button
@@ -879,11 +887,11 @@ export function EditorContextMenu({ state, block, onClose, onAction }: EditorCon
               onClick={() => openSubmenu("add", true)}
               onPointerEnter={(event) => hoverParent("add", event)}
             >
-              <Icon name="ic-tabler-plus-outline" /><span className="menu-label">在下方添加</span>
+              <Icon name="ic-tabler-plus-outline" /><span className="menu-label">{t("在下方添加")}</span>
             </button>
             <div className="menu-separator" role="separator" />
             <button className="menu-item is-danger" type="button" role="menuitem" data-editor-action="delete" onClick={() => runAction("delete")}>
-              <Icon name="ic-tabler-trash-outline" /><span className="menu-label">删除</span>
+              <Icon name="ic-tabler-trash-outline" /><span className="menu-label">{t("删除")}</span>
             </button>
           </>
         )}
@@ -893,7 +901,7 @@ export function EditorContextMenu({ state, block, onClose, onAction }: EditorCon
           className={submenuClass}
           id={submenu === "convert" ? "editorContextConvertMenu" : "editorContextAddMenu"}
           role="menu"
-          aria-label={submenu === "convert" ? "转化为" : "在下方添加"}
+          aria-label={submenu === "convert" ? t("转化为") : t("在下方添加")}
           ref={submenuRef}
           style={submenuStyle}
           onKeyDown={moveSubmenuFocus}
@@ -913,7 +921,7 @@ export function EditorContextMenu({ state, block, onClose, onAction }: EditorCon
               onClick={() => runAction(`${submenu === "convert" ? "convert" : "add"}:${item.target}`)}
             >
               <Icon name={item.icon} />
-              <span className="menu-label">{item.label}</span>
+              <span className="menu-label">{t(item.label)}</span>
               {submenu === "convert" ? <Icon name="ic-tabler-check-outline" className="icon menu-check" /> : null}
             </button>
           ))}

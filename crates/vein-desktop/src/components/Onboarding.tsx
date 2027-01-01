@@ -10,6 +10,7 @@ import {
   type OnboardingMode,
   type VaultProbe,
 } from "../lib/backend";
+import { useI18n } from "../i18n";
 
 type OnboardingPhase = "loading" | "fatal" | OnboardingMode;
 
@@ -39,6 +40,7 @@ function applyOnboardingTheme(): void {
 }
 
 export default function OnboardingApp() {
+  const { locale, t } = useI18n();
   const [phase, setPhase] = useState<OnboardingPhase>("loading");
   const [path, setPath] = useState("");
   const [probe, setProbe] = useState<VaultProbe | null>(null);
@@ -47,6 +49,10 @@ export default function OnboardingApp() {
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
   const disposedRef = useRef(false);
+
+  useEffect(() => {
+    document.title = t("知脉 · Vein");
+  }, [locale]);
 
   async function loadContext(): Promise<void> {
     setPhase("loading");
@@ -139,10 +145,10 @@ export default function OnboardingApp() {
   }
 
   const primaryLabel = isRecovery
-    ? "重试"
+    ? t("重试")
     : kind === "existing"
-      ? "打开这个笔记库"
-      : "创建并打开笔记库";
+      ? t("打开这个笔记库")
+      : t("创建并打开笔记库");
   const primaryDisabled = isRecovery ? busy || picking : !canSubmit;
 
   return (
@@ -153,8 +159,8 @@ export default function OnboardingApp() {
           <button
             className="onboarding-window-control"
             type="button"
-            aria-label="最小化"
-            title="最小化"
+            aria-label={t("最小化")}
+            title={t("最小化")}
             onClick={() => void minimizeWindow()}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -164,8 +170,8 @@ export default function OnboardingApp() {
           <button
             className="onboarding-window-control is-close"
             type="button"
-            aria-label="关闭"
-            title="关闭"
+            aria-label={t("关闭")}
+            title={t("关闭")}
             onClick={() => void quitApplication()}
           >
             <Icon name="ic-tabler-x-outline" />
@@ -176,17 +182,17 @@ export default function OnboardingApp() {
       <main className="onboarding-body">
         {phase === "loading" ? (
           <div className="onboarding-center-state" role="status">
-            正在准备首次设置…
+            {t("正在准备首次设置…")}
           </div>
         ) : phase === "fatal" ? (
           <div className="onboarding-center-state onboarding-fatal">
-            <h1 className="onboarding-heading">无法读取首次设置</h1>
+            <h1 className="onboarding-heading">{t("无法读取首次设置")}</h1>
             <p className="onboarding-lead" role="alert">
-              {fatalError || "请稍后重试。"}
+              {fatalError || t("请稍后重试。")}
             </p>
             <button className="onboarding-button outline" type="button" onClick={() => void loadContext()}>
               <Icon name="ic-tabler-repeat-outline" />
-              <span>重新尝试</span>
+              <span>{t("重新尝试")}</span>
             </button>
           </div>
         ) : (
@@ -198,15 +204,15 @@ export default function OnboardingApp() {
                     <span className="onboarding-recovery-icon" aria-hidden="true">
                       <Icon name="ic-tabler-folder-outline" />
                     </span>
-                    <h1 className="onboarding-heading">找不到笔记库</h1>
+                    <h1 className="onboarding-heading">{t("找不到笔记库")}</h1>
                   </div>
-                  <p className="onboarding-lead">之前的位置现在无法访问。</p>
+                  <p className="onboarding-lead">{t("之前的位置现在无法访问。")}</p>
                   <div className="onboarding-old-path">
                     <span className="onboarding-path-icon" aria-hidden="true">
                       <Icon name="ic-tabler-folder-outline" />
                     </span>
                     <code className="onboarding-path-text">{path}</code>
-                    <span className="onboarding-unavailable-tag">无法访问</span>
+                    <span className="onboarding-unavailable-tag">{t("无法访问")}</span>
                     <button
                       className="onboarding-button outline"
                       data-size="small"
@@ -215,31 +221,31 @@ export default function OnboardingApp() {
                       onClick={() => void chooseFolder()}
                     >
                       <Icon name="ic-tabler-folder-open-outline" />
-                      <span>选择其他位置…</span>
+                      <span>{t("选择其他位置…")}</span>
                     </button>
                   </div>
                   <p className="onboarding-recovery-note">
                     <Icon name="ic-tabler-info-circle-outline" />
-                    <span>原文件不会被改动，也不会自动新建空库。</span>
+                    <span>{t("原文件不会被改动，也不会自动新建空库。")}</span>
                   </p>
                   <div className="onboarding-facts">
-                    <span className="onboarding-facts-label">可以尝试</span>
+                    <span className="onboarding-facts-label">{t("可以尝试")}</span>
                     <ul className="onboarding-facts-list">
                       <li>
-                        <span>重新连接外接盘或找到移动后的文件夹，再点「重试」。</span>
+                        <span>{t("重新连接外接盘或找到移动后的文件夹，再点「重试」。")}</span>
                       </li>
                       <li>
-                        <span>也可以选择其他位置，打开另一个笔记库。</span>
+                        <span>{t("也可以选择其他位置，打开另一个笔记库。")}</span>
                       </li>
                     </ul>
                   </div>
                 </>
               ) : (
                 <>
-                  <span className="onboarding-kicker">开始使用</span>
-                  <h1 className="onboarding-heading">选择笔记库位置</h1>
+                  <span className="onboarding-kicker">{t("开始使用")}</span>
+                  <h1 className="onboarding-heading">{t("选择笔记库位置")}</h1>
                   <p className="onboarding-lead">
-                    笔记以 Markdown 文件保存，之后可在设置中更改。
+                    {t("笔记以 Markdown 文件保存，之后可在设置中更改。")}
                   </p>
                   <div className="onboarding-form">
                     <div className="onboarding-path-row">
@@ -255,7 +261,7 @@ export default function OnboardingApp() {
                         onClick={() => void chooseFolder()}
                       >
                         <Icon name="ic-tabler-folder-open-outline" />
-                        <span>选择文件夹…</span>
+                        <span>{t("选择文件夹…")}</span>
                       </button>
                     </div>
                     <div
@@ -276,23 +282,23 @@ export default function OnboardingApp() {
                       <div className="onboarding-status-copy">
                         {kind === "new" ? (
                           <>
-                            <strong>新笔记库</strong>
-                            <span>还没有笔记库，可以直接创建。</span>
+                            <strong>{t("新笔记库")}</strong>
+                            <span>{t("还没有笔记库，可以直接创建。")}</span>
                           </>
                         ) : kind === "existing" ? (
                           <>
-                            <strong>已有笔记库 · {probe?.noteCount ?? 0} 篇笔记</strong>
-                            <span>直接打开，不移动、不覆盖原文件。</span>
+                            <strong>{t("已有笔记库 · {count} 篇笔记", { count: probe?.noteCount ?? 0 })}</strong>
+                            <span>{t("直接打开，不移动、不覆盖原文件。")}</span>
                           </>
                         ) : kind === "nonEmpty" ? (
                           <>
-                            <strong>此文件夹不是空的，也不是知脉笔记库</strong>
-                            <span>请选择空文件夹，或选择已有知脉笔记库所在的文件夹。</span>
+                            <strong>{t("此文件夹不是空的，也不是知脉笔记库")}</strong>
+                            <span>{t("请选择空文件夹，或选择已有知脉笔记库所在的文件夹。")}</span>
                           </>
                         ) : (
                           <>
-                            <strong>无法访问这个文件夹</strong>
-                            <span>{probe?.message || "请选择其他文件夹。"}</span>
+                            <strong>{t("无法访问这个文件夹")}</strong>
+                            <span>{probe?.message || t("请选择其他文件夹。")}</span>
                           </>
                         )}
                       </div>
@@ -301,26 +307,26 @@ export default function OnboardingApp() {
                   {kind === "new" || kind === "existing" ? (
                     <div className="onboarding-facts">
                       <span className="onboarding-facts-label">
-                        {kind === "new" ? "将创建" : "已包含"}
+                        {kind === "new" ? t("将创建") : t("已包含")}
                       </span>
                       <ul className="onboarding-facts-list">
                         <li>
                           <code className="onboarding-facts-path">notes/</code>
-                          <span>笔记原文件</span>
+                          <span>{t("笔记原文件")}</span>
                         </li>
                         <li>
                           <code className="onboarding-facts-path">.vein/</code>
-                          <span>附件与库内配置</span>
+                          <span>{t("附件与库内配置")}</span>
                         </li>
                       </ul>
                     </div>
                   ) : (
                     <div className="onboarding-facts">
-                      <span className="onboarding-facts-label">说明</span>
+                      <span className="onboarding-facts-label">{t("说明")}</span>
                       <p className="onboarding-facts-text">
                         {kind === "nonEmpty"
-                          ? "知脉不会向含有其他文件的文件夹写入笔记库内容，以免覆盖或混入你的文件。"
-                          : "请确认该文件夹存在并且可以读取，然后再试。"}
+                          ? t("知脉不会向含有其他文件的文件夹写入笔记库内容，以免覆盖或混入你的文件。")
+                          : t("请确认该文件夹存在并且可以读取，然后再试。")}
                       </p>
                     </div>
                   )}
@@ -336,7 +342,7 @@ export default function OnboardingApp() {
               ) : (
                 <span className="onboarding-privacy">
                   <Icon name="ic-tabler-shield-check-outline" />
-                  <span>笔记仅保存在本机，不上传云端</span>
+                  <span>{t("笔记仅保存在本机，不上传云端")}</span>
                 </span>
               )}
               <button

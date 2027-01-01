@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "../i18n/core.ts";
 import { usesNativeBackend, type UpdateStateDto } from "./backend";
 import { autoCheckDue } from "./updateDisplay";
 import { updaterApiFor, type UpdaterApi } from "./updaterClient";
@@ -28,7 +29,7 @@ function messageOf(error: unknown): string {
   try {
     return JSON.stringify(error);
   } catch {
-    return "未知错误";
+    return t("未知错误");
   }
 }
 
@@ -103,7 +104,7 @@ export function useUpdater(
     } catch (error) {
       autoDownloadingRef.current = false;
       if (mountedRef.current) setAutoDownloading(false);
-      onToastRef.current(`无法下载更新：${messageOf(error)}`);
+      onToastRef.current(t("无法下载更新：{error}", { error: messageOf(error) }));
     }
   };
   beginDownloadRef.current = beginDownload;
@@ -120,19 +121,25 @@ export function useUpdater(
       if (result.status === "available" && result.autoUpdate) {
         void beginDownloadRef.current(true);
       } else if (result.status === "up_to_date" && announce) {
-        onToastRef.current("已是最新版本");
+        onToastRef.current(t("已是最新版本"));
       } else if (result.status === "ready") {
         showDialog(true);
       } else if (result.status === "error" && auto) {
-        onToastRef.current(`自动更新检查失败：${result.error ?? "请稍后重试"}`);
+        onToastRef.current(
+          t("自动更新检查失败：{error}", { error: result.error ?? t("请稍后重试") }),
+        );
       }
     } catch (error) {
       if (!mountedRef.current) return;
       if (auto) {
-        onToastRef.current(`自动更新检查失败：${messageOf(error)}`);
+        onToastRef.current(t("自动更新检查失败：{error}", { error: messageOf(error) }));
       } else {
         applyStatus(
-          localErrorState(statusRef.current, "check", `检查更新失败：${messageOf(error)}`),
+          localErrorState(
+            statusRef.current,
+            "check",
+            t("检查更新失败：{error}", { error: messageOf(error) }),
+          ),
         );
       }
     } finally {
@@ -249,7 +256,7 @@ export function useUpdater(
       const next = await api.cancelDownload();
       if (mountedRef.current) applyStatus(next);
     } catch (error) {
-      onToastRef.current(`取消下载失败：${messageOf(error)}`);
+      onToastRef.current(t("取消下载失败：{error}", { error: messageOf(error) }));
     }
   };
 
@@ -265,7 +272,7 @@ export function useUpdater(
         if (!saved) {
           installingRef.current = false;
           setInstalling(false);
-          onToastRef.current("仍有未保存的笔记修改，已取消安装；请先处理保存提示后重试");
+          onToastRef.current(t("仍有未保存的笔记修改，已取消安装；请先处理保存提示后重试"));
           return;
         }
       }
@@ -279,7 +286,7 @@ export function useUpdater(
       } catch {
         // Keep the original install error message when status cannot be read.
       }
-      onToastRef.current(`无法启动安装程序：${messageOf(error)}`);
+      onToastRef.current(t("无法启动安装程序：{error}", { error: messageOf(error) }));
     }
   };
 
@@ -299,7 +306,7 @@ export function useUpdater(
   const toggleAutoUpdate = async () => {
     const current = statusRef.current;
     if (!current) {
-      onToastRef.current("更新服务尚未就绪，请稍后再试");
+      onToastRef.current(t("更新服务尚未就绪，请稍后再试"));
       return;
     }
     const next = !current.autoUpdate;
@@ -314,13 +321,13 @@ export function useUpdater(
         } else if (saved.status === "downloading") {
           showDialog(true);
         } else {
-          onToastRef.current("已开启自动更新，正在检查更新");
+          onToastRef.current(t("已开启自动更新，正在检查更新"));
           void performCheckRef.current(true, true);
         }
       }
     } catch (error) {
       if (mountedRef.current) applyStatus(current);
-      onToastRef.current(`无法保存自动更新设置：${messageOf(error)}`);
+      onToastRef.current(t("无法保存自动更新设置：{error}", { error: messageOf(error) }));
     }
   };
 

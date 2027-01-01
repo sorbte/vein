@@ -73,6 +73,7 @@
     callbackSeq: 0,
     callbacks: new Map(),
     notifications: [],
+    runtimeSettings: null,
   };
   window.__backend = state;
 
@@ -81,7 +82,7 @@
     configDir: "/tmp/config",
     configFile: "/tmp/config/runtime.json",
     cacheDir: "/tmp/cache",
-    settings: {
+    settings: state.runtimeSettings ?? {
       http: {
         enabled: false,
         bind_addr: "127.0.0.1",
@@ -129,6 +130,7 @@
         graph_tag_filter: "",
         editor_mode_default: "edit",
         theme: "dark",
+        language: "zh-CN",
         archived_origin: {},
         note_style: {
           page_width: "default",
@@ -233,6 +235,11 @@
     "plugin:event|listen": () => 1,
     "plugin:event|unlisten": () => null,
     runtime_snapshot: () => runtime(),
+    runtime_save_settings: (args) => {
+      state.calls.push({ cmd: "runtime_save_settings", args });
+      if (args.settings) state.runtimeSettings = args.settings;
+      return runtime();
+    },
     runtime_mark_notification_read: (args) => {
       state.calls.push({ cmd: "runtime_mark_notification_read", args });
       state.notifications = state.notifications.map((item) =>

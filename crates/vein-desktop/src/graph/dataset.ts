@@ -3,6 +3,7 @@ import { freeChainCoords } from "./layout.ts";
 import type { GraphDataset, GraphNode, GraphNodeKind, GraphViewData } from "./types";
 import { normalizeNoteIdKey, noteIdFromLinkTarget } from "../lib/backlinks.ts";
 import type { BackendLinkGraph } from "../lib/backend";
+import { t } from "../i18n/core.ts";
 
 /**
  * Real knowledge-graph dataset.
@@ -95,7 +96,7 @@ function blockHtmlSnippets(note: Note): string[] {
 }
 
 function displayTitle(title: string | undefined): string {
-  return String(title || "").trim() || "未命名笔记";
+  return String(title || "").trim() || t("未命名笔记");
 }
 
 function tagsOf(note: Note): string[] {

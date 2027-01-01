@@ -1233,6 +1233,7 @@ mod tests {
             graph_max_nodes: 1500,
             editor_mode_default: "source".into(),
             theme: "light".into(),
+            language: "en".into(),
             archived_origin: Default::default(),
             note_style: note_style.clone(),
         };
@@ -1241,6 +1242,7 @@ mod tests {
         assert_eq!(runtime.settings().ui.graph_layout, "grid");
         assert_eq!(runtime.settings().ui.graph_mode, "wander");
         assert_eq!(runtime.settings().ui.theme, "light");
+        assert_eq!(runtime.settings().ui.language, "en");
         assert_eq!(runtime.settings().ui.graph_max_nodes, 1500);
         assert_eq!(runtime.settings().ui.note_style, note_style);
         runtime.shutdown();

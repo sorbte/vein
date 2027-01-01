@@ -9,6 +9,25 @@
 
 import type { Block } from "../data/workspace";
 import type { BackendLinkGraph, BackendResolvedLink } from "./backend";
+import { t } from "../i18n/core.ts";
+
+/**
+ * Render-time labels for derived backlink fields. Derivation itself keeps the
+ * canonical Chinese tokens so memoized data stays language-neutral.
+ */
+export function backlinkTypeLabel(type: string): string {
+  return type === "引用" ? t("引用", undefined, "backlink") : t(type);
+}
+
+export function backlinkSourceLabel(source: string): string {
+  return String(source ?? "").trim() ? source : t("未命名笔记");
+}
+
+export function backlinkContextLabel(context: string): string {
+  const raw = String(context ?? "");
+  const heading = /^来自「([\s\S]*)」$/.exec(raw);
+  return heading ? t("来自「{heading}」", { heading: heading[1] }) : t(raw);
+}
 
 export interface DerivedBacklink {
   source: string;
@@ -335,7 +354,10 @@ export function deriveBacklinks(
           const excerpt = truncate(plainText(html) || link.label, 88);
           const type = anchor ? (anchor.startsWith("^") ? "块引用" : "标题引用") : "引用";
           const backlink: DerivedBacklink = {
-            source: source.title.trim() || "未命名笔记",
+            // Keep the raw (possibly empty) title; the render-time label
+            // helper supplies the localized fallback without confusing a real
+            // note literally titled "未命名笔记" with an untitled one.
+            source: source.title.trim(),
             type,
             quote: excerpt ? `“${excerpt}”` : "",
             context: heading ? `来自「${heading}」` : "提到了这篇笔记",
@@ -434,7 +456,7 @@ export function deriveBacklinksFromGraph(
     const excerpt = truncate(String(link.context || "").replace(/\s+/g, " ").trim(), 88);
     const heading = String(link.source_heading || "").trim();
     (result[target.id] ??= []).push({
-      source: String(link.source_title || "").trim() || "未命名笔记",
+      source: String(link.source_title || "").trim(),
       type,
       quote: excerpt ? `“${excerpt}”` : "",
       context: heading ? `来自「${heading}」` : "提到了这篇笔记",

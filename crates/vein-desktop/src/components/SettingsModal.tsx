@@ -51,6 +51,7 @@ import {
   type NoteStyle,
   type NoteStylePatch,
 } from "../lib/noteStyle";
+import { t, useI18n, type Locale } from "../i18n";
 
 export type SettingsTab = "mcp" | "keys" | "inspect" | "data" | "graph" | "appearance" | "update";
 
@@ -60,6 +61,8 @@ interface SettingsModalProps {
   resolvedTheme: "light" | "dark";
   globalNoteStyle: NoteStyle;
   onGlobalNoteStyleChange: (patch: NoteStylePatch) => void;
+  language?: Locale;
+  onLanguageChange?: (language: Locale) => void;
   onTabChange: (tab: SettingsTab) => void;
   onThemePreference: (preference: ThemePreference) => void;
   graphPreferences: GraphPreferences;
@@ -194,9 +197,9 @@ function formatKeyTime(value?: string | null): string {
 }
 
 function protectionLabel(value?: string | null): string {
-  if (!value) return "本机凭据";
-  if (value === "windows-dpapi") return "系统凭据";
-  if (value === "device-file") return "设备密钥文件";
+  if (!value) return t("本机凭据");
+  if (value === "windows-dpapi") return t("系统凭据");
+  if (value === "device-file") return t("设备密钥文件");
   return value;
 }
 
@@ -271,19 +274,19 @@ function cronInputFromSchedule(schedule: RuntimeDesktopSettings["background"]["p
 
 function scopeSummary(scopes: Scopes): string {
   const count = INSPECT_SCOPE_IDS.filter((id) => scopes[id]).length;
-  if (count === 3) return "全部范围（3 项）";
-  if (count === 0) return "未选择范围";
-  return `已选 ${count} 项`;
+  if (count === 3) return t("全部范围（3 项）");
+  if (count === 0) return t("未选择范围");
+  return t("已选 {count} 项", { count });
 }
 
 function parseCronField(part: string, min: number, max: number, label: string): string {
   for (const raw of part.split(",")) {
     const item = raw.trim();
-    if (!item) return `${label}段存在空项。`;
+    if (!item) return t("{label}段存在空项。", { label });
     const [rangeRaw, stepRaw, ...rest] = item.split("/");
-    if (rest.length > 0) return `${label}段格式无效：${item}`;
+    if (rest.length > 0) return t("{label}段格式无效：{item}", { label, item });
     if (stepRaw !== undefined) {
-      if (!/^\d+$/.test(stepRaw) || Number(stepRaw) < 1) return `${label}段步长必须大于 0。`;
+      if (!/^\d+$/.test(stepRaw) || Number(stepRaw) < 1) return t("{label}段步长必须大于 0。", { label });
     }
     let start: number;
     let end: number;
@@ -292,22 +295,22 @@ function parseCronField(part: string, min: number, max: number, label: string): 
       end = max;
     } else if (rangeRaw.includes("-")) {
       const [a, b] = rangeRaw.split("-");
-      if (!/^\d+$/.test(a) || !/^\d+$/.test(b)) return `${label}段范围无效：${item}`;
+      if (!/^\d+$/.test(a) || !/^\d+$/.test(b)) return t("{label}段范围无效：{item}", { label, item });
       start = Number(a);
       end = Number(b);
     } else {
-      if (!/^\d+$/.test(rangeRaw)) return `${label}段数值无效：${item}`;
+      if (!/^\d+$/.test(rangeRaw)) return t("{label}段数值无效：{item}", { label, item });
       start = Number(rangeRaw);
       end = stepRaw !== undefined ? max : start;
     }
-    if (start < min || end > max || start > end) return `${label}段超出允许范围（${min}–${max}）。`;
+    if (start < min || end > max || start > end) return t("{label}段超出允许范围（{min}–{max}）。", { label, min, max });
   }
   return "";
 }
 
 function validateCronExpression(value: string): string {
   const fields = value.trim().split(/\s+/).filter(Boolean);
-  if (fields.length !== 5) return "巡检 Cron 表达式必须为 5 段（分 时 日 月 周），例如 30 9 * * *。";
+  if (fields.length !== 5) return t("巡检 Cron 表达式必须为 5 段（分 时 日 月 周），例如 30 9 * * *。");
   const specs: Array<[number, number, string]> = [
     [0, 59, "分钟"],
     [0, 23, "小时"],
@@ -317,7 +320,7 @@ function validateCronExpression(value: string): string {
   ];
   for (let index = 0; index < specs.length; index += 1) {
     const [min, max, label] = specs[index];
-    const problem = parseCronField(fields[index], min, max, label);
+    const problem = parseCronField(fields[index], min, max, t(label, undefined, "cron"));
     if (problem) return problem;
   }
   return "";
@@ -326,23 +329,23 @@ function validateCronExpression(value: string): string {
 function validateEndpointDraft(draft: EndpointDraftState, protocol: EndpointProtocol): string {
   if (!draft.enabled) return "";
   const bind = draft.bindAddr.trim().toLowerCase();
-  if (!bind) return `${protocol === "https" ? "HTTPS" : "HTTP"} 监听地址不能为空。`;
+  if (!bind) return t("{protocol} 监听地址不能为空。", { protocol: protocol === "https" ? "HTTPS" : "HTTP" });
   if (protocol === "http") {
     const loopback =
       bind === "localhost" ||
       bind === "::1" ||
       bind === "[::1]" ||
       /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(bind);
-    if (!loopback) return "HTTP 协议仅支持本机监听地址；非本机访问请使用 HTTPS。";
+    if (!loopback) return t("HTTP 协议仅支持本机监听地址；非本机访问请使用 HTTPS。");
   }
   const port = Number(draft.port);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return "端口须为 1–65535 的整数。";
-  if (!draft.token.trim()) return "请填写或生成访问令牌。";
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return t("端口须为 1–65535 的整数。");
+  if (!draft.token.trim()) return t("请填写或生成访问令牌。");
   if (protocol === "https" && "tlsCert" in draft) {
     const https = draft as HttpsDraftState;
     const cert = https.tlsCert.trim();
     const key = https.tlsKey.trim();
-    if (Boolean(cert) !== Boolean(key)) return "TLS 公钥与私钥需成对配置。";
+    if (Boolean(cert) !== Boolean(key)) return t("TLS 公钥与私钥需成对配置。");
   }
   return "";
 }
@@ -354,16 +357,41 @@ function validateEndpointPair(http: EndpointDraftState, https: HttpsDraftState):
     http.bindAddr.trim() === https.bindAddr.trim() &&
     http.port.trim() === https.port.trim()
   ) {
-    return "HTTP 与 HTTPS 不能使用相同的监听地址和端口。";
+    return t("HTTP 与 HTTPS 不能使用相同的监听地址和端口。");
   }
   return "";
 }
 
 function runSummary(run: RuntimePatrolRun): { title: string; body: string } {
-  const time = run.finished_at?.replace("T", " ").slice(0, 16) || "刚刚";
+  const time = run.finished_at?.replace("T", " ").slice(0, 16) || t("刚刚");
   return {
-    title: `最近巡检完成 · ${time}`,
-    body: `${run.summary || "只读巡检已完成"} · 发现 ${run.total_findings} 项，新增 ${run.new_findings} 项${run.notified_system ? " · 已尝试发送系统通知" : ""}`,
+    title: t("最近巡检完成 · {time}", { time }),
+    body: t("{summary} · 发现 {total} 项，新增 {added} 项{notified}", { summary: run.summary || t("只读巡检已完成"), total: run.total_findings, added: run.new_findings, notified: run.notified_system ? t(" · 已尝试发送系统通知") : "" }),
+  };
+}
+
+/** Store language-neutral summary inputs and translate during render so a
+ *  language switch updates even an already displayed patrol summary. */
+type PatrolSummaryState =
+  | { kind: "initial" }
+  | { kind: "run"; run: RuntimePatrolRun }
+  | { kind: "demo"; clock: string; reviewed: boolean; indexChecked: boolean };
+
+function summarizePatrol(state: PatrolSummaryState): { title: string; body: string } {
+  if (state.kind === "run") return runSummary(state.run);
+  if (state.kind === "demo") {
+    const reviewedText = state.reviewed ? t("{count} 篇需要复核", { count: 2 }) : t("未检查评审项");
+    return {
+      title: t("今天 {clock} · 检查 7 篇笔记", { clock: state.clock }),
+      body: t("{reviewed} · 0 条断链/歧义 · {index}", {
+        reviewed: reviewedText,
+        index: state.indexChecked ? t("索引健康") : t("未检查索引"),
+      }),
+    };
+  }
+  return {
+    title: t("今天 09:30 · 检查 7 篇笔记"),
+    body: t("2 篇需要复核 · 0 条断链/歧义 · 索引健康"),
   };
 }
 
@@ -375,6 +403,8 @@ export function SettingsModal({
   resolvedTheme,
   globalNoteStyle,
   onGlobalNoteStyleChange,
+  language = "zh-CN",
+  onLanguageChange,
   onTabChange,
   onThemePreference,
   graphPreferences,
@@ -394,6 +424,8 @@ export function SettingsModal({
   onToggleAutoUpdate,
   onChangeVaultLocation,
 }: SettingsModalProps) {
+  // Subscribe to locale changes so every label retranslates immediately.
+  useI18n();
   const [stdio, setStdio] = useState(false);
   const [stdioPermissions, setStdioPermissions] = useState<WritePermission[]>(["create", "modify"]);
   const [httpDraft, setHttpDraft] = useState<EndpointDraftState>(() => initialHttpDraft());
@@ -410,10 +442,7 @@ export function SettingsModal({
   const [autostart, setAutostart] = useState(false);
   const [inspectBusy, setInspectBusy] = useState(false);
   const [inspectError, setInspectError] = useState("");
-  const [patrolSummary, setPatrolSummary] = useState({
-    title: "今天 09:30 · 检查 7 篇笔记",
-    body: "2 篇需要复核 · 0 条断链/歧义 · 索引健康",
-  });
+  const [patrolSummary, setPatrolSummary] = useState<PatrolSummaryState>({ kind: "initial" });
   const [indexGeneration, setIndexGeneration] = useState("24");
   const [indexLastCheck, setIndexLastCheck] = useState("今天 10:24");
   const [indexBusy, setIndexBusy] = useState(false);
@@ -522,7 +551,7 @@ export function SettingsModal({
       setKeyStatus(status);
     } catch (error) {
       if (!mountedRef.current || seq !== keyLoadSeqRef.current) return;
-      setKeyLoadError(`无法读取密钥库状态：${errorText(error)}`);
+      setKeyLoadError(t("无法读取密钥库状态：{error}", { error: errorText(error) }));
     } finally {
       if (mountedRef.current && seq === keyLoadSeqRef.current) setKeyLoading(false);
     }
@@ -567,7 +596,7 @@ export function SettingsModal({
       syncBackgroundFromSnapshot(snapshot);
       setIndexGeneration(snapshot.indexGeneration || "0");
       setIndexLastCheck(snapshot.recentPatrol ? "最近巡检完成" : "索引已载入");
-      if (snapshot.recentPatrol) setPatrolSummary(runSummary(snapshot.recentPatrol));
+      if (snapshot.recentPatrol) setPatrolSummary({ kind: "run", run: snapshot.recentPatrol });
     };
     if (onGetLatestRuntime) {
       void onGetLatestRuntime()
@@ -577,6 +606,8 @@ export function SettingsModal({
       hydrate(runtime);
     }
   }, []);
+
+  const patrolSummaryText = summarizePatrol(patrolSummary);
 
   const chooseTheme = (value: ThemePreference) => {
     if (themePreference === value) return;
@@ -588,7 +619,7 @@ export function SettingsModal({
   const chooseGraphMode = (value: GraphMode) => {
     if (graphMode === value) return;
     onGraphPreferencesChange({ ...graphPreferences, mode: value });
-    onToast(value === "wander" ? "已切换为「无界漫游」" : "已切换为「经典星团」");
+    onToast(value === "wander" ? t("已切换为「无界漫游」") : t("已切换为「经典星团」"));
   };
 
   const moveGraphMode = (
@@ -635,6 +666,7 @@ export function SettingsModal({
   const typographyTicks = Array.from({ length: 7 }, (_, index) => <span key={index} />);
   const globalWidthOptions = ["standard", "wide"] as const;
   const globalSpacingOptions = ["normal", "relaxed"] as const;
+  const languageOptions = ["zh-CN", "en"] as const;
 
   const commitGraphLimit = (raw: string = graphLimitDraft): boolean => {
     const trimmed = raw.trim();
@@ -645,7 +677,7 @@ export function SettingsModal({
       value >= GRAPH_MAX_NODES_MIN &&
       value <= GRAPH_MAX_NODES_MAX;
     if (!valid) {
-      setGraphLimitError(`请输入 ${GRAPH_MAX_NODES_MIN}–${GRAPH_MAX_NODES_MAX} 之间的整数。`);
+      setGraphLimitError(t("请输入 {min}–{max} 之间的整数。", { min: GRAPH_MAX_NODES_MIN, max: GRAPH_MAX_NODES_MAX }));
       return false;
     }
     setGraphLimitError("");
@@ -654,7 +686,7 @@ export function SettingsModal({
       runtimeRef.current !== null && !isValidGraphMaxNodes(runtimeRef.current.settings.ui.graph_max_nodes);
     if (value !== normalizeGraphMaxNodes(graphPreferences.maxNodes) || persistedInvalid) {
       onGraphPreferencesChange({ ...graphPreferences, maxNodes: value });
-      onToast(`图谱单页最多显示节点数已设为 ${value}`);
+      onToast(t("图谱单页最多显示节点数已设为 {value}", { value }));
     }
     return true;
   };
@@ -685,7 +717,7 @@ export function SettingsModal({
       window.setTimeout(() => {
         finish(false);
         if (seq === mcpSeqRef.current) {
-          onToast(nextEnabled ? "本地 stdio 已即时开启（界面演示）" : "本地 stdio 已即时关闭（界面演示）");
+          onToast(nextEnabled ? t("本地 stdio 已即时开启（界面演示）") : t("本地 stdio 已即时关闭（界面演示）"));
         }
       }, 120);
       return;
@@ -696,15 +728,15 @@ export function SettingsModal({
         finish(false);
         if (seq === mcpSeqRef.current) {
           setMcpError("");
-          onToast(nextEnabled ? "本地 stdio 已即时开启并写入配置" : "本地 stdio 已即时关闭并写入配置");
+          onToast(nextEnabled ? t("本地 stdio 已即时开启并写入配置") : t("本地 stdio 已即时关闭并写入配置"));
         }
       })
       .catch((error) => {
         finish(true);
         if (seq === mcpSeqRef.current) {
           const message = error instanceof Error ? error.message : String(error);
-          setMcpError(`切换本地 stdio 失败：${message}`);
-          onToast("本地 stdio 设置未生效，已恢复原配置");
+          setMcpError(t("切换本地 stdio 失败：{message}", { message }));
+          onToast(t("本地 stdio 设置未生效，已恢复原配置"));
         }
       });
   };
@@ -803,7 +835,7 @@ export function SettingsModal({
           setHttpDraft(candidateHttp);
           httpsDraftRef.current = finalHttps;
           setHttpsDraft(finalHttps);
-          onToast(`${toastText}（界面演示）`);
+          onToast(t("{text}（界面演示）", { text: toastText }));
         }
         return { ok: true };
       } finally {
@@ -828,11 +860,11 @@ export function SettingsModal({
       const latest = runtimeRef.current;
       if (latest) syncMcpFromSnapshot(latest);
       if (seq === mcpSeqRef.current) {
-        setMcpError(`应用 MCP 设置失败：${message}`);
+        setMcpError(t("应用 MCP 设置失败：{message}", { message }));
         setMcpPending((value) => Math.max(0, value - 1));
-        onToast("MCP 设置未生效，已恢复原配置");
+        onToast(t("MCP 设置未生效，已恢复原配置"));
       }
-      return { ok: false, error: `应用 MCP 设置失败：${message}` };
+      return { ok: false, error: t("应用 MCP 设置失败：{message}", { message }) };
     } finally {
       if (pendingKey) setControlPending(pendingKey, false);
     }
@@ -848,7 +880,7 @@ export function SettingsModal({
         "http",
         next,
         httpsDraftRef.current,
-        current.enabled ? "本机 HTTP 服务已关闭" : "本机 HTTP 服务已开启",
+        current.enabled ? t("本机 HTTP 服务已关闭") : t("本机 HTTP 服务已开启"),
         "switch:http",
       );
       return;
@@ -861,7 +893,7 @@ export function SettingsModal({
       "https",
       httpDraftRef.current,
       next,
-      current.enabled ? "本机 HTTPS 服务已关闭" : "本机 HTTPS 服务已开启",
+      current.enabled ? t("本机 HTTPS 服务已关闭") : t("本机 HTTPS 服务已开启"),
       "switch:https",
     );
   };
@@ -878,7 +910,7 @@ export function SettingsModal({
         "http",
         { ...current, permissions },
         httpsDraftRef.current,
-        `${label} 写权限已更新为「${permissionSummary(permissions)}」`,
+        t("{label} 写权限已更新为「{summary}」", { label, summary: permissionSummary(permissions) }),
         `permission:http:${permission}`,
       );
       return;
@@ -889,7 +921,7 @@ export function SettingsModal({
       "https",
       httpDraftRef.current,
       { ...current, permissions },
-      `${label} 写权限已更新为「${permissionSummary(permissions)}」`,
+      t("{label} 写权限已更新为「{summary}」", { label, summary: permissionSummary(permissions) }),
       `permission:https:${permission}`,
     );
   };
@@ -899,17 +931,17 @@ export function SettingsModal({
     if (protocol === "http") {
       const current = httpDraftRef.current;
       if (value === current.token) return;
-      void commitEndpoint("http", { ...current, token: value }, httpsDraftRef.current, `${label} 访问令牌已更新`);
+      void commitEndpoint("http", { ...current, token: value }, httpsDraftRef.current, t("{label} 访问令牌已更新", { label }));
       return;
     }
     const current = httpsDraftRef.current;
     if (value === current.token) return;
-    void commitEndpoint("https", httpDraftRef.current, { ...current, token: value }, `${label} 访问令牌已更新`);
+    void commitEndpoint("https", httpDraftRef.current, { ...current, token: value }, t("{label} 访问令牌已更新", { label }));
   };
 
   const generateToken = (protocol: EndpointProtocol, rotate: boolean) => {
     const label = protocol === "http" ? "HTTP" : "HTTPS";
-    const toastText = rotate ? `已轮换 ${label} 访问令牌` : `已生成 ${label} 访问令牌`;
+    const toastText = rotate ? t("已轮换 {label} 访问令牌", { label }) : t("已生成 {label} 访问令牌", { label });
     if (protocol === "http") {
       const current = httpDraftRef.current;
       void commitEndpoint("http", { ...current, token: makeToken() }, httpsDraftRef.current, toastText);
@@ -922,14 +954,14 @@ export function SettingsModal({
   const copyToken = async (protocol: EndpointProtocol) => {
     const current = protocol === "http" ? httpDraftRef.current : httpsDraftRef.current;
     if (!current.token.trim()) {
-      onToast("当前没有令牌");
+      onToast(t("当前没有令牌"));
       return;
     }
     try {
       await navigator.clipboard.writeText(current.token);
-      onToast("已复制令牌");
+      onToast(t("已复制令牌"));
     } catch {
-      onToast("复制失败，请检查系统剪贴板权限");
+      onToast(t("复制失败，请检查系统剪贴板权限"));
     }
   };
 
@@ -1048,9 +1080,9 @@ export function SettingsModal({
   const copyStdioConfig = async () => {
     try {
       await navigator.clipboard.writeText(stdioConfigText);
-      onToast(runtime ? "已复制 stdio 客户端配置（使用当前本地 vault 路径）" : "已复制 stdio 客户端配置；使用时请把 <VAULT_PATH> 换成实际 vault 路径");
+      onToast(runtime ? t("已复制 stdio 客户端配置（使用当前本地 vault 路径）") : t("已复制 stdio 客户端配置；使用时请把 <VAULT_PATH> 换成实际 vault 路径"));
     } catch {
-      onToast("复制失败，请检查系统剪贴板权限");
+      onToast(t("复制失败，请检查系统剪贴板权限"));
     }
   };
 
@@ -1062,9 +1094,9 @@ export function SettingsModal({
     const draft = protocol === "http" ? httpDraftRef.current : httpsDraftRef.current;
     try {
       await navigator.clipboard.writeText(endpointClientConfigText(protocol, draft));
-      onToast("已复制配置");
+      onToast(t("已复制配置"));
     } catch {
-      onToast("复制失败，请检查系统剪贴板权限");
+      onToast(t("复制失败，请检查系统剪贴板权限"));
     }
   };
 
@@ -1082,15 +1114,16 @@ export function SettingsModal({
       validateEndpointPair(http, https);
     if (validation) {
       setSubError(validation);
-      const field = validation.includes("端口") || validation.includes("相同") ? (isHttps ? "#httpsPort" : "#httpPort") : isHttps ? "#httpsBindAddr" : "#httpBindAddr";
+      const portRelated = validation === t("端口须为 1–65535 的整数。") || validation === t("HTTP 与 HTTPS 不能使用相同的监听地址和端口。");
+      const field = portRelated ? (isHttps ? "#httpsPort" : "#httpPort") : isHttps ? "#httpsBindAddr" : "#httpBindAddr";
       window.requestAnimationFrame(() => subPanelRef.current?.querySelector<HTMLElement>(field)?.focus());
       return;
     }
     setSubSaving(true);
-    const result = await commitEndpoint(isHttps ? "https" : "http", http, https, isHttps ? "HTTPS 监听配置已保存" : "HTTP 监听配置已保存");
+    const result = await commitEndpoint(isHttps ? "https" : "http", http, https, isHttps ? t("HTTPS 监听配置已保存") : t("HTTP 监听配置已保存"));
     setSubSaving(false);
     if (result.ok) closeSubModal();
-    else setSubError(result.error ?? "监听配置未保存。");
+    else setSubError(result.error ?? t("监听配置未保存。"));
   };
 
   const saveTls = async () => {
@@ -1098,15 +1131,15 @@ export function SettingsModal({
     const cert = subDraft.cert.trim();
     const key = subDraft.key.trim();
     if (!cert || !key) {
-      setSubError("TLS 公钥与私钥需成对配置。");
+      setSubError(t("TLS 公钥与私钥需成对配置。"));
       return;
     }
     setSubSaving(true);
     const candidate = { ...httpsDraftRef.current, tlsCert: cert, tlsKey: key, tlsAuto: false };
-    const result = await commitEndpoint("https", httpDraftRef.current, candidate, "TLS 证书已保存并应用");
+    const result = await commitEndpoint("https", httpDraftRef.current, candidate, t("TLS 证书已保存并应用"));
     setSubSaving(false);
     if (result.ok) closeSubModal();
-    else setSubError(result.error ?? "TLS 证书未保存，请检查后重试。");
+    else setSubError(result.error ?? t("TLS 证书未保存，请检查后重试。"));
   };
 
   const runInspectionNow = () => {
@@ -1120,12 +1153,12 @@ export function SettingsModal({
           const snapshot = await onRunPatrolNow();
           runtimeRef.current = snapshot;
           const run = snapshot.recentPatrol;
-          if (run) setPatrolSummary(runSummary(run));
-          onToast("已运行真实只读巡检");
+          if (run) setPatrolSummary({ kind: "run", run });
+          onToast(t("已运行真实只读巡检"));
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          setInspectError(`巡检失败：${message}`);
-          onToast("巡检失败，请查看错误信息");
+          setInspectError(t("巡检失败：{message}", { message }));
+          onToast(t("巡检失败，请查看错误信息"));
         } finally {
           setInspectBusy(false);
         }
@@ -1136,24 +1169,28 @@ export function SettingsModal({
       setInspectBusy(false);
       const now = new Date();
       const clock = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-      const reviewed = scopes.review ? 2 : 0;
-      const body = `${reviewed ? `${reviewed} 篇需要复核` : "未检查评审项"} · 0 条断链/歧义 · ${scopes.index ? "索引健康" : "未检查索引"}`;
-      const title = `今天 ${clock} · 检查 7 篇笔记`;
-      setPatrolSummary({ title, body });
+      const summaryState: PatrolSummaryState = {
+        kind: "demo",
+        clock,
+        reviewed: scopes.review,
+        indexChecked: scopes.index,
+      };
+      setPatrolSummary(summaryState);
+      const { title, body } = summarizePatrol(summaryState);
       if (inAppNotify) {
         onAddNotification?.({
           id: `notice-manual-${Date.now()}`,
-          group: "今天",
-          kind: "巡检摘要",
-          time: "刚刚",
-          title: "2 条笔记需要重新评审",
+          group: t("今天"),
+          kind: t("巡检摘要"),
+          time: t("刚刚"),
+          title: t("2 条笔记需要重新评审"),
           body: `${title}\n${body}`,
-          action: "显示评审笔记",
+          action: t("显示评审笔记"),
           target: "filter:review",
           unread: true,
         });
       }
-      onToast("巡检完成（界面演示）；真实后台只读巡检待接入");
+      onToast(t("巡检完成（界面演示）；真实后台只读巡检待接入"));
     }, 620);
   };
 
@@ -1168,7 +1205,7 @@ export function SettingsModal({
     try {
       if (!runtimeRef.current || !onUpdateRuntimeSettings) {
         await sleep(120);
-        onToast(`${toastText}（界面演示）`);
+        onToast(t("{text}（界面演示）", { text: toastText }));
         return true;
       }
       const snapshot = await onUpdateRuntimeSettings((latest) => ({
@@ -1186,8 +1223,8 @@ export function SettingsModal({
       const latest = runtimeRef.current;
       if (latest) syncBackgroundFromSnapshot(latest);
       if (seq === backgroundSeqRef.current) {
-        setInspectError(`应用失败：${message}`);
-        onToast("设置未生效，已恢复原配置");
+        setInspectError(t("应用失败：{message}", { message }));
+        onToast(t("设置未生效，已恢复原配置"));
       }
       return false;
     } finally {
@@ -1200,7 +1237,7 @@ export function SettingsModal({
     setPatrolEnabled(next);
     void applyBackgroundChange(
       (background) => ({ ...background, patrol: { ...background.patrol, enabled: next } }),
-      next ? "后台定时巡检已开启并即时生效" : "后台定时巡检已关闭并即时生效",
+      next ? t("后台定时巡检已开启并即时生效") : t("后台定时巡检已关闭并即时生效"),
       "switch:patrolEnabled",
     );
   };
@@ -1229,7 +1266,7 @@ export function SettingsModal({
           },
         },
       }),
-      "巡检配置已保存并生效",
+      t("巡检配置已保存并生效"),
     );
     setSubSaving(false);
     if (ok) {
@@ -1237,7 +1274,7 @@ export function SettingsModal({
       setScopes(nextScopes);
       closeSubModal();
     } else {
-      setSubError(inspectError || "巡检配置未保存，请重试。");
+      setSubError(inspectError || t("巡检配置未保存，请重试。"));
     }
   };
 
@@ -1249,7 +1286,7 @@ export function SettingsModal({
         ...background,
         patrol: { ...background.patrol, notifications_paused: paused },
       }),
-      paused ? "通知已暂停并即时生效" : "通知已开启并即时生效",
+      paused ? t("通知已暂停并即时生效") : t("通知已开启并即时生效"),
       "switch:notificationsPaused",
     );
   };
@@ -1272,10 +1309,10 @@ export function SettingsModal({
           runtimeRef.current = snapshot;
           setIndexGeneration(snapshot.indexGeneration || "0");
           setIndexLastCheck("刚刚重建");
-          onToast("索引缓存已重建并写入本地缓存");
+          onToast(t("索引缓存已重建并写入本地缓存"));
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          onToast(message ? `索引重建失败：${message}` : "索引重建失败");
+          onToast(message ? t("索引重建失败：{message}", { message }) : t("索引重建失败"));
         } finally {
           setIndexBusy(false);
         }
@@ -1286,7 +1323,7 @@ export function SettingsModal({
       setIndexBusy(false);
       setIndexGeneration((value) => String(Number(value) + 1));
       setIndexLastCheck("刚刚重建");
-      onToast("索引缓存已重建（界面演示）");
+      onToast(t("索引缓存已重建（界面演示）"));
     }, 680);
   };
 
@@ -1294,15 +1331,15 @@ export function SettingsModal({
     if (runtimeRef.current) {
       try {
         const opened = await backendOpenRuntimeConfig();
-        onToast(`已打开本机运行时配置文件：${opened}`);
+        onToast(t("已打开本机运行时配置文件：{path}", { path: opened }));
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        onToast(`打开配置文件失败：${message}`);
+        onToast(t("打开配置文件失败：{message}", { message }));
       }
       return;
     }
     const preview = {
-      notice: "知脉桌面端 · 本机 UI 设置预览（非运行时生效配置；不写入 vault）",
+      notice: t("知脉桌面端 · 本机 UI 设置预览（非运行时生效配置；不写入 vault）"),
       generatedAt: new Date().toISOString(),
       ui: {
         themePreference,
@@ -1334,23 +1371,23 @@ export function SettingsModal({
           notificationsPaused,
           trayResident,
           autostart,
-          lastSummary: patrolSummary,
+          lastSummary: { title: patrolSummaryText.title, body: patrolSummaryText.body },
         },
-        index: { generation: indexGeneration, lastCheck: indexLastCheck },
+        index: { generation: indexGeneration, lastCheck: t(indexLastCheck) },
       },
     };
     const content = JSON.stringify(preview, null, 2);
     try {
       const opened = await openSettingsPreview(content);
       if (opened) {
-        onToast("已打开本机设置预览文件（仅 UI 状态，不作用于运行时或 vault）");
+        onToast(t("已打开本机设置预览文件（仅 UI 状态，不作用于运行时或 vault）"));
         return;
       }
       downloadTextFile("zhimai-settings-preview.json", content, "application/json");
-      onToast("已下载本机设置预览文件（仅 UI 状态，不作用于运行时或 vault）");
+      onToast(t("已下载本机设置预览文件（仅 UI 状态，不作用于运行时或 vault）"));
     } catch (error) {
       console.error("Unable to open settings preview", error);
-      onToast("打开设置预览失败，请重试");
+      onToast(t("打开设置预览失败，请重试"));
     }
   };
 
@@ -1390,10 +1427,10 @@ export function SettingsModal({
       setKeyLoadError("");
       setKeyStatus(status);
       closeSubModal(true, true);
-      onToast(`已更换主密钥 · ${status.secrets_count ?? 0} 个秘密已重新包裹，笔记未改写`);
+      onToast(t("已更换主密钥 · {count} 个秘密已重新包裹，笔记未改写", { count: status.secrets_count ?? 0 }));
     } catch (error) {
       if (!mountedRef.current) return;
-      setKeyError(`更换主密钥失败：${errorText(error)}`);
+      setKeyError(t("更换主密钥失败：{error}", { error: errorText(error) }));
     } finally {
       keyBusyRef.current = null;
       if (mountedRef.current) setKeyBusy(null);
@@ -1404,11 +1441,11 @@ export function SettingsModal({
     if (keyDemo || keyBusyRef.current) return;
     const length = passphraseLength(keyPassphrase);
     if (length < 12) {
-      setKeyError(`恢复口令至少需要 12 个字符（当前 ${length} 个）。`);
+      setKeyError(t("恢复口令至少需要 12 个字符（当前 {length} 个）。", { length }));
       return;
     }
     if (keyPassphrase !== keyPassphraseConfirm) {
-      setKeyError("两次输入的恢复口令不一致。");
+      setKeyError(t("两次输入的恢复口令不一致。"));
       return;
     }
     keyBusyRef.current = "export";
@@ -1420,10 +1457,10 @@ export function SettingsModal({
       const filename = keyBackupFilename();
       downloadTextFile(filename, backup, "application/json");
       closeSubModal(true, true);
-      onToast(`已导出恢复备份 ${filename} · 请妥善保存恢复口令`);
+      onToast(t("已导出恢复备份 {filename} · 请妥善保存恢复口令", { filename }));
     } catch (error) {
       if (!mountedRef.current) return;
-      setKeyError(`导出恢复备份失败：${errorText(error)}`);
+      setKeyError(t("导出恢复备份失败：{error}", { error: errorText(error) }));
     } finally {
       keyBusyRef.current = null;
       if (mountedRef.current) setKeyBusy(null);
@@ -1433,11 +1470,11 @@ export function SettingsModal({
   const confirmImportKey = async () => {
     if (keyDemo || keyBusyRef.current) return;
     if (!keyImportFile) {
-      setKeyError("请选择恢复备份文件（.veinkey）。");
+      setKeyError(t("请选择恢复备份文件（.veinkey）。"));
       return;
     }
     if (!keyPassphrase) {
-      setKeyError("请输入恢复口令。");
+      setKeyError(t("请输入恢复口令。"));
       return;
     }
     keyBusyRef.current = "import";
@@ -1451,12 +1488,12 @@ export function SettingsModal({
       setKeyLoadError("");
       setKeyStatus(status);
       closeSubModal(true, true);
-      onToast(`已导入恢复备份 · ${status.secrets_count ?? 0} 个秘密块已恢复`);
+      onToast(t("已导入恢复备份 · {count} 个秘密块已恢复", { count: status.secrets_count ?? 0 }));
     } catch (error) {
       if (!mountedRef.current) return;
       // The backend validates before replacing the keystore; keep this dialog
       // open with the selected file so the user can correct the passphrase.
-      setKeyError(`导入恢复失败：${errorText(error)}`);
+      setKeyError(t("导入恢复失败：{error}", { error: errorText(error) }));
     } finally {
       keyBusyRef.current = null;
       if (mountedRef.current) setKeyBusy(null);
@@ -1476,14 +1513,14 @@ export function SettingsModal({
       if (!mountedRef.current) return;
       if (!text.trim()) {
         setKeyImportFile(null);
-        setKeyFileError("备份文件内容为空，请选择有效的 .veinkey 恢复备份。");
+        setKeyFileError(t("备份文件内容为空，请选择有效的 .veinkey 恢复备份。"));
         return;
       }
       setKeyImportFile({ name: file.name, text });
     } catch (error) {
       if (!mountedRef.current) return;
       setKeyImportFile(null);
-      setKeyFileError(`无法读取备份文件：${errorText(error)}`);
+      setKeyFileError(t("无法读取备份文件：{error}", { error: errorText(error) }));
     }
   };
 
@@ -1501,20 +1538,20 @@ export function SettingsModal({
   const keyProtection = protectionLabel(displayKeyStatus?.protection);
   const keyProtectionHint =
     displayKeyStatus?.protection === "device-file"
-      ? "绑定本机设备密钥文件；换机或重装后用恢复备份。"
-      : "绑定当前系统账户；换机或重装后用恢复备份。";
-  const keyDescription = `保存在本机 JSON 密钥库中，由${keyProtection}保护；你不需要输入或记住密钥。已为 ${keySecretsCount} 个秘密块加密。`;
+      ? t("绑定本机设备密钥文件；换机或重装后用恢复备份。")
+      : t("绑定当前系统账户；换机或重装后用恢复备份。");
+  const keyDescription = t("保存在本机 JSON 密钥库中，由{protection}保护；你不需要输入或记住密钥。已为 {count} 个秘密块加密。", { protection: keyProtection, count: keySecretsCount });
   const keyBadge = keyDemo
-    ? "界面演示"
+    ? t("界面演示")
     : keyReadingPending
-      ? "正在读取…"
+      ? t("正在读取…")
       : keyLoadError && !keyStatus
-        ? "读取失败"
+        ? t("读取失败")
         : keyStatus
           ? keyStatus.initialized
-            ? "已启用"
-            : "未启用"
-          : "未加载";
+            ? t("已启用")
+            : t("未启用")
+          : t("未加载");
   const keyActionButtons = (
     <>
       <button
@@ -1522,30 +1559,30 @@ export function SettingsModal({
         data-key-action="rotate"
         type="button"
         disabled={keyActionsDisabled}
-        title={keyDemo ? "界面演示：未连接本机密钥库" : !keyStatus ? "需要先读取密钥库状态" : undefined}
+        title={keyDemo ? t("界面演示：未连接本机密钥库") : !keyStatus ? t("需要先读取密钥库状态") : undefined}
         onClick={(event) => openKeyRotate(event.currentTarget)}
       >
-        <Icon name="ic-tabler-repeat-outline" /><span>更换主密钥</span>
+        <Icon name="ic-tabler-repeat-outline" /><span>{t("更换主密钥")}</span>
       </button>
       <button
         className="page-action"
         data-key-action="export"
         type="button"
         disabled={keyActionsDisabled}
-        title={keyDemo ? "界面演示：未连接本机密钥库" : !keyStatus ? "需要先读取密钥库状态" : undefined}
+        title={keyDemo ? t("界面演示：未连接本机密钥库") : !keyStatus ? t("需要先读取密钥库状态") : undefined}
         onClick={(event) => openKeyExport(event.currentTarget)}
       >
-        <Icon name="ic-tabler-download-outline" /><span>导出恢复备份</span>
+        <Icon name="ic-tabler-download-outline" /><span>{t("导出恢复备份")}</span>
       </button>
       <button
         className="page-action"
         data-key-action="import"
         type="button"
         disabled={keyImportDisabled}
-        title={keyDemo ? "界面演示：未连接本机密钥库" : undefined}
+        title={keyDemo ? t("界面演示：未连接本机密钥库") : undefined}
         onClick={(event) => openKeyImport(event.currentTarget)}
       >
-        <Icon name="ic-tabler-arrow-back-up-outline" /><span>导入恢复</span>
+        <Icon name="ic-tabler-arrow-back-up-outline" /><span>{t("导入恢复")}</span>
       </button>
     </>
   );
@@ -1575,30 +1612,30 @@ export function SettingsModal({
   const activeHttpsLabel = accessLabel(activeHttpsPermissions);
   const stdioLabel = accessLabel(stdioPermissions);
   const httpServiceDesc = !httpDraft.enabled
-    ? "默认关闭；开启后在该协议地址上提供 MCP 服务。"
+    ? t("默认关闭；开启后在该协议地址上提供 MCP 服务。")
     : httpRunning
-      ? `运行中 · http://${runtime?.httpStatus.http_bound_addr ?? `${httpDraft.bindAddr}:${httpDraft.port}`} · ${activeHttpLabel}`
-      : "已停止。";
+      ? t("运行中 · {url} · {access}", { url: `http://${runtime?.httpStatus.http_bound_addr ?? `${httpDraft.bindAddr}:${httpDraft.port}`}`, access: activeHttpLabel })
+      : t("已停止。");
   const httpsServiceDesc = !httpsDraft.enabled
-    ? "默认关闭；开启后使用 TLS 提供 MCP 服务。"
+    ? t("默认关闭；开启后使用 TLS 提供 MCP 服务。")
     : httpsRunning
-      ? `运行中 · https://${runtime?.httpStatus.https_bound_addr ?? `${httpsDraft.bindAddr}:${httpsDraft.port}`} · ${activeHttpsLabel}`
+      ? t("运行中 · {url} · {access}", { url: `https://${runtime?.httpStatus.https_bound_addr ?? `${httpsDraft.bindAddr}:${httpsDraft.port}`}`, access: activeHttpsLabel })
       : mcpPending > 0 && (!httpsDraft.tlsCert.trim() || !httpsDraft.tlsKey.trim())
-        ? "正在准备自签名证书…"
-        : "已停止。";
+        ? t("正在准备自签名证书…")
+        : t("已停止。");
   const tlsPairReady = Boolean(httpsDraft.tlsCert.trim() && httpsDraft.tlsKey.trim());
   const tlsSummary = tlsPairReady
     ? httpsDraft.tlsAuto
-      ? "已自动生成自签名证书，可替换为自己的证书。"
-      : "已配置公钥与私钥，用于 HTTPS 协议。"
+      ? t("已自动生成自签名证书，可替换为自己的证书。")
+      : t("已配置公钥与私钥，用于 HTTPS 协议。")
     : Boolean(httpsDraft.tlsCert.trim()) !== Boolean(httpsDraft.tlsKey.trim())
-      ? "配置未完成，请补齐公钥与私钥。"
-      : "未配置，开启 HTTPS 时将自动生成自签名证书。";
+      ? t("配置未完成，请补齐公钥与私钥。")
+      : t("未配置，开启 HTTPS 时将自动生成自签名证书。");
   const badgeParts: string[] = [];
   if (stdio) badgeParts.push(`stdio ${stdioLabel}`);
   if (httpDraft.enabled) badgeParts.push(`HTTP ${activeHttpLabel}`);
   if (httpsDraft.enabled) badgeParts.push(`HTTPS ${activeHttpsLabel}`);
-  const stateBadge = mcpPending > 0 ? "正在应用…" : badgeParts.length ? badgeParts.join(" · ") : "已关闭";
+  const stateBadge = mcpPending > 0 ? t("正在应用…") : badgeParts.length ? badgeParts.join(" · ") : t("已关闭");
 
   const stopBackdrop = (event: ReactMouseEvent<HTMLDivElement>) => {
     event.stopPropagation();
@@ -1618,50 +1655,50 @@ export function SettingsModal({
       (vaultTargetKind === "new" || vaultTargetKind === "existing"),
   );
   const vaultTargetHint = vaultLocationChecking
-    ? "正在检查…"
+    ? t("正在检查…")
     : !vaultLocationTarget
-      ? "尚未选择"
+      ? t("尚未选择")
       : vaultTargetSame
-        ? "与当前位置相同"
+        ? t("与当前位置相同")
         : !vaultLocationProbe
-          ? "正在检查…"
+          ? t("正在检查…")
           : vaultTargetKind === "new"
-            ? "空文件夹 · 可复制并切换"
+            ? t("空文件夹 · 可复制并切换")
             : vaultTargetKind === "existing"
-              ? "已有知脉笔记库 · 直接切换"
+              ? t("已有知脉笔记库 · 直接切换")
               : vaultTargetKind === "nonEmpty"
-                ? "非空且不是知脉笔记库"
-                : "无法访问";
+                ? t("非空且不是知脉笔记库")
+                : t("无法访问");
   const vaultTargetMeta = !vaultLocationTarget
-    ? "请选择一个文件夹作为新位置"
+    ? t("请选择一个文件夹作为新位置")
     : !vaultLocationProbe
-      ? "正在检查所选位置…"
+      ? t("正在检查所选位置…")
       : vaultTargetSame
-        ? "目标位置就是当前笔记库"
+        ? t("目标位置就是当前笔记库")
         : vaultTargetKind === "new"
-          ? "目标为空或尚不存在"
+          ? t("目标为空或尚不存在")
           : vaultTargetKind === "existing"
-            ? `已有笔记库 · ${vaultLocationProbe.noteCount} 篇笔记`
+            ? t("已有笔记库 · {count} 篇笔记", { count: vaultLocationProbe.noteCount })
             : vaultTargetKind === "nonEmpty"
-              ? "此文件夹不是空的，也不是知脉笔记库"
-              : vaultLocationProbe.message || "无法访问该位置";
+              ? t("此文件夹不是空的，也不是知脉笔记库")
+              : vaultLocationProbe.message || t("无法访问该位置");
   const vaultModalDescription = !vaultLocationTarget
-    ? "先为当前笔记库选择一个新的位置。"
+    ? t("先为当前笔记库选择一个新的位置。")
     : vaultTargetKind === "new"
-      ? "目标为空或尚不存在：复制到新位置，再切换过去。"
+      ? t("目标为空或尚不存在：复制到新位置，再切换过去。")
       : vaultTargetKind === "existing"
-        ? "目标已是知脉笔记库：直接切换过去。"
-        : "这个位置不能用作新的笔记库位置。";
-  const vaultActionLabel = vaultTargetKind === "existing" ? "切换到此笔记库" : "复制并切换";
+        ? t("目标已是知脉笔记库：直接切换过去。")
+        : t("这个位置不能用作新的笔记库位置。");
+  const vaultActionLabel = vaultTargetKind === "existing" ? t("切换到此笔记库") : t("复制并切换");
   const vaultTargetInvalidMessage =
     !vaultLocationTarget || vaultLocationChecking || !vaultLocationProbe
       ? ""
       : vaultTargetSame
-        ? "目标位置就是当前笔记库，请选择其他位置。"
+        ? t("目标位置就是当前笔记库，请选择其他位置。")
         : vaultTargetKind === "nonEmpty"
-          ? "目标非空且不是知脉笔记库，无法作为新位置。请选择空文件夹或已有知脉笔记库所在的文件夹。"
+          ? t("目标非空且不是知脉笔记库，无法作为新位置。请选择空文件夹或已有知脉笔记库所在的文件夹。")
           : vaultTargetKind === "unavailable"
-            ? vaultLocationProbe.message || "无法访问这个位置。"
+            ? vaultLocationProbe.message || t("无法访问这个位置。")
             : "";
 
   const openVaultLocation = () => {
@@ -1799,16 +1836,16 @@ export function SettingsModal({
         onMouseDown={(event) => event.stopPropagation()}
       >
         <header className="settings-modal-head">
-          <h1 className="settings-modal-title" id="settingsModalTitle">设置</h1>
+          <h1 className="settings-modal-title" id="settingsModalTitle">{t("设置")}</h1>
           <div className="settings-modal-head-actions">
-            <button className="page-action" type="button" title={runtime ? "打开真实的本机运行时配置 desktop-settings.toml" : "打开本机 UI 设置预览文件（不写入 vault，不是运行时生效配置）"} onClick={() => void openConfigFile()}>打开配置文件</button>
-            <button className="modal-close-btn" type="button" aria-label="关闭设置" title="关闭 (Esc)" onClick={onClose}>
+            <button className="page-action" type="button" title={runtime ? t("打开真实的本机运行时配置 desktop-settings.toml") : t("打开本机 UI 设置预览文件（不写入 vault，不是运行时生效配置）")} onClick={() => void openConfigFile()}>{t("打开配置文件")}</button>
+            <button className="modal-close-btn" type="button" aria-label={t("关闭设置")} title={t("关闭 (Esc)")} onClick={onClose}>
               <Icon name="ic-tabler-x-outline" />
             </button>
           </div>
         </header>
         <div className="settings-shell">
-          <nav className="settings-nav" aria-label="设置分类">
+          <nav className="settings-nav" aria-label={t("设置分类")}>
             {NAV.map((item) => (
               <button
                 className={`settings-nav-item${tab === item.id ? " is-active" : ""}`}
@@ -1818,33 +1855,33 @@ export function SettingsModal({
                 onClick={() => onTabChange(item.id)}
               >
                 <Icon name={item.icon} />
-                <span>{item.label}</span>
+                <span>{t(item.label)}</span>
               </button>
             ))}
           </nav>
           <div className="settings-content settings-pane" id="settingsContent">
             {tab === "mcp" ? (
-              <section className="settings-panel" data-settings-panel="mcp" aria-label="AI 与 MCP 设置">
+              <section className="settings-panel" data-settings-panel="mcp" aria-label={t("AI 与 MCP 设置")}>
                 <div className="settings-panel-head">
-                  <h2 className="settings-panel-title">AI 与 MCP</h2>
-                  <span className="settings-state" id="mcpStatusBadge" title="按当前已生效的设置显示；修改后自动校验并保存。">{stateBadge}</span>
+                  <h2 className="settings-panel-title">{t("AI 与 MCP")}</h2>
+                  <span className="settings-state" id="mcpStatusBadge" title={t("按当前已生效的设置显示；修改后自动校验并保存。")}>{stateBadge}</span>
                 </div>
                 {mcpError ? <p className="settings-inline-notice" role="alert" style={{ display: "block" }}>{mcpError}</p> : null}
-                <p className="settings-section-label">stdio 访问方式</p>
-                <div className="settings-card" id="stdioCard" role="group" aria-label="本地 stdio 设置">
+                <p className="settings-section-label">{t("stdio 访问方式")}</p>
+                <div className="settings-card" id="stdioCard" role="group" aria-label={t("本地 stdio 设置")}>
                   <div className="setting-row">
                     <div className="setting-copy">
-                      <h3>本地 stdio</h3>
-                      <p>按需启动，不常驻后台。</p>
+                      <h3>{t("本地 stdio")}</h3>
+                      <p>{t("按需启动，不常驻后台。")}</p>
                     </div>
-                    <Switch checked={stdio} label="本地 stdio" pending={pendingControls.has("switch:stdio")} onToggle={toggleStdio} />
+                    <Switch checked={stdio} label={t("本地 stdio")} pending={pendingControls.has("switch:stdio")} onToggle={toggleStdio} />
                   </div>
                   {stdio ? (
                     <>
                       <div className="setting-row" id="stdioModeRow">
                         <div className="setting-copy">
-                          <h3 id="stdioModeLabel">stdio 写权限</h3>
-                          <p>四项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选「加密」后，AI 才能使用加密内容。</p>
+                          <h3 id="stdioModeLabel">{t("stdio 写权限")}</h3>
+                          <p>{t("四项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选「加密」后，AI 才能使用加密内容。")}</p>
                         </div>
                         <SettingsSelect
                           id="stdioModeSelect"
@@ -1864,8 +1901,8 @@ export function SettingsModal({
                       </div>
                       <div className="setting-row" id="stdioClientConfigRow">
                         <div className="setting-copy">
-                          <h3>stdio 客户端配置</h3>
-                          <p>粘贴到 AI 客户端配置中。</p>
+                          <h3>{t("stdio 客户端配置")}</h3>
+                          <p>{t("粘贴到 AI 客户端配置中。")}</p>
                         </div>
                         <button
                           className="page-action"
@@ -1873,27 +1910,27 @@ export function SettingsModal({
                           aria-haspopup="dialog"
                           onClick={(event) => openSubModal("stdio", event.currentTarget)}
                         >
-                          <Icon name="ic-tabler-code-outline" /><span>查看配置</span>
+                          <Icon name="ic-tabler-code-outline" /><span>{t("查看配置")}</span>
                         </button>
                       </div>
                     </>
                   ) : null}
                 </div>
-                <p className="settings-section-label">HTTP 访问方式</p>
-                <div className="settings-card" id="httpServiceCard" role="group" aria-label="本机 HTTP 服务设置">
+                <p className="settings-section-label">{t("HTTP 访问方式")}</p>
+                <div className="settings-card" id="httpServiceCard" role="group" aria-label={t("本机 HTTP 服务设置")}>
                   <div className="setting-row">
                     <div className="setting-copy">
-                      <h3>本机 HTTP 服务</h3>
+                      <h3>{t("本机 HTTP 服务")}</h3>
                       <p>{httpServiceDesc}</p>
                     </div>
-                    <Switch checked={httpDraft.enabled} label="本机 HTTP 服务" pending={pendingControls.has("switch:http")} onToggle={() => toggleEndpoint("http")} />
+                    <Switch checked={httpDraft.enabled} label={t("本机 HTTP 服务")} pending={pendingControls.has("switch:http")} onToggle={() => toggleEndpoint("http")} />
                   </div>
                   {httpDraft.enabled ? (
-                    <div className="http-config" id="mcpHttpConfig" role="group" aria-label="HTTP 协议设置">
+                    <div className="http-config" id="mcpHttpConfig" role="group" aria-label={t("HTTP 协议设置")}>
                       <div className="http-config-row" id="httpWriteModeRow">
                         <div className="setting-copy">
-                          <h3 id="httpWriteModeLabel">HTTP 写权限</h3>
-                          <p>四项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选「加密」后，AI 才能使用加密内容。</p>
+                          <h3 id="httpWriteModeLabel">{t("HTTP 写权限")}</h3>
+                          <p>{t("四项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选「加密」后，AI 才能使用加密内容。")}</p>
                         </div>
                         <SettingsSelect
                           id="httpWriteModeSelect"
@@ -1913,8 +1950,8 @@ export function SettingsModal({
                       </div>
                       <div className="http-config-row setting-row-stack">
                         <div className="setting-copy">
-                          <h3>Bearer 访问令牌</h3>
-                          <p>仅保存在本机，不写入笔记。</p>
+                          <h3>{t("Bearer 访问令牌")}</h3>
+                          <p>{t("仅保存在本机，不写入笔记。")}</p>
                         </div>
                         <form
                           className="token-input-line"
@@ -1942,17 +1979,17 @@ export function SettingsModal({
                             }}
                             autoComplete="off"
                             spellCheck={false}
-                            aria-label="HTTP Bearer 访问令牌"
-                            placeholder="开启服务时自动生成令牌，也可粘贴自定义令牌"
+                            aria-label={t("HTTP Bearer 访问令牌")}
+                            placeholder={t("开启服务时自动生成令牌，也可粘贴自定义令牌")}
                           />
-                          <div className="token-icon-actions" role="group" aria-label="HTTP 令牌操作">
-                            <button className="page-action token-icon-btn" type="button" data-setting-action="generate-token" data-token-kind="http" title="生成令牌" aria-label="生成 HTTP 令牌" onClick={() => generateToken("http", false)}>
+                          <div className="token-icon-actions" role="group" aria-label={t("HTTP 令牌操作")}>
+                            <button className="page-action token-icon-btn" type="button" data-setting-action="generate-token" data-token-kind="http" title={t("生成令牌")} aria-label={t("生成 HTTP 令牌")} onClick={() => generateToken("http", false)}>
                               <Icon name="ic-tabler-lock-outline" />
                             </button>
-                            <button className="page-action token-icon-btn" type="button" data-setting-action="rotate-token" data-token-kind="http" title="轮换令牌" aria-label="轮换 HTTP 令牌" onClick={() => generateToken("http", true)}>
+                            <button className="page-action token-icon-btn" type="button" data-setting-action="rotate-token" data-token-kind="http" title={t("轮换令牌")} aria-label={t("轮换 HTTP 令牌")} onClick={() => generateToken("http", true)}>
                               <Icon name="ic-tabler-repeat-outline" />
                             </button>
-                            <button className="page-action token-icon-btn" type="button" data-setting-action="copy-token" data-token-kind="http" title="复制令牌" aria-label="复制 HTTP 令牌" onClick={() => void copyToken("http")}>
+                            <button className="page-action token-icon-btn" type="button" data-setting-action="copy-token" data-token-kind="http" title={t("复制令牌")} aria-label={t("复制 HTTP 令牌")} onClick={() => void copyToken("http")}>
                               <Icon name="ic-tabler-copy-outline" />
                             </button>
                           </div>
@@ -1960,15 +1997,15 @@ export function SettingsModal({
                       </div>
                       <div className="http-config-row" id="httpListenRow">
                         <div className="setting-copy">
-                          <h3>HTTP 监听地址与端口</h3>
-                          <p>仅本机监听，非本机访问请使用 HTTPS。</p>
+                          <h3>{t("HTTP 监听地址与端口")}</h3>
+                          <p>{t("仅本机监听，非本机访问请使用 HTTPS。")}</p>
                         </div>
-                        <button className="page-action" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("httpListen", event.currentTarget)}>配置</button>
+                        <button className="page-action" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("httpListen", event.currentTarget)}>{t("配置")}</button>
                       </div>
                       <div className="http-config-row" id="httpClientConfigRow">
                         <div className="setting-copy">
-                          <h3>HTTP 客户端配置</h3>
-                          <p>粘贴到 AI 客户端配置中。</p>
+                          <h3>{t("HTTP 客户端配置")}</h3>
+                          <p>{t("粘贴到 AI 客户端配置中。")}</p>
                         </div>
                         <button
                           className="page-action"
@@ -1976,27 +2013,27 @@ export function SettingsModal({
                           aria-haspopup="dialog"
                           onClick={(event) => openSubModal("httpConfig", event.currentTarget)}
                         >
-                          <Icon name="ic-tabler-code-outline" /><span>查看配置</span>
+                          <Icon name="ic-tabler-code-outline" /><span>{t("查看配置")}</span>
                         </button>
                       </div>
                     </div>
                   ) : null}
                 </div>
-                <p className="settings-section-label">HTTPS 访问方式</p>
-                <div className="settings-card" id="httpsServiceCard" role="group" aria-label="本机 HTTPS 服务设置">
+                <p className="settings-section-label">{t("HTTPS 访问方式")}</p>
+                <div className="settings-card" id="httpsServiceCard" role="group" aria-label={t("本机 HTTPS 服务设置")}>
                   <div className="setting-row">
                     <div className="setting-copy">
-                      <h3>本机 HTTPS 服务</h3>
+                      <h3>{t("本机 HTTPS 服务")}</h3>
                       <p>{httpsServiceDesc}</p>
                     </div>
-                    <Switch checked={httpsDraft.enabled} label="本机 HTTPS 服务" pending={pendingControls.has("switch:https")} onToggle={() => toggleEndpoint("https")} />
+                    <Switch checked={httpsDraft.enabled} label={t("本机 HTTPS 服务")} pending={pendingControls.has("switch:https")} onToggle={() => toggleEndpoint("https")} />
                   </div>
                   {httpsDraft.enabled ? (
-                    <div className="http-config" id="mcpHttpsConfig" role="group" aria-label="HTTPS 协议设置">
+                    <div className="http-config" id="mcpHttpsConfig" role="group" aria-label={t("HTTPS 协议设置")}>
                       <div className="http-config-row" id="httpsWriteModeRow">
                         <div className="setting-copy">
-                          <h3 id="httpsWriteModeLabel">HTTPS 写权限</h3>
-                          <p>四项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选「加密」后，AI 才能使用加密内容。</p>
+                          <h3 id="httpsWriteModeLabel">{t("HTTPS 写权限")}</h3>
+                          <p>{t("四项彼此独立，可任意勾选；全不选为只读；读取与检索始终允许。勾选「加密」后，AI 才能使用加密内容。")}</p>
                         </div>
                         <SettingsSelect
                           id="httpsWriteModeSelect"
@@ -2016,8 +2053,8 @@ export function SettingsModal({
                       </div>
                       <div className="http-config-row setting-row-stack">
                         <div className="setting-copy">
-                          <h3>Bearer 访问令牌</h3>
-                          <p>仅保存在本机，不写入笔记。</p>
+                          <h3>{t("Bearer 访问令牌")}</h3>
+                          <p>{t("仅保存在本机，不写入笔记。")}</p>
                         </div>
                         <form
                           className="token-input-line"
@@ -2045,17 +2082,17 @@ export function SettingsModal({
                             }}
                             autoComplete="off"
                             spellCheck={false}
-                            aria-label="HTTPS Bearer 访问令牌"
-                            placeholder="开启服务时自动生成令牌，也可粘贴自定义令牌"
+                            aria-label={t("HTTPS Bearer 访问令牌")}
+                            placeholder={t("开启服务时自动生成令牌，也可粘贴自定义令牌")}
                           />
-                          <div className="token-icon-actions" role="group" aria-label="HTTPS 令牌操作">
-                            <button className="page-action token-icon-btn" type="button" data-setting-action="generate-token" data-token-kind="https" title="生成令牌" aria-label="生成 HTTPS 令牌" onClick={() => generateToken("https", false)}>
+                          <div className="token-icon-actions" role="group" aria-label={t("HTTPS 令牌操作")}>
+                            <button className="page-action token-icon-btn" type="button" data-setting-action="generate-token" data-token-kind="https" title={t("生成令牌")} aria-label={t("生成 HTTPS 令牌")} onClick={() => generateToken("https", false)}>
                               <Icon name="ic-tabler-lock-outline" />
                             </button>
-                            <button className="page-action token-icon-btn" type="button" data-setting-action="rotate-token" data-token-kind="https" title="轮换令牌" aria-label="轮换 HTTPS 令牌" onClick={() => generateToken("https", true)}>
+                            <button className="page-action token-icon-btn" type="button" data-setting-action="rotate-token" data-token-kind="https" title={t("轮换令牌")} aria-label={t("轮换 HTTPS 令牌")} onClick={() => generateToken("https", true)}>
                               <Icon name="ic-tabler-repeat-outline" />
                             </button>
-                            <button className="page-action token-icon-btn" type="button" data-setting-action="copy-token" data-token-kind="https" title="复制令牌" aria-label="复制 HTTPS 令牌" onClick={() => void copyToken("https")}>
+                            <button className="page-action token-icon-btn" type="button" data-setting-action="copy-token" data-token-kind="https" title={t("复制令牌")} aria-label={t("复制 HTTPS 令牌")} onClick={() => void copyToken("https")}>
                               <Icon name="ic-tabler-copy-outline" />
                             </button>
                           </div>
@@ -2063,22 +2100,22 @@ export function SettingsModal({
                       </div>
                       <div className="http-config-row" id="httpsListenRow">
                         <div className="setting-copy">
-                          <h3>HTTPS 监听地址与端口</h3>
-                          <p>独立于 HTTP 的监听地址与端口。</p>
+                          <h3>{t("HTTPS 监听地址与端口")}</h3>
+                          <p>{t("独立于 HTTP 的监听地址与端口。")}</p>
                         </div>
-                        <button className="page-action" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("httpsListen", event.currentTarget)}>配置</button>
+                        <button className="page-action" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("httpsListen", event.currentTarget)}>{t("配置")}</button>
                       </div>
                       <div className="http-config-row" id="httpsTlsRow">
                         <div className="setting-copy">
-                          <h3>TLS 证书</h3>
+                          <h3>{t("TLS 证书")}</h3>
                           <p id="mcpTlsSummary">{tlsSummary}</p>
                         </div>
-                        <button className="page-action" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("tls", event.currentTarget)}>配置</button>
+                        <button className="page-action" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("tls", event.currentTarget)}>{t("配置")}</button>
                       </div>
                       <div className="http-config-row" id="httpsClientConfigRow">
                         <div className="setting-copy">
-                          <h3>HTTPS 客户端配置</h3>
-                          <p>粘贴到 AI 客户端配置中。</p>
+                          <h3>{t("HTTPS 客户端配置")}</h3>
+                          <p>{t("粘贴到 AI 客户端配置中。")}</p>
                         </div>
                         <button
                           className="page-action"
@@ -2086,31 +2123,28 @@ export function SettingsModal({
                           aria-haspopup="dialog"
                           onClick={(event) => openSubModal("httpsConfig", event.currentTarget)}
                         >
-                          <Icon name="ic-tabler-code-outline" /><span>查看配置</span>
+                          <Icon name="ic-tabler-code-outline" /><span>{t("查看配置")}</span>
                         </button>
                       </div>
                     </div>
                   ) : null}
                 </div>
                 <div className="settings-status-line">
-                  <button className="settings-details-toggle" id="mcpDetailsToggle" type="button" aria-expanded={detailsOpen} onClick={() => setDetailsOpen((value) => !value)}>{detailsOpen ? "收起详情" : "诊断详情"}</button>
+                  <button className="settings-details-toggle" id="mcpDetailsToggle" type="button" aria-expanded={detailsOpen} onClick={() => setDetailsOpen((value) => !value)}>{detailsOpen ? t("收起详情") : t("诊断详情")}</button>
                 </div>
                 {detailsOpen ? (
                   <div className="settings-details" id="mcpDetailsPanel">
                     <p id="mcpDetailsEffective">
-                      {`当前生效：HTTP ${httpDraft.enabled && effectiveHttp?.enabled ? "已开启" : "已关闭"}；HTTPS ${httpsDraft.enabled && effectiveHttps?.enabled ? "已开启" : "已关闭"}；HTTP 写权限：${permissionSummary(activeHttpPermissions)}；HTTPS 写权限：${permissionSummary(activeHttpsPermissions)}；stdio ${stdio ? "已开启" : "已关闭"}，写权限：${permissionSummary(stdioPermissions)}。`}
+                      {t("当前生效：HTTP {http}；HTTPS {https}；HTTP 写权限：{httpPerms}；HTTPS 写权限：{httpsPerms}；stdio {stdioState}，写权限：{stdioPerms}。", { http: httpDraft.enabled && effectiveHttp?.enabled ? t("已开启") : t("已关闭"), https: httpsDraft.enabled && effectiveHttps?.enabled ? t("已开启") : t("已关闭"), httpPerms: permissionSummary(activeHttpPermissions), httpsPerms: permissionSummary(activeHttpsPermissions), stdioState: stdio ? t("已开启") : t("已关闭"), stdioPerms: permissionSummary(stdioPermissions) })}
                     </p>
                     {runtime ? (
                       <>
-                        <p>本地知识库：{runtime.vault}</p>
-                        <p>运行时配置：{runtime.configFile} · 索引缓存：{runtime.cacheDir}</p>
-                        <p>
-                          HTTP：{runtime.httpStatus.http_running ? `监听 ${runtime.httpStatus.http_bound_addr ?? ""}` : runtime.httpStatus.http_error ? `失败：${runtime.httpStatus.http_error}` : "未运行"}；
-                          HTTPS：{runtime.httpStatus.https_running ? `监听 ${runtime.httpStatus.https_bound_addr ?? ""}` : runtime.httpStatus.https_error ? `失败：${runtime.httpStatus.https_error}` : "未运行"}。
-                        </p>
+                        <p>{t("本地知识库：{path}", { path: runtime.vault })}</p>
+                        <p>{t("运行时配置：{config} · 索引缓存：{cache}", { config: runtime.configFile, cache: runtime.cacheDir })}</p>
+                        <p>{t("HTTP：{http}； HTTPS：{https}。", { http: runtime.httpStatus.http_running ? t("监听 {addr}", { addr: runtime.httpStatus.http_bound_addr ?? "" }) : runtime.httpStatus.http_error ? t("失败：{error}", { error: runtime.httpStatus.http_error }) : t("未运行"), https: runtime.httpStatus.https_running ? t("监听 {addr}", { addr: runtime.httpStatus.https_bound_addr ?? "" }) : runtime.httpStatus.https_error ? t("失败：{error}", { error: runtime.httpStatus.https_error }) : t("未运行") })}</p>
                       </>
                     ) : (
-                      <p>Tauri 桌面壳已经接入窗口与渲染层；MCP、配置持久化与后台巡检运行时尚未接回，此处设置保存在当前界面，不会被写入磁盘。</p>
+                      <p>{t("Tauri 桌面壳已经接入窗口与渲染层；MCP、配置持久化与后台巡检运行时尚未接回，此处设置保存在当前界面，不会被写入磁盘。")}</p>
                     )}
                   </div>
                 ) : null}
@@ -2118,27 +2152,27 @@ export function SettingsModal({
             ) : null}
 
             {tab === "keys" ? (
-              <section className="settings-panel" data-settings-panel="keys" aria-label="加密密钥设置">
+              <section className="settings-panel" data-settings-panel="keys" aria-label={t("加密密钥设置")}>
                 <div className="settings-panel-head">
-                  <h2 className="settings-panel-title">加密密钥</h2>
-                  <span className="settings-state" id="keyStatusBadge" title="读取当前笔记库的本机密钥库状态。">{keyBadge}</span>
+                  <h2 className="settings-panel-title">{t("加密密钥")}</h2>
+                  <span className="settings-state" id="keyStatusBadge" title={t("读取当前笔记库的本机密钥库状态。")}>{keyBadge}</span>
                 </div>
                 {keyDemo ? (
                   <p className="settings-inline-notice key-demo-notice" role="note">
-                    当前为界面演示，未连接本机密钥库；以下为设计示例，密钥操作已禁用。
+                    {t("当前为界面演示，未连接本机密钥库；以下为设计示例，密钥操作已禁用。")}
                   </p>
                 ) : null}
                 {keyLoadError ? (
                   <div className="settings-inline-notice is-error key-load-error" role="alert">
                     <span>{keyLoadError}</span>
                     <button className="page-action" type="button" disabled={keyLoading} onClick={() => void loadKeyStatus()}>
-                      <span>{keyLoading ? "正在读取…" : "重试"}</span>
+                      <span>{keyLoading ? t("正在读取…") : t("重试")}</span>
                     </button>
                   </div>
                 ) : null}
                 {!displayKeyStatus ? (
                   <>
-                    <p className="settings-section-label">主密钥</p>
+                    <p className="settings-section-label">{t("主密钥")}</p>
                     <div className="settings-card key-state-card">
                       <div className="setting-row key-hero" role="status">
                         <span className="key-mark" aria-hidden="true">
@@ -2151,22 +2185,22 @@ export function SettingsModal({
                           />
                         </span>
                         <div className="setting-copy">
-                          <h3>{keyReadingPending ? "正在读取密钥状态…" : "无法读取本机密钥库"}</h3>
+                          <h3>{keyReadingPending ? t("正在读取密钥状态…") : t("无法读取本机密钥库")}</h3>
                           <p>
                             {keyReadingPending
-                              ? "正在确认当前笔记库的密钥库与保护方式。"
-                              : "密钥库无法读取时可导入恢复备份覆盖；更换主密钥与导出恢复备份需先恢复读取。"}
+                              ? t("正在确认当前笔记库的密钥库与保护方式。")
+                              : t("密钥库无法读取时可导入恢复备份覆盖；更换主密钥与导出恢复备份需先恢复读取。")}
                           </p>
                         </div>
                         <span className={`key-status ${keyReadingPending ? "is-loading" : "is-error"}`}>
-                          {keyReadingPending ? "读取中" : "读取失败"}
+                          {keyReadingPending ? t("读取中") : t("读取失败")}
                         </span>
                       </div>
                       <div className="setting-row key-actions">
                         <div className="setting-copy">
-                          <h3>导入恢复</h3>
+                          <h3>{t("导入恢复")}</h3>
                           <p>
-                            可导入之前导出的 .veinkey 恢复备份，覆盖当前无法读取的密钥库；不会改写或删除笔记。
+                            {t("可导入之前导出的 .veinkey 恢复备份，覆盖当前无法读取的密钥库；不会改写或删除笔记。")}
                           </p>
                         </div>
                         <div className="key-buttons">{keyActionButtons}</div>
@@ -2175,28 +2209,28 @@ export function SettingsModal({
                   </>
                 ) : (
                   <>
-                    <p className="settings-section-label">主密钥</p>
+                    <p className="settings-section-label">{t("主密钥")}</p>
                     <div className="settings-card">
                       <div className="setting-row key-hero">
                         <span className="key-mark" aria-hidden="true">
                           <Icon name="ic-tabler-shield-check-outline" />
                         </span>
                         <div className="setting-copy">
-                          <h3>{keyRotated ? "主密钥已更换" : "主密钥已由系统自动生成"}</h3>
+                          <h3>{keyRotated ? t("主密钥已更换") : t("主密钥已由系统自动生成")}</h3>
                           <p>{keyDescription}</p>
                         </div>
-                        <span className="key-status">{keyDemo ? "示例" : displayKeyStatus.initialized ? "已启用" : "未启用"}</span>
+                        <span className="key-status">{keyDemo ? t("示例") : displayKeyStatus.initialized ? t("已启用") : t("未启用")}</span>
                       </div>
                       <div className="key-grid">
                         <div className="key-fact">
-                          <span className="key-label">密钥指纹</span>
+                          <span className="key-label">{t("密钥指纹")}</span>
                           <code className="key-mono" title={displayKeyStatus.fingerprint ?? undefined}>
                             {displayKeyStatus.fingerprint || "—"}
                           </code>
-                          <span className="key-hint">用于核对恢复备份；指纹不是密钥本身。</span>
+                          <span className="key-hint">{t("用于核对恢复备份；指纹不是密钥本身。")}</span>
                         </div>
                         <div className="key-fact">
-                          <span className="key-label">保护方式</span>
+                          <span className="key-label">{t("保护方式")}</span>
                           <span className="key-value">
                             <Icon name="ic-tabler-shield-check-outline" />
                             {keyProtection}
@@ -2204,20 +2238,20 @@ export function SettingsModal({
                           <span className="key-hint">{keyProtectionHint}</span>
                         </div>
                         <div className="key-fact">
-                          <span className="key-label">创建时间</span>
+                          <span className="key-label">{t("创建时间")}</span>
                           <span className="key-value">{formatKeyTime(displayKeyStatus.created_at)}</span>
                         </div>
                         <div className="key-fact">
-                          <span className="key-label">最近轮换</span>
+                          <span className="key-label">{t("最近轮换")}</span>
                           <span className="key-value">
-                            {displayKeyStatus.rotated_at ? formatKeyTime(displayKeyStatus.rotated_at) : "尚未轮换"}
+                            {displayKeyStatus.rotated_at ? formatKeyTime(displayKeyStatus.rotated_at) : t("尚未轮换")}
                           </span>
                         </div>
                       </div>
                       <div className="setting-row key-actions">
                         <div className="setting-copy">
-                          <h3>更换与恢复</h3>
-                          <p>更换主密钥只重新包裹数据密钥，不重写笔记；恢复备份用于重装或换机。</p>
+                          <h3>{t("更换与恢复")}</h3>
+                          <p>{t("更换主密钥只重新包裹数据密钥，不重写笔记；恢复备份用于重装或换机。")}</p>
                         </div>
                         <div className="key-buttons">
                           {keyActionButtons}
@@ -2230,33 +2264,33 @@ export function SettingsModal({
             ) : null}
 
             {tab === "inspect" ? (
-              <section className="settings-panel" data-settings-panel="inspect" aria-label="巡检与通知设置">
+              <section className="settings-panel" data-settings-panel="inspect" aria-label={t("巡检与通知设置")}>
                 <div className="settings-panel-head">
-                  <h2 className="settings-panel-title">巡检与通知</h2>
-                  <span className="settings-state">{patrolEnabled ? "巡检已启用" : "巡检已暂停"}</span>
+                  <h2 className="settings-panel-title">{t("巡检与通知")}</h2>
+                  <span className="settings-state">{patrolEnabled ? t("巡检已启用") : t("巡检已暂停")}</span>
                 </div>
-                <p className="settings-section-label">后台巡检</p>
+                <p className="settings-section-label">{t("后台巡检")}</p>
                 <div className="settings-card">
                   <div className="setting-row">
-                    <div className="setting-copy"><h3>后台定时巡检</h3><p>只读检查，不修改笔记。</p></div>
-                    <Switch checked={patrolEnabled} label="后台定时巡检" pending={pendingControls.has("switch:patrolEnabled")} onToggle={togglePatrolEnabled} />
+                    <div className="setting-copy"><h3>{t("后台定时巡检")}</h3><p>{t("只读检查，不修改笔记。")}</p></div>
+                    <Switch checked={patrolEnabled} label={t("后台定时巡检")} pending={pendingControls.has("switch:patrolEnabled")} onToggle={togglePatrolEnabled} />
                   </div>
                   {patrolEnabled ? (
                     <div className="setting-row" id="inspectConfigRow">
                       <div className="setting-copy">
-                        <h3>巡检配置</h3>
+                        <h3>{t("巡检配置")}</h3>
                         <p>
                           <code className="http-config-cron" id="inspectCronSummary">{cronInput || DEFAULT_CRON}</code>
                           <span id="inspectScopeSummary"> · {scopeSummary(scopes)}</span>
                         </p>
                       </div>
-                      <button className="page-action" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("patrol", event.currentTarget)}>配置</button>
+                      <button className="page-action" type="button" aria-haspopup="dialog" onClick={(event) => openSubModal("patrol", event.currentTarget)}>{t("配置")}</button>
                     </div>
                   ) : null}
                   <div className="setting-row">
                     <div className="setting-copy">
-                      <h3>立即运行一次</h3>
-                      <p id="inspectRunCopy">{inspectBusy ? "正在巡检…" : "只读，不受定时开关影响。"}</p>
+                      <h3>{t("立即运行一次")}</h3>
+                      <p id="inspectRunCopy">{inspectBusy ? t("正在巡检…") : t("只读，不受定时开关影响。")}</p>
                     </div>
                     <button
                       className={`page-action${inspectBusy ? " is-busy" : ""}`}
@@ -2264,50 +2298,50 @@ export function SettingsModal({
                       type="button"
                       disabled={inspectBusy}
                       aria-busy={inspectBusy}
-                      title="立即运行一次只读巡检；不修改笔记"
+                      title={t("立即运行一次只读巡检；不修改笔记")}
                       onClick={runInspectionNow}
                     >
                       <Icon name="ic-tabler-clock-check-outline" />
-                      <span>{inspectBusy ? "正在巡检…" : "立即运行巡检"}</span>
+                      <span>{inspectBusy ? t("正在巡检…") : t("立即运行巡检")}</span>
                     </button>
                   </div>
                 </div>
-                <p className="settings-section-label">最近一次巡检</p>
+                <p className="settings-section-label">{t("最近一次巡检")}</p>
                 <div className="settings-card">
                   <div className="setting-row setting-row-last patrol-summary-row">
                     <div className="patrol-summary" id="patrolLastSummary">
-                      <p className="patrol-summary-title">{patrolSummary.title}</p>
-                      <p>{patrolSummary.body}</p>
+                      <p className="patrol-summary-title">{patrolSummaryText.title}</p>
+                      <p>{patrolSummaryText.body}</p>
                     </div>
                   </div>
                 </div>
-                <p className="settings-section-label">通知</p>
+                <p className="settings-section-label">{t("通知")}</p>
                 <div className="settings-card">
-                  <div className="setting-row"><div className="setting-copy"><h3>系统通知</h3><p>巡检发现待处理项时提醒。</p></div><Switch checked={systemNotify} label="系统通知" pending={pendingControls.has("switch:systemNotify")} onToggle={() => { const next = !systemNotify; setSystemNotify(next); void applyBackgroundChange((background) => ({ ...background, system_notifications: next }), next ? "系统通知已开启并即时生效" : "系统通知已关闭并即时生效", "switch:systemNotify"); }} /></div>
-                  <div className="setting-row"><div className="setting-copy"><h3>应用内通知</h3><p>写入通知中心。</p></div><Switch checked={inAppNotify} label="应用内通知" pending={pendingControls.has("switch:inAppNotify")} onToggle={() => { const next = !inAppNotify; setInAppNotify(next); void applyBackgroundChange((background) => ({ ...background, in_app_notifications: next }), next ? "应用内通知已开启并即时生效" : "应用内通知已关闭并即时生效", "switch:inAppNotify"); }} /></div>
-            <div className="setting-row"><div className="setting-copy"><h3>通知中包含标题</h3><p>在系统通知与应用内通知正文中显示笔记标题（最多 5 个）。</p></div><Switch checked={includeTitles} label="通知中包含标题" pending={pendingControls.has("switch:includeTitles")} onToggle={() => { const next = !includeTitles; setIncludeTitles(next); void applyBackgroundChange((background) => ({ ...background, include_titles_in_notifications: next }), next ? "通知标题已开启并即时生效" : "通知标题已关闭并即时生效", "switch:includeTitles"); }} /></div>
+                  <div className="setting-row"><div className="setting-copy"><h3>{t("系统通知")}</h3><p>{t("巡检发现待处理项时提醒。")}</p></div><Switch checked={systemNotify} label={t("系统通知")} pending={pendingControls.has("switch:systemNotify")} onToggle={() => { const next = !systemNotify; setSystemNotify(next); void applyBackgroundChange((background) => ({ ...background, system_notifications: next }), next ? t("系统通知已开启并即时生效") : t("系统通知已关闭并即时生效"), "switch:systemNotify"); }} /></div>
+                  <div className="setting-row"><div className="setting-copy"><h3>{t("应用内通知")}</h3><p>{t("写入通知中心。")}</p></div><Switch checked={inAppNotify} label={t("应用内通知")} pending={pendingControls.has("switch:inAppNotify")} onToggle={() => { const next = !inAppNotify; setInAppNotify(next); void applyBackgroundChange((background) => ({ ...background, in_app_notifications: next }), next ? t("应用内通知已开启并即时生效") : t("应用内通知已关闭并即时生效"), "switch:inAppNotify"); }} /></div>
+            <div className="setting-row"><div className="setting-copy"><h3>{t("通知中包含标题")}</h3><p>{t("在系统通知与应用内通知正文中显示笔记标题（最多 5 个）。")}</p></div><Switch checked={includeTitles} label={t("通知中包含标题")} pending={pendingControls.has("switch:includeTitles")} onToggle={() => { const next = !includeTitles; setIncludeTitles(next); void applyBackgroundChange((background) => ({ ...background, include_titles_in_notifications: next }), next ? t("通知标题已开启并即时生效") : t("通知标题已关闭并即时生效"), "switch:includeTitles"); }} /></div>
                   <div className="setting-row setting-row-last">
                     <div className="setting-copy">
-                      <h3>通知状态</h3>
-                      <p>{notificationsPaused ? "当前：通知暂停，不会发送新的提醒。" : "当前：通知开启，巡检发现待处理项时提醒。"}</p>
+                      <h3>{t("通知状态")}</h3>
+                      <p>{notificationsPaused ? t("当前：通知暂停，不会发送新的提醒。") : t("当前：通知开启，巡检发现待处理项时提醒。")}</p>
                     </div>
                     <Switch
                       checked={!notificationsPaused}
-                      label="通知状态"
+                      label={t("通知状态")}
                       pending={pendingControls.has("switch:notificationsPaused")}
                       onToggle={() => toggleNotificationPaused(!notificationsPaused)}
                     />
                   </div>
                 </div>
-                <p className="settings-section-label">后台驻留</p>
+                <p className="settings-section-label">{t("后台驻留")}</p>
                 <div className="settings-card">
                   <div className="setting-row">
-                    <div className="setting-copy"><h3>关闭窗口时驻留系统托盘</h3><p>关闭窗口后继续在托盘运行。</p></div>
-                    <Switch checked={trayResident} label="关闭窗口时驻留系统托盘" pending={pendingControls.has("switch:trayResident")} onToggle={() => { const next = !trayResident; setTrayResident(next); void applyBackgroundChange((background) => ({ ...background, tray_resident: next }), next ? "关闭窗口时驻留托盘已开启并即时生效" : "关闭窗口时驻留托盘已关闭并即时生效", "switch:trayResident"); }} />
+                    <div className="setting-copy"><h3>{t("关闭窗口时驻留系统托盘")}</h3><p>{t("关闭窗口后继续在托盘运行。")}</p></div>
+                    <Switch checked={trayResident} label={t("关闭窗口时驻留系统托盘")} pending={pendingControls.has("switch:trayResident")} onToggle={() => { const next = !trayResident; setTrayResident(next); void applyBackgroundChange((background) => ({ ...background, tray_resident: next }), next ? t("关闭窗口时驻留托盘已开启并即时生效") : t("关闭窗口时驻留托盘已关闭并即时生效"), "switch:trayResident"); }} />
                   </div>
                   <div className="setting-row setting-row-last">
-                    <div className="setting-copy"><h3>开机自启</h3><p>登录系统后自动启动。</p></div>
-                    <Switch checked={autostart} label="开机自启" pending={pendingControls.has("switch:autostart")} onToggle={() => { const next = !autostart; setAutostart(next); void applyBackgroundChange((background) => ({ ...background, autostart: next }), next ? "开机自启已开启并即时生效" : "开机自启已关闭并即时生效", "switch:autostart"); }} />
+                    <div className="setting-copy"><h3>{t("开机自启")}</h3><p>{t("登录系统后自动启动。")}</p></div>
+                    <Switch checked={autostart} label={t("开机自启")} pending={pendingControls.has("switch:autostart")} onToggle={() => { const next = !autostart; setAutostart(next); void applyBackgroundChange((background) => ({ ...background, autostart: next }), next ? t("开机自启已开启并即时生效") : t("开机自启已关闭并即时生效"), "switch:autostart"); }} />
                   </div>
                 </div>
                 {inspectError ? <p className="settings-inline-notice" role="alert" style={{ display: "block" }}>{inspectError}</p> : null}
@@ -2315,28 +2349,28 @@ export function SettingsModal({
             ) : null}
 
             {tab === "data" ? (
-              <section className="settings-panel" data-settings-panel="data" aria-label="数据与索引设置">
+              <section className="settings-panel" data-settings-panel="data" aria-label={t("数据与索引设置")}>
                 <div className="settings-panel-head">
-                  <h2 className="settings-panel-title">数据与索引</h2>
-                  <span className="settings-state">{indexBusy ? "正在重建" : "索引健康"}</span>
+                  <h2 className="settings-panel-title">{t("数据与索引")}</h2>
+                  <span className="settings-state">{indexBusy ? t("正在重建") : t("索引健康")}</span>
                 </div>
-                <p className="settings-section-label">笔记库位置</p>
+                <p className="settings-section-label">{t("笔记库位置")}</p>
                 <div className="settings-card vault-location-card">
                   <div className="setting-row vault-location-row">
                     <div className="setting-copy">
                       <div className="vault-location-title-line">
-                        <h3>当前路径</h3>
+                        <h3>{t("当前路径")}</h3>
                         <code
                           className="vault-location-path"
                           title={runtimeVaultPath || undefined}
                         >
-                          {runtimeVaultPath || "示例工作区（未接入）"}
+                          {runtimeVaultPath || t("示例工作区（未接入）")}
                         </code>
                       </div>
                       <p className="vault-location-meta">
                         {runtime
-                          ? `共 ${vaultNoteCount} 篇笔记 · Markdown 原文件保存在这里。`
-                          : "当前为界面示例，未读取本机笔记库。"}
+                          ? t("共 {count} 篇笔记 · Markdown 原文件保存在这里。", { count: vaultNoteCount })
+                          : t("当前为界面示例，未读取本机笔记库。")}
                       </p>
                     </div>
                     <button
@@ -2347,19 +2381,19 @@ export function SettingsModal({
                       onClick={openVaultLocation}
                     >
                       <Icon name="ic-tabler-folder-open-outline" />
-                      <span>更改位置…</span>
+                      <span>{t("更改位置…")}</span>
                     </button>
                   </div>
                 </div>
-                <p className="settings-section-label">本地索引</p>
+                <p className="settings-section-label">{t("本地索引")}</p>
                 <div className="settings-card">
                   <div className="index-overview">
-                  <div><span className="index-label">索引版本</span><strong className="index-mono" id="indexGeneration" title={indexGeneration}>{indexGeneration}</strong></div>
-                    <div><span className="index-label">最近校验</span><strong>{indexLastCheck}</strong></div>
-                    <div><span className="index-label">{runtime ? "已索引" : "异常项"}</span><strong>{runtime ? `${runtime.indexDocuments} 篇` : "0 项"}</strong></div>
+                  <div><span className="index-label">{t("索引版本")}</span><strong className="index-mono" id="indexGeneration" title={indexGeneration}>{indexGeneration}</strong></div>
+                    <div><span className="index-label">{t("最近校验")}</span><strong>{t(indexLastCheck)}</strong></div>
+                    <div><span className="index-label">{runtime ? t("已索引") : t("异常项")}</span><strong>{runtime ? t("{count} 篇", { count: runtime.indexDocuments }) : t("0 项")}</strong></div>
                   </div>
                   <div className="setting-row">
-                    <div className="setting-copy"><h3>重建索引</h3><p>仅重建检索缓存，不改笔记。</p></div>
+                    <div className="setting-copy"><h3>{t("重建索引")}</h3><p>{t("仅重建检索缓存，不改笔记。")}</p></div>
                     <button
                       className={`page-action${indexBusy ? " is-busy" : ""}`}
                       id="rebuildIndexBtn"
@@ -2369,30 +2403,30 @@ export function SettingsModal({
                       onClick={rebuildIndex}
                     >
                       <Icon name="ic-tabler-arrow-back-up-outline" />
-                      <span>{indexBusy ? "正在重建索引…" : "重建索引"}</span>
+                      <span>{indexBusy ? t("正在重建索引…") : t("重建索引")}</span>
                     </button>
                   </div>
                 </div>
-                <p className="settings-section-label">运行状态与诊断</p>
+                <p className="settings-section-label">{t("运行状态与诊断")}</p>
                 <div className="settings-card">
                   <div className="setting-row setting-row-stack">
                     <div className="setting-copy">
-                      <h3>运行状态</h3>
+                      <h3>{t("运行状态")}</h3>
                       <div className="runtime-status" aria-live="polite">
-                        <p>HTTP MCP：{runtime ? (runtime.httpStatus.running ? `运行中 ${runtime.httpStatus.bound_addr ?? ""}` : runtime.httpStatus.error ? `失败：${runtime.httpStatus.error}` : "已停止") : httpRunning ? "已配置（未监听）" : "已停止"} · 系统托盘：{runtime ? (trayAvailable ? "可用（托盘菜单可显示/退出）" : "当前不可用；关闭驻留不会隐藏窗口") : "待接入"} · 后台驻留：{trayResident ? "开" : "不需要"}</p>
-                        <p>vault：{runtime ? <span title="真实本地知识库">{runtime.vault}</span> : <span title="当前为示例工作区">&lt;VAULT_PATH&gt;</span>}{runtime ? "" : "（待接入）"}</p>
-                        <p>本机配置目录：{runtime ? runtime.configDir : <>&lt;CONFIG_DIR&gt;（待接入）</>}</p>
+                        <p>{t("HTTP MCP：{status} · 系统托盘：{tray} · 后台驻留：{resident}", { status: runtime ? (runtime.httpStatus.running ? t("运行中 {addr}", { addr: runtime.httpStatus.bound_addr ?? "" }) : runtime.httpStatus.error ? t("失败：{error}", { error: runtime.httpStatus.error }) : t("已停止")) : httpRunning ? t("已配置（未监听）") : t("已停止"), tray: runtime ? (trayAvailable ? t("可用（托盘菜单可显示/退出）") : t("当前不可用；关闭驻留不会隐藏窗口")) : t("待接入"), resident: trayResident ? t("开") : t("不需要") })}</p>
+                        <p>{t("vault：")}{runtime ? <span title={t("真实本地知识库")}>{runtime.vault}</span> : <span title={t("当前为示例工作区")}>&lt;VAULT_PATH&gt;</span>}{runtime ? "" : t("（待接入）")}</p>
+                        <p>{t("本机配置目录：")}{runtime ? runtime.configDir : <>&lt;CONFIG_DIR&gt;{t("（待接入）")}</>}</p>
                       </div>
                     </div>
                   </div>
                   <div className="setting-row setting-row-last">
                     <div className="setting-copy">
-                      <h3 id="logCountTitle">错误与警告（{runtime?.logs.length ?? 0}）</h3>
-                      <p id="logCountDesc">{runtime?.logs.length ? runtime.logs.slice(-3).join("；") : "暂无记录。"}</p>
+                      <h3 id="logCountTitle">{t("错误与警告（{count}）", { count: runtime?.logs.length ?? 0 })}</h3>
+                      <p id="logCountDesc">{runtime?.logs.length ? runtime.logs.slice(-3).join(t("；")) : t("暂无记录。")}</p>
                     </div>
-                    <button className="page-action" id="clearLogBtn" type="button" disabled title="当前没有记录">
+                    <button className="page-action" id="clearLogBtn" type="button" disabled title={t("当前没有记录")}>
                       <Icon name="ic-tabler-trash-outline" />
-                      <span>清空日志</span>
+                      <span>{t("清空日志")}</span>
                     </button>
                   </div>
                 </div>
@@ -2400,18 +2434,18 @@ export function SettingsModal({
             ) : null}
 
             {tab === "graph" ? (
-              <section className="settings-panel" data-settings-panel="graph" aria-label="图谱设置">
+              <section className="settings-panel" data-settings-panel="graph" aria-label={t("图谱设置")}>
                 <div className="settings-panel-head">
-                  <h2 className="settings-panel-title">图谱</h2>
-                  <span className="settings-state" id="graphSettingsBadge">上限 {normalizeGraphMaxNodes(graphPreferences.maxNodes)} 个</span>
+                  <h2 className="settings-panel-title">{t("图谱")}</h2>
+                  <span className="settings-state" id="graphSettingsBadge">{t("上限 {count} 个", { count: normalizeGraphMaxNodes(graphPreferences.maxNodes) })}</span>
                 </div>
                 <p className="settings-inline-notice is-error" id="graphMaxNodesError" role="alert" hidden={!graphLimitError}>{graphLimitError}</p>
-                <p className="settings-section-label">图谱显示</p>
+                <p className="settings-section-label">{t("图谱显示")}</p>
                 <div className="settings-card">
                   <div className="setting-row">
                     <div className="setting-copy">
-                      <h3 id="graphModeLabel">图谱模式</h3>
-                      <p id="graphModeHelp">图谱的浏览与缩放方式。</p>
+                      <h3 id="graphModeLabel">{t("图谱模式")}</h3>
+                      <p id="graphModeHelp">{t("图谱的浏览与缩放方式。")}</p>
                     </div>
                     <div
                       className="segmented settings-graph-mode-control"
@@ -2429,11 +2463,11 @@ export function SettingsModal({
                         aria-checked={graphMode === "classic"}
                         tabIndex={graphMode === "classic" ? 0 : -1}
                         data-graph-mode="classic"
-                        title="经典星团（原版）"
+                        title={t("经典星团（原版）")}
                         onClick={() => chooseGraphMode("classic")}
                         onKeyDown={(event) => moveGraphMode(event, "classic")}
                       >
-                        经典星团
+                        {t("经典星团")}
                       </button>
                       <button
                         className={`segmented-btn${graphMode === "wander" ? " is-selected" : ""}`}
@@ -2442,18 +2476,18 @@ export function SettingsModal({
                         aria-checked={graphMode === "wander"}
                         tabIndex={graphMode === "wander" ? 0 : -1}
                         data-graph-mode="wander"
-                        title="无界漫游（当前）"
+                        title={t("无界漫游（当前）")}
                         onClick={() => chooseGraphMode("wander")}
                         onKeyDown={(event) => moveGraphMode(event, "wander")}
                       >
-                        无界漫游
+                        {t("无界漫游")}
                       </button>
                     </div>
                   </div>
                   <div className="setting-row">
                     <div className="setting-copy">
-                      <h3><label htmlFor="graphMaxNodesInput">单页最多显示节点数</label></h3>
-                      <p id="graphMaxNodesHelp">一个图谱页面最多绘制多少个节点；只影响显示，不改笔记与链接。默认 {GRAPH_MAX_NODES_DEFAULT}，可输入 {GRAPH_MAX_NODES_MIN}–{GRAPH_MAX_NODES_MAX}。</p>
+                      <h3><label htmlFor="graphMaxNodesInput">{t("单页最多显示节点数")}</label></h3>
+                      <p id="graphMaxNodesHelp">{t("一个图谱页面最多绘制多少个节点；只影响显示，不改笔记与链接。默认 {fallback}，可输入 {min}–{max}。", { fallback: GRAPH_MAX_NODES_DEFAULT, min: GRAPH_MAX_NODES_MIN, max: GRAPH_MAX_NODES_MAX })}</p>
                     </div>
                     <div className="graph-limit-control">
                       <input
@@ -2489,35 +2523,73 @@ export function SettingsModal({
                           }
                         }}
                       />
-                      <span className="graph-limit-unit" aria-hidden="true">个</span>
+                      <span className="graph-limit-unit" aria-hidden="true">{t("个")}</span>
                     </div>
                   </div>
                   <div className="setting-row setting-row-last">
                     <div className="setting-copy">
-                      <h3>图谱布局</h3>
-                      <p>固定采用自由链式布局，不提供网格切换。</p>
+                      <h3>{t("图谱布局")}</h3>
+                      <p>{t("固定采用自由链式布局，不提供网格切换。")}</p>
                     </div>
-                    <span className="settings-state">自由链式</span>
+                    <span className="settings-state">{t("自由链式")}</span>
                   </div>
                 </div>
               </section>
             ) : null}
 
             {tab === "appearance" ? (
-              <section className="settings-panel" data-settings-panel="appearance" aria-label="外观设置">
+              <section className="settings-panel" data-settings-panel="appearance" aria-label={t("外观设置")}>
                 <div className="settings-panel-head">
-                  <h2 className="settings-panel-title">外观</h2>
-                  <span className="settings-state">{resolvedTheme === "dark" ? "墨台 · 暗色" : "纸白 · 亮色"}</span>
+                  <h2 className="settings-panel-title">{t("外观")}</h2>
+                  <span className="settings-state">{resolvedTheme === "dark" ? t("墨台 · 暗色") : t("纸白 · 亮色")}</span>
                 </div>
                 <div className="settings-card">
+                  <div className="setting-row">
+                    <div className="setting-copy">
+                      <h3 id="settingsLanguageLabel">{t("界面语言")}</h3>
+                      <p>{t("切换后立即应用，并在下次启动时保留。默认中文。")}</p>
+                    </div>
+                    <div
+                      className="segmented settings-typography-control settings-language-control"
+                      id="settingsLanguageControl"
+                      role="radiogroup"
+                      aria-labelledby="settingsLanguageLabel"
+                      style={{ "--segment-count": 2, "--segment-index": language === "en" ? 1 : 0 } as CSSProperties}
+                    >
+                      <span className="segment-indicator" aria-hidden="true" />
+                      {languageOptions.map((value) => {
+                        const selected = language === value;
+                        return (
+                          <button
+                            className={`segmented-btn${selected ? " is-selected" : ""}`}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            data-language-choice={value}
+                            data-typography-choice={value}
+                            tabIndex={selected ? 0 : -1}
+                            key={value}
+                            onClick={() => onLanguageChange?.(value)}
+                            onKeyDown={(event) =>
+                              moveTypograpyChoice(event, language, languageOptions, (next) =>
+                                onLanguageChange?.(next),
+                              )
+                            }
+                          >
+                            {value === "zh-CN" ? t("中文") : t("English")}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                   <div className="setting-row setting-row-stack setting-row-last theme-mode-row">
                     <div className="setting-copy">
-                      <h3>主题模式</h3>
+                      <h3>{t("主题模式")}</h3>
                     </div>
                     <div
                       className="theme-mode-control"
                       role="radiogroup"
-                      aria-label="主题模式"
+                      aria-label={t("主题模式")}
                       style={{ "--segment-count": 3, "--segment-index": themePreference === "system" ? 0 : themePreference === "dark" ? 1 : 2 } as CSSProperties}
                     >
                       <span className="segment-indicator" aria-hidden="true" />
@@ -2536,18 +2608,18 @@ export function SettingsModal({
                           onClick={() => chooseTheme(value)}
                         >
                           <Icon name={icon} />
-                          <span>{label}</span>
+                          <span>{t(label)}</span>
                         </button>
                       ))}
                     </div>
                   </div>
                 </div>
-                <p className="settings-section-label">全局阅读样式</p>
+                <p className="settings-section-label">{t("全局阅读样式")}</p>
                 <div className="settings-card settings-typography-card">
                   <div className="setting-row">
                     <div className="setting-copy">
-                      <h3 id="settingsWidthLabel">页面宽度</h3>
-                      <p>未单独调整的笔记默认使用的行宽。</p>
+                      <h3 id="settingsWidthLabel">{t("页面宽度")}</h3>
+                      <p>{t("未单独调整的笔记默认使用的行宽。")}</p>
                     </div>
                     <div
                       className="segmented settings-typography-control"
@@ -2576,7 +2648,7 @@ export function SettingsModal({
                               )
                             }
                           >
-                            {value === "standard" ? "标宽" : "超宽"}
+                            {value === "standard" ? t("标宽") : t("超宽")}
                           </button>
                         );
                       })}
@@ -2584,8 +2656,8 @@ export function SettingsModal({
                   </div>
                   <div className="setting-row">
                     <div className="setting-copy">
-                      <h3 id="settingsFontSizeLabel">正文大小</h3>
-                      <p>默认 14px，可调 12–18px；不改标题与表格。</p>
+                      <h3 id="settingsFontSizeLabel">{t("正文大小")}</h3>
+                      <p>{t("默认 14px，可调 12–18px；不改标题与表格。")}</p>
                     </div>
                     <div className="utility-size-box settings-size-box">
                       <div className="utility-range-area">
@@ -2598,7 +2670,7 @@ export function SettingsModal({
                           step="1"
                           value={globalNoteStyle.bodySize}
                           aria-labelledby="settingsFontSizeLabel"
-                          aria-valuetext={`${globalNoteStyle.bodySize} 像素`}
+                          aria-valuetext={t("{size} 像素", { size: globalNoteStyle.bodySize })}
                           onChange={(event) => onGlobalNoteStyleChange({ bodySize: Number(event.currentTarget.value) })}
                         />
                         <div className="utility-range-ticks" aria-hidden="true">
@@ -2612,8 +2684,8 @@ export function SettingsModal({
                   </div>
                   <div className="setting-row">
                     <div className="setting-copy">
-                      <h3 id="settingsSpacingLabel">段间距</h3>
-                      <p>宽松会让段落、列表与引用之间多留 8&nbsp;px。</p>
+                      <h3 id="settingsSpacingLabel">{t("段间距")}</h3>
+                      <p>{t("宽松会让段落、列表与引用之间多留 8\u00a0px。")}</p>
                     </div>
                     <div
                       className="segmented settings-typography-control"
@@ -2642,7 +2714,7 @@ export function SettingsModal({
                               )
                             }
                           >
-                            {value === "normal" ? "常规" : "宽松"}
+                            {value === "normal" ? t("常规") : t("宽松")}
                           </button>
                         );
                       })}
@@ -2650,8 +2722,8 @@ export function SettingsModal({
                   </div>
                   <div className="setting-row setting-row-last">
                     <div className="setting-copy">
-                      <h3 id="settingsAutospaceLabel">中英文自动间距</h3>
-                      <p>在中文与英文、数字之间留出细小空隙，不改动原文。</p>
+                      <h3 id="settingsAutospaceLabel">{t("中英文自动间距")}</h3>
+                      <p>{t("在中文与英文、数字之间留出细小空隙，不改动原文。")}</p>
                     </div>
                     <button
                       className="switch"
@@ -2668,31 +2740,31 @@ export function SettingsModal({
             ) : null}
 
             {tab === "update" ? (
-              <section className="settings-panel" data-settings-panel="update" aria-label="更新与关于设置">
+              <section className="settings-panel" data-settings-panel="update" aria-label={t("更新与关于设置")}>
                 <div className="settings-panel-head">
-                  <h2 className="settings-panel-title">更新与关于</h2>
-                  <span className="settings-state">预览版</span>
+                  <h2 className="settings-panel-title">{t("更新与关于")}</h2>
+                  <span className="settings-state">{t("预览版")}</span>
                 </div>
-                <p className="settings-section-label">更新设置</p>
+                <p className="settings-section-label">{t("更新设置")}</p>
                 <div className="settings-card">
                   <div className="setting-row setting-row-last">
                     <div className="setting-copy">
-                      <h3>自动更新</h3>
-                      <p>自动检查并下载新版本；安装或重启前仍会向你确认。</p>
+                      <h3>{t("自动更新")}</h3>
+                      <p>{t("自动检查并下载新版本；安装或重启前仍会向你确认。")}</p>
                     </div>
                     <Switch
                       checked={autoUpdate}
-                      label="自动更新"
+                      label={t("自动更新")}
                       pending={pendingControls.has("switch:autoUpdate")}
                       onToggle={toggleAutoUpdatePreference}
                     />
                   </div>
                 </div>
-                <p className="settings-section-label">关于</p>
+                <p className="settings-section-label">{t("关于")}</p>
                 <div className="settings-card">
                   <div className="setting-row setting-row-last update-about-row">
                     <div className="setting-copy">
-                      <h3>版本号</h3>
+                      <h3>{t("版本号")}</h3>
                     </div>
                     <span className="update-about-version">v{appVersion}</span>
                   </div>
@@ -2709,16 +2781,16 @@ export function SettingsModal({
             <section className="app-modal settings-sub-modal sub-modal-config" id="subStdioModal" data-submodal-panel="stdio" role="dialog" aria-modal="true" aria-labelledby="subStdioTitle" tabIndex={-1} ref={subPanelRef}>
               <header className="sub-modal-head">
                 <div>
-                  <h2 className="sub-modal-title" id="subStdioTitle">stdio 客户端配置</h2>
-                  <p className="sub-modal-desc">{runtime ? "粘贴到 AI 客户端的 MCP 配置中；已填入当前 vault 的绝对路径，可按需修改。" : <>粘贴到 AI 客户端的 MCP 配置中，将 <code className="inline-code">&lt;VAULT_PATH&gt;</code> 替换为实际 vault 路径。</>}</p>
+                  <h2 className="sub-modal-title" id="subStdioTitle">{t("stdio 客户端配置")}</h2>
+                  <p className="sub-modal-desc">{runtime ? t("粘贴到 AI 客户端的 MCP 配置中；已填入当前 vault 的绝对路径，可按需修改。") : <>{t("粘贴到 AI 客户端的 MCP 配置中，将 ")}<code className="inline-code">&lt;VAULT_PATH&gt;</code>{t(" 替换为实际 vault 路径。")}</>}</p>
                 </div>
-                <button className="modal-close-btn" type="button" aria-label="关闭 stdio 客户端配置" title="关闭 (Esc)" onClick={() => closeSubModal()}><Icon name="ic-tabler-x-outline" /></button>
+                <button className="modal-close-btn" type="button" aria-label={t("关闭 stdio 客户端配置")} title={t("关闭 (Esc)")} onClick={() => closeSubModal()}><Icon name="ic-tabler-x-outline" /></button>
               </header>
               <div className="sub-modal-body">
                 <pre className="config-code"><code id="stdioConfigCode">{stdioConfigText}</code></pre>
               </div>
               <footer className="sub-modal-actions">
-                <button className="page-action is-primary" id="stdioConfigCopyBtn" type="button" onClick={() => void copyStdioConfig()}><Icon name="ic-tabler-copy-outline" /><span>复制</span></button>
+                <button className="page-action is-primary" id="stdioConfigCopyBtn" type="button" onClick={() => void copyStdioConfig()}><Icon name="ic-tabler-copy-outline" /><span>{t("复制")}</span></button>
               </footer>
             </section>
           ) : null}
@@ -2727,17 +2799,17 @@ export function SettingsModal({
             <section className="app-modal settings-sub-modal sub-modal-config" id="subHttpConfigModal" data-submodal-panel="httpConfig" role="dialog" aria-modal="true" aria-labelledby="subHttpConfigTitle" tabIndex={-1} ref={subPanelRef}>
               <header className="sub-modal-head">
                 <div>
-                  <h2 className="sub-modal-title" id="subHttpConfigTitle">HTTP 客户端配置</h2>
-                  <p className="sub-modal-desc">粘贴到 AI 客户端的 MCP 配置中。请把 <code className="inline-code">&lt;访问令牌&gt;</code> 替换为 HTTP 的「Bearer 访问令牌」；含真实令牌的配置请勿分享。</p>
+                  <h2 className="sub-modal-title" id="subHttpConfigTitle">{t("HTTP 客户端配置")}</h2>
+                  <p className="sub-modal-desc">{t("粘贴到 AI 客户端的 MCP 配置中。请把 ")}<code className="inline-code">{t("<访问令牌>")}</code>{t(" 替换为 HTTP 的「Bearer 访问令牌」；含真实令牌的配置请勿分享。")}</p>
                 </div>
-                <button className="modal-close-btn" type="button" aria-label="关闭 HTTP 客户端配置" title="关闭 (Esc)" onClick={() => closeSubModal()}><Icon name="ic-tabler-x-outline" /></button>
+                <button className="modal-close-btn" type="button" aria-label={t("关闭 HTTP 客户端配置")} title={t("关闭 (Esc)")} onClick={() => closeSubModal()}><Icon name="ic-tabler-x-outline" /></button>
               </header>
               <div className="sub-modal-body">
-                <pre className="config-code" id="httpConfigCode" tabIndex={0} aria-label="HTTP 客户端配置代码"><code>{httpConfigText}</code></pre>
+                <pre className="config-code" id="httpConfigCode" tabIndex={0} aria-label={t("HTTP 客户端配置代码")}><code>{httpConfigText}</code></pre>
                 <p className="sub-modal-hint" id="httpConfigHint">{httpConfigHint}</p>
               </div>
               <footer className="sub-modal-actions">
-                <button className="page-action is-primary" id="httpConfigCopyBtn" type="button" onClick={() => void copyEndpointConfig("http")}><Icon name="ic-tabler-copy-outline" /><span>复制</span></button>
+                <button className="page-action is-primary" id="httpConfigCopyBtn" type="button" onClick={() => void copyEndpointConfig("http")}><Icon name="ic-tabler-copy-outline" /><span>{t("复制")}</span></button>
               </footer>
             </section>
           ) : null}
@@ -2746,17 +2818,17 @@ export function SettingsModal({
             <section className="app-modal settings-sub-modal sub-modal-config" id="subHttpsConfigModal" data-submodal-panel="httpsConfig" role="dialog" aria-modal="true" aria-labelledby="subHttpsConfigTitle" tabIndex={-1} ref={subPanelRef}>
               <header className="sub-modal-head">
                 <div>
-                  <h2 className="sub-modal-title" id="subHttpsConfigTitle">HTTPS 客户端配置</h2>
-                  <p className="sub-modal-desc">粘贴到 AI 客户端的 MCP 配置中。请把 <code className="inline-code">&lt;访问令牌&gt;</code> 替换为 HTTPS 的「Bearer 访问令牌」；含真实令牌的配置请勿分享。</p>
+                  <h2 className="sub-modal-title" id="subHttpsConfigTitle">{t("HTTPS 客户端配置")}</h2>
+                  <p className="sub-modal-desc">{t("粘贴到 AI 客户端的 MCP 配置中。请把 ")}<code className="inline-code">{t("<访问令牌>")}</code>{t(" 替换为 HTTPS 的「Bearer 访问令牌」；含真实令牌的配置请勿分享。")}</p>
                 </div>
-                <button className="modal-close-btn" type="button" aria-label="关闭 HTTPS 客户端配置" title="关闭 (Esc)" onClick={() => closeSubModal()}><Icon name="ic-tabler-x-outline" /></button>
+                <button className="modal-close-btn" type="button" aria-label={t("关闭 HTTPS 客户端配置")} title={t("关闭 (Esc)")} onClick={() => closeSubModal()}><Icon name="ic-tabler-x-outline" /></button>
               </header>
               <div className="sub-modal-body">
-                <pre className="config-code" id="httpsConfigCode" tabIndex={0} aria-label="HTTPS 客户端配置代码"><code>{httpsConfigText}</code></pre>
+                <pre className="config-code" id="httpsConfigCode" tabIndex={0} aria-label={t("HTTPS 客户端配置代码")}><code>{httpsConfigText}</code></pre>
                 <p className="sub-modal-hint" id="httpsConfigHint">{httpsConfigHint}</p>
               </div>
               <footer className="sub-modal-actions">
-                <button className="page-action is-primary" id="httpsConfigCopyBtn" type="button" onClick={() => void copyEndpointConfig("https")}><Icon name="ic-tabler-copy-outline" /><span>复制</span></button>
+                <button className="page-action is-primary" id="httpsConfigCopyBtn" type="button" onClick={() => void copyEndpointConfig("https")}><Icon name="ic-tabler-copy-outline" /><span>{t("复制")}</span></button>
               </footer>
             </section>
           ) : null}
@@ -2765,16 +2837,16 @@ export function SettingsModal({
             <section className={`app-modal settings-sub-modal sub-modal-listen`} id={subModal === "httpListen" ? "subHttpListenModal" : "subHttpsListenModal"} data-submodal-panel={subModal} role="dialog" aria-modal="true" aria-labelledby={subModal === "httpListen" ? "subHttpListenTitle" : "subHttpsListenTitle"} tabIndex={-1} ref={subPanelRef}>
               <header className="sub-modal-head">
                 <div>
-                  <h2 className="sub-modal-title" id={subModal === "httpListen" ? "subHttpListenTitle" : "subHttpsListenTitle"}>{subModal === "httpListen" ? "HTTP 监听地址与端口" : "HTTPS 监听地址与端口"}</h2>
-                  <p className="sub-modal-desc">{subModal === "httpListen" ? "仅支持本机监听地址；非本机访问请使用 HTTPS。" : "独立于 HTTP 的地址与端口；非本机访问需配置 TLS。"}</p>
+                  <h2 className="sub-modal-title" id={subModal === "httpListen" ? "subHttpListenTitle" : "subHttpsListenTitle"}>{subModal === "httpListen" ? t("HTTP 监听地址与端口") : t("HTTPS 监听地址与端口")}</h2>
+                  <p className="sub-modal-desc">{subModal === "httpListen" ? t("仅支持本机监听地址；非本机访问请使用 HTTPS。") : t("独立于 HTTP 的地址与端口；非本机访问需配置 TLS。")}</p>
                 </div>
-                <button className="modal-close-btn" type="button" aria-label="关闭监听地址与端口" title="关闭 (Esc)" onClick={() => closeSubModal()}><Icon name="ic-tabler-x-outline" /></button>
+                <button className="modal-close-btn" type="button" aria-label={t("关闭监听地址与端口")} title={t("关闭 (Esc)")} onClick={() => closeSubModal()}><Icon name="ic-tabler-x-outline" /></button>
               </header>
               <div className="sub-modal-body">
                 {subError ? <p className="settings-inline-notice is-error" id={subModal === "httpListen" ? "subHttpListenError" : "subHttpsListenError"} role="alert">{subError}</p> : null}
                 <div className="sub-modal-grid is-address-port">
                   <label className="sub-modal-field" htmlFor={subModal === "httpListen" ? "httpBindAddr" : "httpsBindAddr"}>
-                    <span className="sub-modal-field-label">监听地址</span>
+                    <span className="sub-modal-field-label">{t("监听地址")}</span>
                     <input
                       className="setting-input"
                       id={subModal === "httpListen" ? "httpBindAddr" : "httpsBindAddr"}
@@ -2786,7 +2858,7 @@ export function SettingsModal({
                     />
                   </label>
                   <label className="sub-modal-field" htmlFor={subModal === "httpListen" ? "httpPort" : "httpsPort"}>
-                    <span className="sub-modal-field-label">端口</span>
+                    <span className="sub-modal-field-label">{t("端口")}</span>
                     <input
                       className="setting-input"
                       id={subModal === "httpListen" ? "httpPort" : "httpsPort"}
@@ -2801,8 +2873,8 @@ export function SettingsModal({
                 </div>
               </div>
               <footer className="sub-modal-actions">
-                <button className="page-action" type="button" onClick={() => closeSubModal()}>取消</button>
-                <button className="page-action is-primary" id={subModal === "httpListen" ? "subHttpListenSave" : "subHttpsListenSave"} type="button" disabled={subSaving} onClick={() => void saveHttpListen()}>保存</button>
+                <button className="page-action" type="button" onClick={() => closeSubModal()}>{t("取消")}</button>
+                <button className="page-action is-primary" id={subModal === "httpListen" ? "subHttpListenSave" : "subHttpsListenSave"} type="button" disabled={subSaving} onClick={() => void saveHttpListen()}>{t("保存")}</button>
               </footer>
             </section>
           ) : null}
@@ -2811,25 +2883,25 @@ export function SettingsModal({
             <section className="app-modal settings-sub-modal sub-modal-tls" id="subTlsModal" data-submodal-panel="tls" role="dialog" aria-modal="true" aria-labelledby="subTlsTitle" tabIndex={-1} ref={subPanelRef}>
               <header className="sub-modal-head">
                 <div>
-                  <h2 className="sub-modal-title" id="subTlsTitle">TLS 证书</h2>
-                  <p className="sub-modal-desc">配置本机 HTTPS 使用的公钥与私钥。你可以在首次自动生成的自签名证书基础上替换为自己的证书。</p>
+                  <h2 className="sub-modal-title" id="subTlsTitle">{t("TLS 证书")}</h2>
+                  <p className="sub-modal-desc">{t("配置本机 HTTPS 使用的公钥与私钥。你可以在首次自动生成的自签名证书基础上替换为自己的证书。")}</p>
                 </div>
-                <button className="modal-close-btn" type="button" aria-label="关闭 TLS 证书" title="关闭 (Esc)" onClick={() => closeSubModal()}><Icon name="ic-tabler-x-outline" /></button>
+                <button className="modal-close-btn" type="button" aria-label={t("关闭 TLS 证书")} title={t("关闭 (Esc)")} onClick={() => closeSubModal()}><Icon name="ic-tabler-x-outline" /></button>
               </header>
               <div className="sub-modal-body">
                 {subError ? <p className="settings-inline-notice is-error" id="subTlsError" role="alert">{subError}</p> : null}
                 <label className="sub-modal-field" htmlFor="mcpTlsCert">
-                  <span className="sub-modal-field-label">公钥</span>
+                  <span className="sub-modal-field-label">{t("公钥")}</span>
                   <textarea className="setting-input sub-modal-textarea" id="mcpTlsCert" value={subTls?.cert ?? ""} onChange={(event) => setSubDraft({ cert: event.target.value, key: subTls?.key ?? "" })} spellCheck={false} placeholder="-----BEGIN CERTIFICATE-----" />
                 </label>
                 <label className="sub-modal-field" htmlFor="mcpTlsKey">
-                  <span className="sub-modal-field-label">私钥</span>
+                  <span className="sub-modal-field-label">{t("私钥")}</span>
                   <textarea className="setting-input sub-modal-textarea" id="mcpTlsKey" value={subTls?.key ?? ""} onChange={(event) => setSubDraft({ cert: subTls?.cert ?? "", key: event.target.value })} spellCheck={false} placeholder="-----BEGIN PRIVATE KEY-----" />
                 </label>
               </div>
               <footer className="sub-modal-actions">
-                <button className="page-action" type="button" onClick={() => closeSubModal()}>取消</button>
-                <button className="page-action is-primary" id="subTlsSave" type="button" disabled={subSaving} onClick={() => void saveTls()}>保存</button>
+                <button className="page-action" type="button" onClick={() => closeSubModal()}>{t("取消")}</button>
+                <button className="page-action is-primary" id="subTlsSave" type="button" disabled={subSaving} onClick={() => void saveTls()}>{t("保存")}</button>
               </footer>
             </section>
           ) : null}
@@ -2838,15 +2910,15 @@ export function SettingsModal({
             <section className="app-modal settings-sub-modal sub-modal-patrol" id="subPatrolModal" data-submodal-panel="patrol" role="dialog" aria-modal="true" aria-labelledby="subPatrolTitle" tabIndex={-1} ref={subPanelRef}>
               <header className="sub-modal-head">
                 <div>
-                  <h2 className="sub-modal-title" id="subPatrolTitle">巡检配置</h2>
-                  <p className="sub-modal-desc">使用 5 段 Cron 表达式设置本机后台巡检时间，并选择只读检查的范围。</p>
+                  <h2 className="sub-modal-title" id="subPatrolTitle">{t("巡检配置")}</h2>
+                  <p className="sub-modal-desc">{t("使用 5 段 Cron 表达式设置本机后台巡检时间，并选择只读检查的范围。")}</p>
                 </div>
-                <button className="modal-close-btn" type="button" aria-label="关闭巡检配置" title="关闭 (Esc)" onClick={() => closeSubModal()}><Icon name="ic-tabler-x-outline" /></button>
+                <button className="modal-close-btn" type="button" aria-label={t("关闭巡检配置")} title={t("关闭 (Esc)")} onClick={() => closeSubModal()}><Icon name="ic-tabler-x-outline" /></button>
               </header>
               <div className="sub-modal-body">
                 {subError ? <p className="settings-inline-notice is-error" id="subPatrolError" role="alert">{subError}</p> : null}
                 <label className="sub-modal-field" htmlFor="inspectCronInput">
-                  <span className="sub-modal-field-label">Cron 表达式</span>
+                  <span className="sub-modal-field-label">{t("Cron 表达式")}</span>
                   <input
                     className="setting-input sub-modal-cron-input"
                     id="inspectCronInput"
@@ -2857,10 +2929,10 @@ export function SettingsModal({
                     autoComplete="off"
                     spellCheck={false}
                   />
-                  <span className="sub-modal-hint" id="inspectCronHelp">分 时 日 月 周（本机时间）；支持 *、*/步长、范围和逗号列表。</span>
+                  <span className="sub-modal-hint" id="inspectCronHelp">{t("分 时 日 月 周（本机时间）；支持 *、*/步长、范围和逗号列表。")}</span>
                 </label>
                 <div className="sub-modal-field">
-                  <span className="sub-modal-field-label" id="inspectScopesLabel">检查范围</span>
+                  <span className="sub-modal-field-label" id="inspectScopesLabel">{t("检查范围")}</span>
                   <SettingsSelect
                     multiple
                     id="inspectScopes"
@@ -2879,8 +2951,8 @@ export function SettingsModal({
                 </div>
               </div>
               <footer className="sub-modal-actions">
-                <button className="page-action" type="button" onClick={() => closeSubModal()}>取消</button>
-                <button className="page-action is-primary" id="subPatrolSave" type="button" disabled={subSaving} onClick={() => void savePatrolConfig()}>保存</button>
+                <button className="page-action" type="button" onClick={() => closeSubModal()}>{t("取消")}</button>
+                <button className="page-action is-primary" id="subPatrolSave" type="button" disabled={subSaving} onClick={() => void savePatrolConfig()}>{t("保存")}</button>
               </footer>
             </section>
           ) : null}
@@ -2889,14 +2961,14 @@ export function SettingsModal({
             <section className="app-modal settings-sub-modal sub-modal-key" id="subKeyRotateModal" data-submodal-panel="rotateKey" role="dialog" aria-modal="true" aria-labelledby="subKeyRotateTitle" aria-describedby="subKeyRotateDesc" tabIndex={-1} ref={subPanelRef}>
               <header className="sub-modal-head">
                 <div>
-                  <h2 className="sub-modal-title" id="subKeyRotateTitle">更换主密钥？</h2>
-                  <p className="sub-modal-desc">只重新包裹，不重写笔记。</p>
+                  <h2 className="sub-modal-title" id="subKeyRotateTitle">{t("更换主密钥？")}</h2>
+                  <p className="sub-modal-desc">{t("只重新包裹，不重写笔记。")}</p>
                 </div>
                 <button
                   className="modal-close-btn"
                   type="button"
-                  aria-label="关闭更换主密钥"
-                  title="关闭 (Esc)"
+                  aria-label={t("关闭更换主密钥")}
+                  title={t("关闭 (Esc)")}
                   disabled={keyInProgress}
                   onClick={() => closeSubModal()}
                 >
@@ -2905,28 +2977,28 @@ export function SettingsModal({
               </header>
               <div className="sub-modal-body">
                 {keyError ? <p className="settings-inline-notice is-error" role="alert">{keyError}</p> : null}
-                <p className="key-sub-desc" id="subKeyRotateDesc">将生成新的主密钥，并只用它重新包裹现有的数据密钥。</p>
+                <p className="key-sub-desc" id="subKeyRotateDesc">{t("将生成新的主密钥，并只用它重新包裹现有的数据密钥。")}</p>
                 <ul className="key-bullet-list">
                   <li>
                     <Icon name="ic-tabler-circle-check-outline" />
-                    <span><strong>笔记不改写</strong>：Markdown 里的密文块保持原样，不需要重新保存。</span>
+                    <span><strong>{t("笔记不改写")}</strong>{t("：Markdown 里的密文块保持原样，不需要重新保存。")}</span>
                   </li>
                   <li>
                     <Icon name="ic-tabler-circle-check-outline" />
-                    <span><strong>内容不丢失</strong>：现有秘密会用新的主密钥重新包裹。</span>
+                    <span><strong>{t("内容不丢失")}</strong>{t("：现有秘密会用新的主密钥重新包裹。")}</span>
                   </li>
                   <li>
                     <Icon name="ic-tabler-circle-check-outline" />
-                    <span><strong>旧主密钥立即作废</strong>：更换后请重新导出恢复备份。</span>
+                    <span><strong>{t("旧主密钥立即作废")}</strong>{t("：更换后请重新导出恢复备份。")}</span>
                   </li>
                 </ul>
                 <div className="key-callout">
                   <Icon name="ic-tabler-shield-check-outline" />
-                  <p>这个操作不需要你输入或记住密钥，也不需要再次打开笔记。</p>
+                  <p>{t("这个操作不需要你输入或记住密钥，也不需要再次打开笔记。")}</p>
                 </div>
               </div>
               <footer className="sub-modal-actions">
-                <button className="page-action" type="button" disabled={keyInProgress} onClick={() => closeSubModal()}>取消</button>
+                <button className="page-action" type="button" disabled={keyInProgress} onClick={() => closeSubModal()}>{t("取消")}</button>
                 <button
                   className="page-action is-primary"
                   id="keyRotateConfirm"
@@ -2935,7 +3007,7 @@ export function SettingsModal({
                   aria-busy={keyBusy === "rotate"}
                   onClick={() => void confirmRotateKey()}
                 >
-                  <span>{keyBusy === "rotate" ? "正在更换…" : "确认更换"}</span>
+                  <span>{keyBusy === "rotate" ? t("正在更换…") : t("确认更换")}</span>
                 </button>
               </footer>
             </section>
@@ -2945,14 +3017,14 @@ export function SettingsModal({
             <section className="app-modal settings-sub-modal sub-modal-key" id="subKeyExportModal" data-submodal-panel="exportKey" role="dialog" aria-modal="true" aria-labelledby="subKeyExportTitle" aria-describedby="subKeyExportDesc" tabIndex={-1} ref={subPanelRef}>
               <header className="sub-modal-head">
                 <div>
-                  <h2 className="sub-modal-title" id="subKeyExportTitle">导出恢复备份</h2>
-                  <p className="sub-modal-desc" id="subKeyExportDesc">用于重装、换机或密钥库损坏后的恢复。</p>
+                  <h2 className="sub-modal-title" id="subKeyExportTitle">{t("导出恢复备份")}</h2>
+                  <p className="sub-modal-desc" id="subKeyExportDesc">{t("用于重装、换机或密钥库损坏后的恢复。")}</p>
                 </div>
                 <button
                   className="modal-close-btn"
                   type="button"
-                  aria-label="关闭导出恢复备份"
-                  title="关闭 (Esc)"
+                  aria-label={t("关闭导出恢复备份")}
+                  title={t("关闭 (Esc)")}
                   disabled={keyInProgress}
                   onClick={() => closeSubModal()}
                 >
@@ -2963,10 +3035,10 @@ export function SettingsModal({
                 {keyError ? <p className="settings-inline-notice is-error" role="alert">{keyError}</p> : null}
                 <div className="key-callout">
                   <Icon name="ic-tabler-shield-check-outline" />
-                  <p><strong>备份包含主密钥与数据密钥，不包含笔记正文。</strong>界面不会显示或复制任何真实密钥；知脉也不会保存恢复口令。</p>
+                  <p><strong>{t("备份包含主密钥与数据密钥，不包含笔记正文。")}</strong>{t("界面不会显示或复制任何真实密钥；知脉也不会保存恢复口令。")}</p>
                 </div>
                 <div className="sub-modal-field">
-                  <label className="sub-modal-field-label" htmlFor="keyExportPassphrase">恢复口令</label>
+                  <label className="sub-modal-field-label" htmlFor="keyExportPassphrase">{t("恢复口令")}</label>
                   <div className="token-input-line key-passphrase-line">
                     <input
                       className="setting-input key-passphrase-input"
@@ -2979,7 +3051,7 @@ export function SettingsModal({
                       }}
                       autoComplete="new-password"
                       spellCheck={false}
-                      placeholder="至少 12 个字符"
+                      placeholder={t("至少 12 个字符")}
                       aria-describedby="keyExportPassphraseHint"
                       aria-invalid={keyPassphraseShort ? true : undefined}
                       disabled={keyInProgress}
@@ -2987,9 +3059,9 @@ export function SettingsModal({
                     <button
                       className="page-action token-icon-btn"
                       type="button"
-                      aria-label={keyPassphraseVisible ? "隐藏恢复口令" : "显示恢复口令"}
+                      aria-label={keyPassphraseVisible ? t("隐藏恢复口令") : t("显示恢复口令")}
                       aria-pressed={keyPassphraseVisible}
-                      title={keyPassphraseVisible ? "隐藏恢复口令" : "显示恢复口令"}
+                      title={keyPassphraseVisible ? t("隐藏恢复口令") : t("显示恢复口令")}
                       disabled={keyInProgress}
                       onClick={() => setKeyPassphraseVisible((value) => !value)}
                     >
@@ -2998,12 +3070,12 @@ export function SettingsModal({
                   </div>
                   <p className={`key-field-hint${keyPassphraseShort ? " is-error" : ""}`} id="keyExportPassphraseHint">
                     {keyPassphraseShort
-                      ? `至少需要 12 个字符（当前 ${keyPassphraseLength} 个）。`
-                      : "至少 12 个字符；请保存在密码管理器等安全位置。"}
+                      ? t("至少需要 12 个字符（当前 {length} 个）。", { length: keyPassphraseLength })
+                      : t("至少 12 个字符；请保存在密码管理器等安全位置。")}
                   </p>
                 </div>
                 <div className="sub-modal-field">
-                  <label className="sub-modal-field-label" htmlFor="keyExportPassphraseConfirm">确认恢复口令</label>
+                  <label className="sub-modal-field-label" htmlFor="keyExportPassphraseConfirm">{t("确认恢复口令")}</label>
                   <div className="token-input-line key-passphrase-line">
                     <input
                       className="setting-input key-passphrase-input"
@@ -3016,7 +3088,7 @@ export function SettingsModal({
                       }}
                       autoComplete="new-password"
                       spellCheck={false}
-                      placeholder="再次输入恢复口令"
+                      placeholder={t("再次输入恢复口令")}
                       aria-describedby="keyExportPassphraseConfirmHint"
                       aria-invalid={keyConfirmMismatch ? true : undefined}
                       disabled={keyInProgress}
@@ -3024,9 +3096,9 @@ export function SettingsModal({
                     <button
                       className="page-action token-icon-btn"
                       type="button"
-                      aria-label={keyPassphraseVisible ? "隐藏确认恢复口令" : "显示确认恢复口令"}
+                      aria-label={keyPassphraseVisible ? t("隐藏确认恢复口令") : t("显示确认恢复口令")}
                       aria-pressed={keyPassphraseVisible}
-                      title={keyPassphraseVisible ? "隐藏恢复口令" : "显示恢复口令"}
+                      title={keyPassphraseVisible ? t("隐藏恢复口令") : t("显示恢复口令")}
                       disabled={keyInProgress}
                       onClick={() => setKeyPassphraseVisible((value) => !value)}
                     >
@@ -3040,18 +3112,18 @@ export function SettingsModal({
                     {keyConfirmMatches ? (
                       <>
                         <Icon name="ic-tabler-circle-check-outline" />
-                        <span>两次输入一致</span>
+                        <span>{t("两次输入一致")}</span>
                       </>
                     ) : keyConfirmEmpty
-                      ? "请再次输入恢复口令以确认。"
+                      ? t("请再次输入恢复口令以确认。")
                       : keyPassphraseConfirm !== keyPassphrase
-                        ? "两次输入的恢复口令不一致。"
-                        : "两次输入一致，但恢复口令至少需要 12 个字符。"}
+                        ? t("两次输入的恢复口令不一致。")
+                        : t("两次输入一致，但恢复口令至少需要 12 个字符。")}
                   </p>
                 </div>
               </div>
               <footer className="sub-modal-actions">
-                <button className="page-action" type="button" disabled={keyInProgress} onClick={() => closeSubModal()}>取消</button>
+                <button className="page-action" type="button" disabled={keyInProgress} onClick={() => closeSubModal()}>{t("取消")}</button>
                 <button
                   className="page-action is-primary"
                   id="keyExportConfirm"
@@ -3061,7 +3133,7 @@ export function SettingsModal({
                   onClick={() => void confirmExportKey()}
                 >
                   <Icon name="ic-tabler-download-outline" />
-                  <span>{keyBusy === "export" ? "正在导出…" : "导出备份"}</span>
+                  <span>{keyBusy === "export" ? t("正在导出…") : t("导出备份")}</span>
                 </button>
               </footer>
             </section>
@@ -3071,14 +3143,14 @@ export function SettingsModal({
             <section className="app-modal settings-sub-modal sub-modal-key" id="subKeyImportModal" data-submodal-panel="importKey" role="dialog" aria-modal="true" aria-labelledby="subKeyImportTitle" aria-describedby="subKeyImportDesc" tabIndex={-1} ref={subPanelRef}>
               <header className="sub-modal-head">
                 <div>
-                  <h2 className="sub-modal-title" id="subKeyImportTitle">导入恢复备份</h2>
-                  <p className="sub-modal-desc" id="subKeyImportDesc">用恢复备份恢复本机的密钥库；不会改写或删除笔记。</p>
+                  <h2 className="sub-modal-title" id="subKeyImportTitle">{t("导入恢复备份")}</h2>
+                  <p className="sub-modal-desc" id="subKeyImportDesc">{t("用恢复备份恢复本机的密钥库；不会改写或删除笔记。")}</p>
                 </div>
                 <button
                   className="modal-close-btn"
                   type="button"
-                  aria-label="关闭导入恢复备份"
-                  title="关闭 (Esc)"
+                  aria-label={t("关闭导入恢复备份")}
+                  title={t("关闭 (Esc)")}
                   disabled={keyInProgress}
                   onClick={() => closeSubModal()}
                 >
@@ -3089,24 +3161,24 @@ export function SettingsModal({
                 {keyError ? <p className="settings-inline-notice is-error" role="alert">{keyError}</p> : null}
                 <div className="key-callout is-warning">
                   <Icon name="ic-tabler-shield-exclamation-outline" />
-                  <p><strong>导入会替换本机当前密钥库。</strong>如果本机已有其他秘密，请先在「加密密钥」里导出当前备份。笔记里的 Markdown 不会被改写或删除。</p>
+                  <p><strong>{t("导入会替换本机当前密钥库。")}</strong>{t("如果本机已有其他秘密，请先在「加密密钥」里导出当前备份。笔记里的 Markdown 不会被改写或删除。")}</p>
                 </div>
                 <div className="sub-modal-field">
-                  <span className="sub-modal-field-label">恢复备份文件</span>
+                  <span className="sub-modal-field-label">{t("恢复备份文件")}</span>
                   <div className="key-file-picker">
                     <Icon name="ic-tabler-file-outline" />
                     <span
                       className={`key-file-name${keyImportFile ? "" : " is-placeholder"}`}
                       title={keyImportFile?.name}
                     >
-                      {keyImportFile?.name ?? "尚未选择 .veinkey 备份文件"}
+                      {keyImportFile?.name ?? t("尚未选择 .veinkey 备份文件")}
                     </span>
                     <input
                       ref={keyFileInputRef}
                       className="key-file-input"
                       type="file"
                       accept=".veinkey"
-                      aria-label="选择恢复备份文件"
+                      aria-label={t("选择恢复备份文件")}
                       hidden
                       onChange={(event) => void handleKeyFileChange(event)}
                     />
@@ -3117,13 +3189,13 @@ export function SettingsModal({
                       disabled={keyInProgress}
                       onClick={() => keyFileInputRef.current?.click()}
                     >
-                      <span>选择文件…</span>
+                      <span>{t("选择文件…")}</span>
                     </button>
                   </div>
                   {keyFileError ? <p className="key-field-hint is-error" role="alert">{keyFileError}</p> : null}
                 </div>
                 <div className="sub-modal-field">
-                  <label className="sub-modal-field-label" htmlFor="keyImportPassphrase">恢复口令</label>
+                  <label className="sub-modal-field-label" htmlFor="keyImportPassphrase">{t("恢复口令")}</label>
                   <div className="token-input-line key-passphrase-line">
                     <input
                       className="setting-input key-passphrase-input"
@@ -3136,27 +3208,27 @@ export function SettingsModal({
                       }}
                       autoComplete="off"
                       spellCheck={false}
-                      placeholder="输入导出时设置的恢复口令"
+                      placeholder={t("输入导出时设置的恢复口令")}
                       aria-describedby="keyImportPassphraseHint"
                       disabled={keyInProgress}
                     />
                     <button
                       className="page-action token-icon-btn"
                       type="button"
-                      aria-label={keyPassphraseVisible ? "隐藏恢复口令" : "显示恢复口令"}
+                      aria-label={keyPassphraseVisible ? t("隐藏恢复口令") : t("显示恢复口令")}
                       aria-pressed={keyPassphraseVisible}
-                      title={keyPassphraseVisible ? "隐藏恢复口令" : "显示恢复口令"}
+                      title={keyPassphraseVisible ? t("隐藏恢复口令") : t("显示恢复口令")}
                       disabled={keyInProgress}
                       onClick={() => setKeyPassphraseVisible((value) => !value)}
                     >
                       <Icon name="ic-tabler-eye-outline" />
                     </button>
                   </div>
-                  <p className="key-field-hint" id="keyImportPassphraseHint">输入导出恢复备份时设置的恢复口令。</p>
+                  <p className="key-field-hint" id="keyImportPassphraseHint">{t("输入导出恢复备份时设置的恢复口令。")}</p>
                 </div>
               </div>
               <footer className="sub-modal-actions">
-                <button className="page-action" type="button" disabled={keyInProgress} onClick={() => closeSubModal()}>取消</button>
+                <button className="page-action" type="button" disabled={keyInProgress} onClick={() => closeSubModal()}>{t("取消")}</button>
                 <button
                   className="page-action is-primary"
                   id="keyImportConfirm"
@@ -3165,7 +3237,7 @@ export function SettingsModal({
                   aria-busy={keyBusy === "import"}
                   onClick={() => void confirmImportKey()}
                 >
-                  <span>{keyBusy === "import" ? "正在恢复…" : "导入并恢复"}</span>
+                  <span>{keyBusy === "import" ? t("正在恢复…") : t("导入并恢复")}</span>
                 </button>
               </footer>
             </section>
@@ -3193,14 +3265,14 @@ export function SettingsModal({
           >
             <header className="sub-modal-head">
               <div>
-                <h2 className="sub-modal-title" id="vaultLocationTitle">更改笔记库位置</h2>
+                <h2 className="sub-modal-title" id="vaultLocationTitle">{t("更改笔记库位置")}</h2>
                 <p className="sub-modal-desc" id="vaultLocationDesc">{vaultModalDescription}</p>
               </div>
               <button
                 className="modal-close-btn"
                 type="button"
-                aria-label="关闭更改笔记库位置"
-                title="关闭 (Esc)"
+                aria-label={t("关闭更改笔记库位置")}
+                title={t("关闭 (Esc)")}
                 disabled={vaultLocationBusy}
                 onClick={() => closeVaultLocation()}
               >
@@ -3209,25 +3281,25 @@ export function SettingsModal({
             </header>
             <div className="sub-modal-body vault-location-body">
               <div className="vault-location-section">
-                <span className="vault-location-section-label">当前位置</span>
+                <span className="vault-location-section-label">{t("当前位置")}</span>
                 <div className="vault-location-current">
                   <span className="vault-location-card-icon" aria-hidden="true">
                     <Icon name="ic-tabler-folder-outline" />
                   </span>
                   <div className="vault-location-card-copy">
                     <code className="vault-location-card-path" title={runtimeVaultPath}>
-                      {runtimeVaultPath || "示例工作区"}
+                      {runtimeVaultPath || t("示例工作区")}
                     </code>
                     <span className="vault-location-card-meta">
-                      共 {vaultNoteCount} 篇笔记 · 当前使用中
+                      {t("共 {count} 篇笔记 · 当前使用中", { count: vaultNoteCount })}
                     </span>
                   </div>
-                  <span className="vault-location-current-tag">当前</span>
+                  <span className="vault-location-current-tag">{t("当前")}</span>
                 </div>
               </div>
               <div className="vault-location-section">
                 <div className="vault-location-target-head">
-                  <span className="vault-location-section-label">新位置</span>
+                  <span className="vault-location-section-label">{t("新位置")}</span>
                   <span className="vault-location-target-hint">{vaultTargetHint}</span>
                 </div>
                 <div className="vault-location-target">
@@ -3239,7 +3311,7 @@ export function SettingsModal({
                       className={`vault-location-card-path${vaultLocationTarget ? "" : " is-placeholder"}`}
                       title={vaultLocationTarget ?? undefined}
                     >
-                      {vaultLocationTarget ?? "尚未选择文件夹"}
+                      {vaultLocationTarget ?? t("尚未选择文件夹")}
                     </code>
                     <span className="vault-location-card-meta">{vaultTargetMeta}</span>
                   </div>
@@ -3250,7 +3322,7 @@ export function SettingsModal({
                     onClick={() => void chooseVaultLocationTarget()}
                   >
                     <Icon name="ic-tabler-folder-open-outline" />
-                    <span>选择文件夹…</span>
+                    <span>{t("选择文件夹…")}</span>
                   </button>
                 </div>
               </div>
@@ -3261,20 +3333,20 @@ export function SettingsModal({
                       <Icon name="ic-tabler-copy-outline" />
                     </span>
                     <div className="vault-location-callout-copy">
-                      <strong>将复制当前笔记库到新位置</strong>
+                      <strong>{t("将复制当前笔记库到新位置")}</strong>
                       <span>
-                        复制笔记、附件与 <code className="inline-code">.vein</code> 配置，不复制可重建索引。成功后切换到新位置；原位置保留作备份，确认后可自行删除。
+                        {t("复制笔记、附件与 ")}<code className="inline-code">.vein</code>{t(" 配置，不复制可重建索引。成功后切换到新位置；原位置保留作备份，确认后可自行删除。")}
                       </span>
                     </div>
                   </div>
                   <ul className="vault-location-notes">
                     <li>
                       <Icon name="ic-tabler-repeat-outline" />
-                      <span>切换前会先保存当前修改，并重新连接索引与 AI 服务。</span>
+                      <span>{t("切换前会先保存当前修改，并重新连接索引与 AI 服务。")}</span>
                     </li>
                     <li>
                       <Icon name="ic-tabler-shield-check-outline" />
-                      <span>目标非空且不是知脉笔记库时会拒绝并提示，不合并、不覆盖任何文件。</span>
+                      <span>{t("目标非空且不是知脉笔记库时会拒绝并提示，不合并、不覆盖任何文件。")}</span>
                     </li>
                   </ul>
                 </>
@@ -3286,18 +3358,18 @@ export function SettingsModal({
                       <Icon name="ic-tabler-repeat-outline" />
                     </span>
                     <div className="vault-location-callout-copy">
-                      <strong>直接切换到已有笔记库</strong>
-                      <span>不复制、不合并。当前笔记库保留原处，不会移动或删除。之后仍可切回原位置。</span>
+                      <strong>{t("直接切换到已有笔记库")}</strong>
+                      <span>{t("不复制、不合并。当前笔记库保留原处，不会移动或删除。之后仍可切回原位置。")}</span>
                     </div>
                   </div>
                   <ul className="vault-location-notes">
                     <li>
                       <Icon name="ic-tabler-repeat-outline" />
-                      <span>切换前会先保存当前修改，并重新连接索引与 AI 服务。</span>
+                      <span>{t("切换前会先保存当前修改，并重新连接索引与 AI 服务。")}</span>
                     </li>
                     <li>
                       <Icon name="ic-tabler-shield-check-outline" />
-                      <span>目标非空且不是知脉笔记库时会拒绝并提示，不合并、不覆盖任何文件。</span>
+                      <span>{t("目标非空且不是知脉笔记库时会拒绝并提示，不合并、不覆盖任何文件。")}</span>
                     </li>
                   </ul>
                 </>
@@ -3316,7 +3388,7 @@ export function SettingsModal({
                 disabled={vaultLocationBusy}
                 onClick={() => closeVaultLocation()}
               >
-                取消
+                {t("取消")}
               </button>
               <button
                 className="page-action is-primary"
@@ -3325,7 +3397,7 @@ export function SettingsModal({
                 disabled={!vaultTargetReady || vaultLocationBusy || vaultLocationChecking}
                 onClick={() => void confirmVaultLocationChange()}
               >
-                <span>{vaultLocationBusy ? "正在切换…" : vaultActionLabel}</span>
+                <span>{vaultLocationBusy ? t("正在切换…") : vaultActionLabel}</span>
               </button>
             </footer>
           </section>

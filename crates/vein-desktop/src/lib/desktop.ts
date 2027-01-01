@@ -43,6 +43,16 @@ export async function setWindowFullscreen(fullscreen: boolean): Promise<void> {
   await invoke("window_set_fullscreen", { fullscreen });
 }
 
+/** Mirror the interface language to native chrome (window title, tray menu). */
+export async function setShellLanguage(language: "zh-CN" | "en"): Promise<void> {
+  if (!inDesktopShell()) return;
+  try {
+    await invoke("shell_set_language", { language });
+  } catch (error) {
+    console.error("Unable to update native chrome language", error);
+  }
+}
+
 /**
  * Close only after the caller has already resolved unsaved edits. The native
  * close-requested listener in App also uses this path so Alt+F4 and the custom

@@ -2,6 +2,8 @@
 // configurations. Kept free of React/DOM
 // imports so `node --test` can execute them directly.
 
+import { t } from "../i18n/core.ts";
+
 export type ClientConfigProtocol = "http" | "https";
 
 export interface EndpointConfigInput {
@@ -42,7 +44,7 @@ export function endpointClientConfigText(
         vein: {
           type: "http",
           url: endpointClientConfigUrl(protocol, endpoint),
-          headers: { Authorization: "Bearer <访问令牌>" },
+          headers: { Authorization: t("Bearer <访问令牌>") },
         },
       },
     },
@@ -55,5 +57,8 @@ export function endpointClientConfigHint(
   protocol: ClientConfigProtocol,
   endpoint: EndpointConfigInput,
 ): string {
-  return `仅包含 ${protocol.toUpperCase()} 地址（${endpointClientConfigUrl(protocol, endpoint)}）。`;
+  return t("仅包含 {protocol} 地址（{url}）。", {
+    protocol: protocol.toUpperCase(),
+    url: endpointClientConfigUrl(protocol, endpoint),
+  });
 }

@@ -1,4 +1,5 @@
 import type { Note } from "../data/workspace";
+import { t } from "../i18n/core.ts";
 
 export interface SearchEntry {
   id: string;
@@ -35,7 +36,7 @@ function countNoteCharacters(note: Note): number {
 
 export function snippetForLoadedNote(note: Note, query: string): string {
   const text = note.blocks.map(blockText).join(" ").replace(/\s+/g, " ").trim();
-  if (!text) return `${countNoteCharacters(note)} 字`;
+  if (!text) return t("{count} 字", { count: countNoteCharacters(note) });
   const needle = query.trim().toLocaleLowerCase();
   if (needle) {
     const at = text.toLocaleLowerCase().indexOf(needle);
@@ -53,7 +54,7 @@ function localSnippet(note: Note, query: string): string {
   // Bodies are not in memory yet. Show the real frontmatter summary instead of
   // pretending the note is empty; native mode's backend search returns a real
   // body snippet once the index has the note.
-  return note.summary?.trim() || `${note.tag} / ${note.title.trim() || "未命名笔记"}`;
+  return note.summary?.trim() || `${note.tag} / ${note.title.trim() || t("未命名笔记")}`;
 }
 
 function localMatchText(note: Note): string {
@@ -78,8 +79,8 @@ export function localSearchEntries(notes: Record<string, Note>, query: string): 
   }
   return matches.slice(0, 30).map((note) => ({
     id: note.id,
-    title: note.title || "未命名笔记",
-    tag: note.tag || "未分组",
+    title: note.title || t("未命名笔记"),
+    tag: note.tag || t("未分组"),
     snippet: localSnippet(note, query),
   }));
 }

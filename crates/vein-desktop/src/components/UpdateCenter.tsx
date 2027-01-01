@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
+import { t } from "../i18n";
 import type { UpdaterController } from "../lib/useUpdater";
 import {
   formatLastChecked,
@@ -174,11 +175,11 @@ export function AppMenuButton({
         className={`app-menu-btn${open ? " is-open" : ""}`}
         id="appMenuBtn"
         type="button"
-        aria-label="应用菜单"
+        aria-label={t("应用菜单")}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls="appMenuPopover"
-        title="应用菜单：检查更新、关于知脉"
+        title={t("应用菜单：检查更新、关于知脉")}
         onClick={() => setOpen((value) => !value)}
       >
         <Icon name="ic-tabler-dots-outline" />
@@ -190,7 +191,7 @@ export function AppMenuButton({
               className="app-menu-popover"
               id="appMenuPopover"
               role="menu"
-              aria-label="应用菜单"
+              aria-label={t("应用菜单")}
               style={{ left: position.left, top: position.top }}
             >
               <button
@@ -200,7 +201,7 @@ export function AppMenuButton({
                 onClick={() => activate(onCheckUpdates)}
               >
                 <RefreshIcon />
-                <span>检查更新…</span>
+                <span>{t("检查更新…")}</span>
               </button>
               <button
                 className="app-menu-item"
@@ -209,7 +210,7 @@ export function AppMenuButton({
                 onClick={() => activate(onOpenAbout)}
               >
                 <Icon name="ic-tabler-info-circle-outline" />
-                <span>关于知脉</span>
+                <span>{t("关于知脉")}</span>
                 <span className="app-menu-note">v{version}</span>
               </button>
             </div>,
@@ -248,13 +249,13 @@ export function AboutDialog({
         onKeyDown={trapTab}
       >
         <header className="app-modal-head about-head">
-          <h1 className="about-heading" id="aboutTitle">关于知脉</h1>
+          <h1 className="about-heading" id="aboutTitle">{t("关于知脉")}</h1>
           <div className="app-modal-head-actions">
             <button
               className="modal-close-btn"
               type="button"
-              aria-label="关闭关于知脉"
-              title="关闭 (Esc)"
+              aria-label={t("关闭关于知脉")}
+              title={t("关闭 (Esc)")}
               onClick={onClose}
             >
               <Icon name="ic-tabler-x-outline" />
@@ -268,11 +269,11 @@ export function AboutDialog({
               <span className="about-name-en">Vein</span>
             </p>
             <span className="about-accent" aria-hidden="true" />
-            <p className="about-tagline">本地优先的 Markdown 个人知识库</p>
+            <p className="about-tagline">{t("本地优先的 Markdown 个人知识库")}</p>
           </div>
           <dl className="about-facts">
             <div>
-              <dt>版本</dt>
+              <dt>{t("版本")}</dt>
               <dd><span className="about-version-pill">v{version}</span></dd>
             </div>
             <div>
@@ -320,8 +321,10 @@ export function UpdateDialog({ controller }: { controller: UpdaterController }) 
   const metaParts = release
     ? [
         `v${release.version}`,
-        release.publishedAt ? `${release.publishedAt} 发布` : "",
-        release.assetSize > 0 ? `安装包${formatUpdateBytes(release.assetSize)}` : "",
+        release.publishedAt ? t("{date} 发布", { date: release.publishedAt }) : "",
+        release.assetSize > 0
+          ? t("安装包{size}", { size: formatUpdateBytes(release.assetSize) })
+          : "",
       ].filter(Boolean)
     : [];
 
@@ -343,15 +346,15 @@ export function UpdateDialog({ controller }: { controller: UpdaterController }) 
       >
         <header className="update-head">
           <div>
-            <h1 className="update-head-title" id="updateDialogTitle">软件更新</h1>
+            <h1 className="update-head-title" id="updateDialogTitle">{t("软件更新")}</h1>
           </div>
           <div className="update-head-actions">
             <span className="update-channel-label">{channelLabel}</span>
             <button
               className="modal-close-btn"
               type="button"
-              aria-label="关闭更新窗口"
-              title="关闭 (Esc)"
+              aria-label={t("关闭更新窗口")}
+              title={t("关闭 (Esc)")}
               onClick={close}
             >
               <Icon name="ic-tabler-x-outline" />
@@ -364,8 +367,10 @@ export function UpdateDialog({ controller }: { controller: UpdaterController }) 
               <span className="update-state-icon is-busy">
                 <span className="update-spinner" aria-hidden="true" />
               </span>
-              <h2 className="update-state-title">正在检查更新…</h2>
-              <p className="update-state-copy">正在连接 GitHub Releases，仅读取版本与安装包信息。</p>
+              <h2 className="update-state-title">{t("正在检查更新…")}</h2>
+              <p className="update-state-copy">
+                {t("正在连接 GitHub Releases，仅读取版本与安装包信息。")}
+              </p>
             </div>
           ) : null}
 
@@ -374,11 +379,13 @@ export function UpdateDialog({ controller }: { controller: UpdaterController }) 
               <span className="update-state-icon">
                 <Icon name="ic-tabler-circle-check-outline" />
               </span>
-              <h2 className="update-state-title">已是最新版本</h2>
+              <h2 className="update-state-title">{t("已是最新版本")}</h2>
               <p className="update-state-copy">
-                v{status.currentVersion} 是当前{channelLabel.replace("通道", "")}的最新版本。
+                {status.channel === "production"
+                  ? t("v{version} 是当前正式版的最新版本。", { version: status.currentVersion })
+                  : t("v{version} 是当前预览版的最新版本。", { version: status.currentVersion })}
                 <br />
-                上次检查：{formatLastChecked(status.lastCheckedAt)}
+                {t("上次检查：{time}", { time: formatLastChecked(status.lastCheckedAt) })}
               </p>
             </div>
           ) : null}
@@ -395,7 +402,7 @@ export function UpdateDialog({ controller }: { controller: UpdaterController }) 
               </div>
               {notes.length > 0 ? (
                 <div className="update-notes">
-                  <h3>本次更新</h3>
+                  <h3>{t("本次更新")}</h3>
                   <ul>
                     {notes.map((note) => (
                       <li key={note}>{note}</li>
@@ -407,8 +414,8 @@ export function UpdateDialog({ controller }: { controller: UpdaterController }) 
                 <Icon name="ic-tabler-info-circle-outline" />
                 <span>
                   {status.autoUpdate
-                    ? "已开启自动更新；检测到新版本后会自动下载。"
-                    : "自动更新未开启。点击“下载更新”后开始下载，也可以在“更新与关于”中开启自动更新。"}
+                    ? t("已开启自动更新；检测到新版本后会自动下载。")
+                    : t("自动更新未开启。点击“下载更新”后开始下载，也可以在“更新与关于”中开启自动更新。")}
                 </span>
               </div>
             </div>
@@ -418,23 +425,27 @@ export function UpdateDialog({ controller }: { controller: UpdaterController }) 
             <div className="update-state">
               <h2 className="update-state-title">
                 {isAutoDownload
-                  ? `正在后台下载 ${release.version}`
-                  : `正在下载 ${release.version}`}
+                  ? t("正在后台下载 {version}", { version: release.version })
+                  : t("正在下载 {version}", { version: release.version })}
               </h2>
               <p className="update-state-copy">
                 {isAutoDownload
-                  ? "已按“自动更新”设置在后台下载。你可以继续使用知脉，下载完成后会提示重启安装。"
-                  : "下载在后台进行，完成后会校验 SHA-256。关闭窗口不会中断下载。"}
+                  ? t("已按“自动更新”设置在后台下载。你可以继续使用知脉，下载完成后会提示重启安装。")
+                  : t("下载在后台进行，完成后会校验 SHA-256。关闭窗口不会中断下载。")}
               </p>
               <div className="update-progress-block">
                 <div className="update-progress-head">
-                  <span>{isAutoDownload ? "后台下载中" : `${release.version} · 下载中`}</span>
+                  <span>
+                    {isAutoDownload
+                      ? t("后台下载中")
+                      : t("{version} · 下载中", { version: release.version })}
+                  </span>
                   <strong>{percent}%</strong>
                 </div>
                 <div
                   className="update-progress-track"
                   role="progressbar"
-                  aria-label="下载更新"
+                  aria-label={t("下载更新")}
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={percent}
@@ -449,8 +460,8 @@ export function UpdateDialog({ controller }: { controller: UpdaterController }) 
                 <Icon name="ic-tabler-info-circle-outline" />
                 <span>
                   {isAutoDownload
-                    ? "自动更新会检查、下载并校验安装包，但不会自动安装或重启。"
-                    : "不会自动安装或重启；下载完成后由你选择何时安装。"}
+                    ? t("自动更新会检查、下载并校验安装包，但不会自动安装或重启。")
+                    : t("不会自动安装或重启；下载完成后由你选择何时安装。")}
                 </span>
               </div>
             </div>
@@ -461,15 +472,17 @@ export function UpdateDialog({ controller }: { controller: UpdaterController }) 
               <span className="update-state-icon">
                 <Icon name="ic-tabler-circle-check-outline" />
               </span>
-              <h2 className="update-state-title">更新已下载并通过校验</h2>
+              <h2 className="update-state-title">{t("更新已下载并通过校验")}</h2>
               <p className="update-state-copy">
-                {release.version} 已准备就绪。安装将重启知脉，当前笔记会先保存。
+                {t("{version} 已准备就绪。安装将重启知脉，当前笔记会先保存。", {
+                  version: release.version,
+                })}
               </p>
               <div className="update-verify-card">
                 <Icon name="ic-tabler-shield-check-outline" />
                 <div>
-                  <span>SHA-256 校验通过</span>
-                  <small>安装包与官方发布清单一致</small>
+                  <span>{t("SHA-256 校验通过")}</span>
+                  <small>{t("安装包与官方发布清单一致")}</small>
                 </div>
               </div>
             </div>
@@ -480,11 +493,11 @@ export function UpdateDialog({ controller }: { controller: UpdaterController }) 
               <span className="update-state-icon is-busy">
                 <span className="update-spinner" aria-hidden="true" />
               </span>
-              <h2 className="update-state-title">正在启动安装程序…</h2>
+              <h2 className="update-state-title">{t("正在启动安装程序…")}</h2>
               <p className="update-state-copy">
-                知脉即将退出，随后由安装程序完成更新。
+                {t("知脉即将退出，随后由安装程序完成更新。")}
                 <br />
-                Windows 会自动卸载旧版本、在原位置安装新版本并重新打开知脉；其他系统请按安装流程完成更新后重新打开。
+                {t("Windows 会自动卸载旧版本、在原位置安装新版本并重新打开知脉；其他系统请按安装流程完成更新后重新打开。")}
               </p>
             </div>
           ) : null}
@@ -494,7 +507,7 @@ export function UpdateDialog({ controller }: { controller: UpdaterController }) 
               <span className="update-state-icon"><AlertIcon /></span>
               <h2 className="update-state-title">{updateErrorTitle(status.errorStage)}</h2>
               <div className="update-error-detail" role="alert">
-                {status.error ?? "更新过程中发生错误，请稍后重试。"}
+                {status.error ?? t("更新过程中发生错误，请稍后重试。")}
               </div>
             </div>
           ) : null}
@@ -502,54 +515,54 @@ export function UpdateDialog({ controller }: { controller: UpdaterController }) 
         <footer className="update-actions">
           {phase === "checking" ? (
             <button className="page-action" type="button" onClick={close}>
-              取消
+              {t("取消")}
             </button>
           ) : null}
           {phase === "up_to_date" ? (
             <>
               <button className="page-action" type="button" onClick={close}>
-                关闭
+                {t("关闭")}
               </button>
               <button className="page-action is-primary" type="button" onClick={controller.openCheck}>
-                再次检查
+                {t("再次检查")}
               </button>
             </>
           ) : null}
           {phase === "available" ? (
             <>
               <button className="page-action" type="button" onClick={close}>
-                稍后提醒
+                {t("稍后提醒")}
               </button>
               <button className="page-action is-primary" type="button" onClick={controller.downloadNow}>
-                下载更新
+                {t("下载更新")}
               </button>
             </>
           ) : null}
           {phase === "downloading" ? (
             <button className="page-action" type="button" onClick={controller.cancelDownload}>
-              取消下载
+              {t("取消下载")}
             </button>
           ) : null}
           {phase === "ready" ? (
             <>
               <button className="page-action" type="button" onClick={close}>
-                稍后安装
+                {t("稍后安装")}
               </button>
               <button className="page-action is-primary" type="button" onClick={controller.installNow}>
-                重启并安装
+                {t("重启并安装")}
               </button>
             </>
           ) : null}
           {phase === "installing" ? (
-            <span className="update-action-note">正在准备退出知脉…</span>
+            <span className="update-action-note">{t("正在准备退出知脉…")}</span>
           ) : null}
           {phase === "error" ? (
             <>
               <button className="page-action" type="button" onClick={close}>
-                关闭
+                {t("关闭")}
               </button>
               <button className="page-action is-primary" type="button" onClick={controller.retry}>
-                重试
+                {t("重试")}
               </button>
             </>
           ) : null}

@@ -17,6 +17,7 @@ import {
   type PopupPosition,
 } from "../usePopupPlacement";
 import type { LinkTargetCandidate } from "../../lib/linkEditing";
+import { useI18n } from "../../i18n";
 
 /** Shared remote-search debounce for both link entry points. */
 export const SEARCH_DELAY_MS = 180;
@@ -111,6 +112,7 @@ export function RemoteSearchMenu({
   onChoose,
   editScope = false,
 }: RemoteSearchMenuProps) {
+  const { t } = useI18n();
   const [menuPosition, setMenuPosition] = useState<PopupPosition>(POPUP_CLOSED);
   const [menuWidth, setMenuWidth] = useState(300);
   const { ref: menuRef, style: menuStyle } = usePopupPlacement<HTMLDivElement>(
@@ -145,7 +147,7 @@ export function RemoteSearchMenu({
       className="popover info-select-menu remote-search-menu"
       id={id}
       role="listbox"
-      aria-label="匹配的笔记"
+      aria-label={t("匹配的笔记")}
       data-link-edit-scope={editScope ? true : undefined}
       ref={menuRef}
       style={{ ...menuStyle, width: menuWidth }}
@@ -153,7 +155,7 @@ export function RemoteSearchMenu({
       {loading ? (
         <div className="remote-search-status" role="status" aria-live="polite">
           <span className="remote-search-spinner" aria-hidden="true" />
-          <span>正在搜索笔记…</span>
+          <span>{t("正在搜索笔记…")}</span>
         </div>
       ) : matches.length ? (
         matches.map((candidate, index) => {
@@ -185,7 +187,7 @@ export function RemoteSearchMenu({
       ) : (
         <div className="remote-search-status" role="status">
           <span className="remote-search-status-copy">
-            <strong>没有匹配的笔记</strong>
+            <strong>{t("没有匹配的笔记")}</strong>
             <span>{emptyHint}</span>
           </span>
         </div>

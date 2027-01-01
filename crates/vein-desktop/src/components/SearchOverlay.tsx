@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import type { Note } from "../data/workspace";
 import { localSearchEntries, type SearchEntry } from "../lib/search";
+import { t } from "../i18n";
 
 interface SearchOverlayProps {
   notes: Record<string, Note>;
@@ -79,17 +80,17 @@ export function SearchOverlay({
 
   return (
     <div className="search-backdrop" id="searchOverlay" onMouseDown={onClose}>
-      <section className="search-dialog" id="searchDialog" role="dialog" aria-modal="true" aria-label="搜索笔记" onMouseDown={(event) => event.stopPropagation()}>
+      <section className="search-dialog" id="searchDialog" role="dialog" aria-modal="true" aria-label={t("搜索笔记")} onMouseDown={(event) => event.stopPropagation()}>
         <div className="search-field">
           <Icon name="ic-tabler-search-outline" className="icon search-field-icon" />
           <input
             id="noteSearch"
             ref={inputRef}
             type="text"
-            placeholder="搜索笔记标题、标签或正文"
+            placeholder={t("搜索笔记标题、标签或正文")}
             autoComplete="off"
             spellCheck={false}
-            aria-label="搜索笔记"
+            aria-label={t("搜索笔记")}
             role="combobox"
             aria-expanded={entries.length > 0}
             aria-controls="searchResults"
@@ -103,28 +104,28 @@ export function SearchOverlay({
               else if (event.key === "Enter") { event.preventDefault(); openSelected(); }
             }}
           />
-          <button className="search-clear" type="button" aria-label="清空搜索" title="清空搜索" hidden={!query} onClick={() => { setQuery(""); inputRef.current?.focus(); }}>
+          <button className="search-clear" type="button" aria-label={t("清空搜索")} title={t("清空搜索")} hidden={!query} onClick={() => { setQuery(""); inputRef.current?.focus(); }}>
             <Icon name="ic-tabler-x-outline" />
           </button>
-          <button className="search-esc" type="button" aria-label="关闭搜索" title="关闭搜索 (Esc)" onClick={onClose}>Esc</button>
+          <button className="search-esc" type="button" aria-label={t("关闭搜索")} title={t("关闭搜索 (Esc)")} onClick={onClose}>Esc</button>
         </div>
         <div className="search-meta">
-          <span id="searchSummary" role="status" aria-live="polite">{query.trim() ? `找到 ${entries.length} 篇笔记` : `全部笔记 · ${entries.length} 篇`}</span>
-          <span className="search-hint"><kbd>↑</kbd><kbd>↓</kbd> 选择 <i>·</i> <kbd>Enter</kbd> 打开</span>
+          <span id="searchSummary" role="status" aria-live="polite">{query.trim() ? t("找到 {count} 篇笔记", { count: entries.length }) : t("全部笔记 · {count} 篇", { count: entries.length })}</span>
+          <span className="search-hint"><kbd>↑</kbd><kbd>↓</kbd> {t("选择")} <i>·</i> <kbd>Enter</kbd> {t("打开")}</span>
         </div>
-        <div className="search-results" id="searchResults" role="listbox" aria-label="搜索结果">
+        <div className="search-results" id="searchResults" role="listbox" aria-label={t("搜索结果")}>
           {entries.length === 0 ? (
             <div className="search-empty">
               <Icon name="ic-tabler-file-search-outline" />
-              <strong>没有找到匹配的笔记</strong>
-              <span>换一个关键词试试，可以搜索标题、标签或正文。</span>
+              <strong>{t("没有找到匹配的笔记")}</strong>
+              <span>{t("换一个关键词试试，可以搜索标题、标签或正文。")}</span>
             </div>
           ) : entries.map((entry, index) => (
             <div className={`search-result${index === selected ? " is-selected" : ""}`} id={`search-option-${entry.id}`} role="option" aria-selected={index === selected} key={entry.id} onMouseEnter={() => setSelected(index)} onClick={() => openSelected(entry.id)}>
               <span className="search-result-icon" aria-hidden="true"><Icon name="ic-tabler-file-outline" /></span>
               <span className="search-result-copy">
-                <span className="search-result-title">{highlight(entry.title || "未命名笔记", query)}</span>
-                <span className="search-result-sub"><span className="search-result-path">{entry.tag} / {entry.title || "未命名笔记"}</span><span className="search-result-snippet">{highlight(entry.snippet, query)}</span></span>
+                <span className="search-result-title">{highlight(entry.title || t("未命名笔记"), query)}</span>
+                <span className="search-result-sub"><span className="search-result-path">{entry.tag} / {entry.title || t("未命名笔记")}</span><span className="search-result-snippet">{highlight(entry.snippet, query)}</span></span>
               </span>
               <span className="search-result-enter" aria-hidden="true">↵</span>
             </div>

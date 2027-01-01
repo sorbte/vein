@@ -3,6 +3,7 @@
    A compact "colour halo" panel: the hue orbit surrounds a saturation/value
    field, an ink ribbon sets opacity, and one readout tray holds the live
    swatch plus HEX/RGB/A values. Every change applies immediately. */
+import { subscribeLocale, t } from "../i18n/core.ts";
 (() => {
   "use strict";
 
@@ -105,22 +106,22 @@
     return (
       `<div class="rt-halo-stage">` +
       `<div class="rt-color-halo">` +
-      `<div class="rt-hue-halo" data-rt-hue role="slider" tabindex="0" aria-label="色相" aria-valuemin="0" aria-valuemax="360" aria-valuenow="217" aria-valuetext="色相 217°"></div>` +
-      `<div class="rt-sv-field" data-rt-sv-field role="slider" tabindex="0" aria-label="饱和度与明度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-valuetext="饱和度 100%，明度 100%"><span class="rt-sv-knob" data-rt-sv-knob></span></div>` +
+      `<div class="rt-hue-halo" data-rt-hue role="slider" tabindex="0" aria-label="${t("色相")}" aria-valuemin="0" aria-valuemax="360" aria-valuenow="217" aria-valuetext="${t("色相 {hue}°", { hue: 217 })}"></div>` +
+      `<div class="rt-sv-field" data-rt-sv-field role="slider" tabindex="0" aria-label="${t("饱和度与明度")}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-valuetext="${t("饱和度 {saturation}%，明度 {brightness}%", { saturation: 100, brightness: 100 })}"><span class="rt-sv-knob" data-rt-sv-knob></span></div>` +
       `<span class="rt-hue-knob" data-rt-hue-thumb aria-hidden="true"></span>` +
       `</div>` +
       `</div>` +
-      `<div class="rt-alpha-rail" data-rt-alpha role="slider" tabindex="0" aria-label="透明度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-valuetext="透明度 100%">` +
+      `<div class="rt-alpha-rail" data-rt-alpha role="slider" tabindex="0" aria-label="${t("透明度")}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-valuetext="${t("透明度 {alpha}%", { alpha: 100 })}">` +
       `<div class="rt-alpha-track"><span class="rt-alpha-thumb" data-rt-alpha-thumb></span></div>` +
       `</div>` +
       `<div class="rt-ink-readout">` +
       `<span class="rt-ink-chip" aria-hidden="true"><i></i></span>` +
       `<div class="rt-ink-fields">` +
-      `<label class="rt-ink-field rt-ink-field--hex"><span class="rt-ink-sigil">#</span><input id="rtCustomHex" type="text" maxlength="7" autocomplete="off" spellcheck="false" aria-label="十六进制颜色值"></label>` +
-      `<label class="rt-ink-field rt-ink-field--alpha"><span class="rt-ink-sigil">A</span><input data-rt-channel="a" type="text" inputmode="numeric" maxlength="3" autocomplete="off" spellcheck="false" aria-label="透明度百分比"><span class="rt-ink-sigil">%</span></label>` +
-      `<label class="rt-ink-field"><span class="rt-ink-sigil">R</span><input data-rt-channel="r" type="text" inputmode="numeric" maxlength="3" autocomplete="off" spellcheck="false" aria-label="红通道"></label>` +
-      `<label class="rt-ink-field"><span class="rt-ink-sigil">G</span><input data-rt-channel="g" type="text" inputmode="numeric" maxlength="3" autocomplete="off" spellcheck="false" aria-label="绿通道"></label>` +
-      `<label class="rt-ink-field"><span class="rt-ink-sigil">B</span><input data-rt-channel="b" type="text" inputmode="numeric" maxlength="3" autocomplete="off" spellcheck="false" aria-label="蓝通道"></label>` +
+      `<label class="rt-ink-field rt-ink-field--hex"><span class="rt-ink-sigil">#</span><input id="rtCustomHex" type="text" maxlength="7" autocomplete="off" spellcheck="false" aria-label="${t("十六进制颜色值")}"></label>` +
+      `<label class="rt-ink-field rt-ink-field--alpha"><span class="rt-ink-sigil">A</span><input data-rt-channel="a" type="text" inputmode="numeric" maxlength="3" autocomplete="off" spellcheck="false" aria-label="${t("透明度百分比")}"><span class="rt-ink-sigil">%</span></label>` +
+      `<label class="rt-ink-field"><span class="rt-ink-sigil">R</span><input data-rt-channel="r" type="text" inputmode="numeric" maxlength="3" autocomplete="off" spellcheck="false" aria-label="${t("红通道")}"></label>` +
+      `<label class="rt-ink-field"><span class="rt-ink-sigil">G</span><input data-rt-channel="g" type="text" inputmode="numeric" maxlength="3" autocomplete="off" spellcheck="false" aria-label="${t("绿通道")}"></label>` +
+      `<label class="rt-ink-field"><span class="rt-ink-sigil">B</span><input data-rt-channel="b" type="text" inputmode="numeric" maxlength="3" autocomplete="off" spellcheck="false" aria-label="${t("蓝通道")}"></label>` +
       `</div>` +
       `</div>`
     );
@@ -133,9 +134,10 @@
     popover.id = "rtCustomColorPop";
     popover.setAttribute("role", "dialog");
     popover.setAttribute("aria-modal", "false");
-    popover.setAttribute("aria-label", "自定义颜色");
+    popover.setAttribute("aria-label", t("自定义颜色"));
     popover.hidden = true;
     popover.innerHTML = popoverMarkup();
+    applyStaticLabels();
     document.body.appendChild(popover);
     return popover;
   }
@@ -182,7 +184,10 @@
       svField.setAttribute("aria-valuenow", String(Math.round(hsv.v * 100)));
       svField.setAttribute(
         "aria-valuetext",
-        `饱和度 ${Math.round(hsv.s * 100)}%，明度 ${Math.round(hsv.v * 100)}%`
+        t("饱和度 {saturation}%，明度 {brightness}%", {
+          saturation: Math.round(hsv.s * 100),
+          brightness: Math.round(hsv.v * 100),
+        })
       );
     }
 
@@ -191,7 +196,7 @@
     const hueKnob = popover.querySelector("[data-rt-hue-thumb]");
     if (hueRing) {
       hueRing.setAttribute("aria-valuenow", String(Math.round(hsv.h)));
-      hueRing.setAttribute("aria-valuetext", `色相 ${Math.round(hsv.h)}°`);
+      hueRing.setAttribute("aria-valuetext", t("色相 {hue}°", { hue: Math.round(hsv.h) }));
     }
     if (halo && hueRing && hueKnob) {
       const haloSize = halo.clientWidth || 212;
@@ -206,7 +211,7 @@
     const alphaThumb = popover.querySelector("[data-rt-alpha-thumb]");
     if (alphaRail) {
       alphaRail.setAttribute("aria-valuenow", String(channels.a));
-      alphaRail.setAttribute("aria-valuetext", `透明度 ${channels.a}%`);
+      alphaRail.setAttribute("aria-valuetext", t("透明度 {alpha}%", { alpha: channels.a }));
     }
     if (alphaRail && alphaThumb) {
       alphaThumb.style.left = `calc(${(state.alpha * 100).toFixed(2)}% + ${(8 - 16 * state.alpha).toFixed(2)}px)`;
@@ -544,4 +549,25 @@
     close,
     isOpen: () => Boolean(state),
   };
+
+  function applyStaticLabels() {
+    if (!popover) return;
+    popover.setAttribute("aria-label", t("自定义颜色"));
+    const label = (selector, text) =>
+      popover.querySelector(selector)?.setAttribute("aria-label", text);
+    label("[data-rt-hue]", t("色相"));
+    label("[data-rt-sv-field]", t("饱和度与明度"));
+    label("[data-rt-alpha]", t("透明度"));
+    label(HEX_INPUT, t("十六进制颜色值"));
+    label('[data-rt-channel="a"]', t("透明度百分比"));
+    label('[data-rt-channel="r"]', t("红通道"));
+    label('[data-rt-channel="g"]', t("绿通道"));
+    label('[data-rt-channel="b"]', t("蓝通道"));
+  }
+
+  subscribeLocale(() => {
+    if (!popover) return;
+    applyStaticLabels();
+    if (state) render();
+  });
 })();

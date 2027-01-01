@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { t } from "../i18n/core.ts";
 
 /** Rust command DTOs for the real local backend. Field names mirror serde's camelCase wire format. */
 export interface BackendMetadata {
@@ -186,6 +187,8 @@ export interface RuntimeDesktopSettings {
     graph_tag_filter: string;
     editor_mode_default: string;
     theme: string;
+    /** Interface language: "zh-CN" (default) or "en". */
+    language: string;
     archived_origin: Record<string, string>;
     /** Global default reading style for notes without a local override. */
     note_style: {
@@ -283,7 +286,7 @@ export function usesNativeBackend(): boolean {
 }
 
 function requireBackend(): void {
-  if (!usesNativeBackend()) throw new Error("当前页面不是原生后端的真实工作区");
+  if (!usesNativeBackend()) throw new Error(t("当前页面不是原生后端的真实工作区"));
 }
 
 export async function backendBootstrap(): Promise<BackendBootstrap> {

@@ -15,6 +15,7 @@ import {
   onNativeResize,
   toggleMaximizeWindow,
 } from "../lib/desktop";
+import { t } from "../i18n";
 
 interface TitleBarProps {
   tabs: string[];
@@ -183,14 +184,14 @@ export function TitleBar({
 
   return (
     <header className="titlebar" data-tauri-drag-region>
-      <div className="titlebar-nav" role="group" aria-label="窗口与导航">
+      <div className="titlebar-nav" role="group" aria-label={t("窗口与导航")}>
         <button
           className="workspace-tool-btn"
           type="button"
-          aria-label={libraryVisible ? "收起书库" : "展开书库"}
+          aria-label={libraryVisible ? t("收起书库") : t("展开书库")}
           aria-pressed={libraryVisible}
           aria-controls="library"
-          title={libraryVisible ? "收起书库 (Ctrl + \\)" : "展开书库 (Ctrl + \\)"}
+          title={libraryVisible ? t("收起书库 (Ctrl + \\)") : t("展开书库 (Ctrl + \\)")}
           onClick={onToggleLibrary}
         >
           <Icon name="ic-vein-panel-left" />
@@ -199,8 +200,8 @@ export function TitleBar({
           className={`nav-item${modal === "settings" ? " is-active" : ""}`}
           type="button"
           data-view="settings"
-          title="设置"
-          aria-label="设置"
+          title={t("设置")}
+          aria-label={t("设置")}
           aria-haspopup="dialog"
           aria-controls="settingsModal"
           aria-expanded={modal === "settings"}
@@ -213,8 +214,8 @@ export function TitleBar({
           className={`nav-item${modal === "notifications" ? " is-active" : ""}`}
           type="button"
           data-view="notifications"
-          title="通知中心"
-          aria-label="通知"
+          title={t("通知中心")}
+          aria-label={t("通知")}
           aria-haspopup="dialog"
           aria-controls="notificationsModal"
           aria-expanded={modal === "notifications"}
@@ -242,7 +243,7 @@ export function TitleBar({
           className={`doc-tabs-viewport${tabs.length <= 1 ? " single-tab" : ""}`}
           id="docTabsViewport"
           role="tablist"
-          aria-label="已打开的标签页"
+          aria-label={t("已打开的标签页")}
           ref={viewportRef}
         >
           {tabs.map((id) => {
@@ -283,8 +284,8 @@ export function TitleBar({
                 <button
                   className="doc-tab-close"
                   type="button"
-                  aria-label={`关闭 ${title}`}
-                  title="关闭标签页"
+                  aria-label={t("关闭 {title}", { title })}
+                  title={t("关闭标签页")}
                   data-tab-close={id}
                   onClick={(event) => {
                     event.stopPropagation();
@@ -302,8 +303,8 @@ export function TitleBar({
             className="tab-control-btn tab-add-btn"
             id="newTabBtn"
             type="button"
-            aria-label="新建标签页"
-            title="新建标签页"
+            aria-label={t("新建标签页")}
+            title={t("新建标签页")}
             onClick={onNewTab}
           >
             <svg className="icon" viewBox="4 4 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
@@ -325,13 +326,13 @@ export function TitleBar({
           className="popover tab-context-menu"
           id="tabContextMenu"
           role="menu"
-          aria-label="标签页操作"
+          aria-label={t("标签页操作")}
           ref={contextMenuRef}
           style={contextMenuStyle}
         >
           {contextMenu.tabId ? (
             <>
-              <button className="menu-item" type="button" role="menuitem" onClick={() => { const id = contextMenu.tabId; closeContextMenu(); if (id) onCloseTab(id); }}>关闭标签页</button>
+              <button className="menu-item" type="button" role="menuitem" onClick={() => { const id = contextMenu.tabId; closeContextMenu(); if (id) onCloseTab(id); }}>{t("关闭标签页")}</button>
               <button
                 className="menu-item"
                 type="button"
@@ -339,7 +340,7 @@ export function TitleBar({
                 disabled={tabs.length <= 1 || !onCloseTabs}
                 onClick={() => closeMenuTabs(tabs.filter((id) => id !== contextMenu.tabId))}
               >
-                关闭其它标签页
+                {t("关闭其它标签页")}
               </button>
               <button
                 className="menu-item"
@@ -348,7 +349,7 @@ export function TitleBar({
                 disabled={contextIndex < 0 || contextIndex >= tabs.length - 1 || !onCloseTabs}
                 onClick={() => closeMenuTabs(tabs.slice(contextIndex + 1))}
               >
-                关闭右侧标签页
+                {t("关闭右侧标签页")}
               </button>
               <span className="menu-separator" role="separator" />
             </>
@@ -363,7 +364,7 @@ export function TitleBar({
               else onNewTab();
             }}
           >
-            新建笔记
+            {t("新建笔记")}
           </button>
           <button
             className="menu-item"
@@ -375,17 +376,17 @@ export function TitleBar({
               onReopenClosedTab?.();
             }}
           >
-            重新打开已关闭的标签页
+            {t("重新打开已关闭的标签页")}
           </button>
         </section>
       ) : null}
 
-      <div className={`desktop-window-controls${desktop ? " is-desktop" : ""}`} role="group" aria-label="窗口控制">
+      <div className={`desktop-window-controls${desktop ? " is-desktop" : ""}`} role="group" aria-label={t("窗口控制")}>
         <button
           className="desktop-window-btn"
           type="button"
-          aria-label="最小化窗口"
-          title="最小化"
+          aria-label={t("最小化窗口")}
+          title={t("最小化")}
           onClick={() => void minimizeWindow().catch((error) => console.error(error))}
         >
           <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
@@ -395,8 +396,8 @@ export function TitleBar({
         <button
           className="desktop-window-btn"
           type="button"
-          aria-label={maximized ? "还原窗口" : "最大化窗口"}
-          title={maximized ? "还原" : "最大化"}
+          aria-label={maximized ? t("还原窗口") : t("最大化窗口")}
+          title={maximized ? t("还原") : t("最大化")}
           onClick={() => {
             void toggleMaximizeWindow()
               .then(setMaximized)
@@ -417,8 +418,8 @@ export function TitleBar({
         <button
           className="desktop-window-btn desktop-window-close"
           type="button"
-          aria-label="关闭窗口"
-          title="关闭"
+          aria-label={t("关闭窗口")}
+          title={t("关闭")}
           onClick={onRequestClose}
         >
           <Icon name="ic-tabler-x-outline" />

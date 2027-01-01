@@ -17,6 +17,7 @@ import {
   type PopupPosition,
 } from "./usePopupPlacement";
 import { addDaysIso, localIsoDate, parseIsoDate } from "../types/documents";
+import { useI18n } from "../i18n";
 
 interface PickerFieldProps {
   id: string;
@@ -85,8 +86,10 @@ interface CalendarProps {
 }
 
 const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
+const WEEKDAY_FULL = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"];
 
 export function DatePopover({ value, onChange, onClose, min, max, style, popoverRef }: CalendarProps) {
+  const { t } = useI18n();
   const todayIso = localIsoDate();
   const initial = parseIsoDate(value) ? value : todayIso;
   const [viewYear, setViewYear] = useState(Number(initial.slice(0, 4)));
@@ -150,20 +153,21 @@ export function DatePopover({ value, onChange, onClose, min, max, style, popover
       moveFocus(deltas[event.key]);
     }
   };
-  const title = `${viewYear} 年 ${viewMonth + 1} 月`;
+  const monthLabel = t(`${viewMonth + 1} 月`);
+  const title = t("{year} 年 {month}", { year: viewYear, month: monthLabel });
   return createPortal(
-    <div className="popover date-time-pop is-date" role="dialog" aria-label="选择日期" ref={popoverRef} style={style}>
+    <div className="popover date-time-pop is-date" role="dialog" aria-label={t("选择日期")} ref={popoverRef} style={style}>
       <div className="dt-head">
-        <button className="dt-nav" type="button" aria-label="上个月" disabled={!canMove(-1)} onClick={() => moveMonth(-1)}>
+        <button className="dt-nav" type="button" aria-label={t("上个月")} disabled={!canMove(-1)} onClick={() => moveMonth(-1)}>
           <Icon name="ic-tabler-chevron-left-outline" />
         </button>
         <span className="dt-title" role="status" aria-live="polite">{title}</span>
-        <button className="dt-nav" type="button" aria-label="下个月" disabled={!canMove(1)} onClick={() => moveMonth(1)}>
+        <button className="dt-nav" type="button" aria-label={t("下个月")} disabled={!canMove(1)} onClick={() => moveMonth(1)}>
           <Icon name="ic-tabler-chevron-right-outline" />
         </button>
       </div>
-      <div className="dt-weekdays" aria-hidden="true">{WEEKDAYS.map((day) => <span key={day}>{day}</span>)}</div>
-      <div className="dt-grid" ref={gridRef} role="group" aria-label={`${title}日期`} onKeyDown={handleGridKey}>
+      <div className="dt-weekdays" aria-hidden="true">{WEEKDAYS.map((day) => <span key={day}>{t(day)}</span>)}</div>
+      <div className="dt-grid" ref={gridRef} role="group" aria-label={t("{title}日期", { title })} onKeyDown={handleGridKey}>
         {cells.map((cell) => (
           <button
             key={cell.iso}
@@ -172,7 +176,12 @@ export function DatePopover({ value, onChange, onClose, min, max, style, popover
             tabIndex={cell.iso === focusDate && !cell.disabled ? 0 : -1}
             aria-pressed={cell.iso === value}
             aria-current={cell.today ? "date" : undefined}
-            aria-label={`${Number(cell.iso.slice(0, 4))}年${Number(cell.iso.slice(5, 7))}月${cell.day}日 星期${WEEKDAYS[(new Date(`${cell.iso}T12:00:00`).getDay() + 6) % 7]}`}
+            aria-label={t("{year}年{month}月{day}日 {weekday}", {
+              year: Number(cell.iso.slice(0, 4)),
+              month: Number(cell.iso.slice(5, 7)),
+              day: cell.day,
+              weekday: t(WEEKDAY_FULL[(new Date(`${cell.iso}T12:00:00`).getDay() + 6) % 7]),
+            })}
             disabled={cell.disabled}
             onFocus={() => setFocusDate(cell.iso)}
             onClick={() => choose(cell.iso)}
@@ -182,8 +191,8 @@ export function DatePopover({ value, onChange, onClose, min, max, style, popover
         ))}
       </div>
       <div className="dt-foot">
-        <button className="dt-link" type="button" disabled={!value} onClick={() => { onChange(""); onClose(true); }}>清除</button>
-        <button className="dt-link" type="button" disabled={(Boolean(min) && todayIso < min!) || (Boolean(max) && todayIso > max!)} onClick={() => choose(todayIso)}>今天</button>
+        <button className="dt-link" type="button" disabled={!value} onClick={() => { onChange(""); onClose(true); }}>{t("清除")}</button>
+        <button className="dt-link" type="button" disabled={(Boolean(min) && todayIso < min!) || (Boolean(max) && todayIso > max!)} onClick={() => choose(todayIso)}>{t("今天")}</button>
       </div>
     </div>,
     document.body,
@@ -209,6 +218,7 @@ const parseTime = (value: string): { hour: number; minute: number } | null => {
 };
 
 export function TimePopover({ value, defaultValue = "", onChange, onClose, style, popoverRef }: TimeProps) {
+  const { t } = useI18n();
   const current = parseTime(value);
   const now = new Date();
   const [hour, setHour] = useState(current?.hour ?? now.getHours());
@@ -293,22 +303,22 @@ export function TimePopover({ value, defaultValue = "", onChange, onClose, style
     focusSelected();
   };
   return createPortal(
-    <div className="popover date-time-pop is-time" role="dialog" aria-label="选择时间" ref={popoverRef} style={style}>
+    <div className="popover date-time-pop is-time" role="dialog" aria-label={t("选择时间")} ref={popoverRef} style={style}>
       <div className="dt-head dt-time-head">
         <div className="dt-time-meta">
           <span className="dt-time-title">
             <Icon name="ic-tabler-clock-outline" />
-            <span>选择时间</span>
+            <span>{t("选择时间")}</span>
           </span>
-          <span className="dt-time-hint">24 小时制</span>
+          <span className="dt-time-hint">{t("24 小时制")}</span>
         </div>
         <span className="dt-time-readout" aria-live="polite">{readout}</span>
       </div>
-      <div className="dt-time-units" aria-hidden="true"><span>小时</span><span>分钟</span></div>
+      <div className="dt-time-units" aria-hidden="true"><span>{t("小时")}</span><span>{t("分钟")}</span></div>
       <div className="dt-time-columns">
         <span className="dt-time-lens" aria-hidden="true" />
-        <div className="dt-time-col" ref={hoursRef} role="listbox" aria-label="小时">{renderColumn("hour")}</div>
-        <div className="dt-time-col" ref={minutesRef} role="listbox" aria-label="分钟">{renderColumn("minute")}</div>
+        <div className="dt-time-col" ref={hoursRef} role="listbox" aria-label={t("小时")}>{renderColumn("hour")}</div>
+        <div className="dt-time-col" ref={minutesRef} role="listbox" aria-label={t("分钟")}>{renderColumn("minute")}</div>
       </div>
       <div className="dt-foot">
         <button
@@ -321,17 +331,19 @@ export function TimePopover({ value, defaultValue = "", onChange, onClose, style
             window.requestAnimationFrame(focusSelected);
           }}
         >
-          重置
+          {t("重置")}
         </button>
-        <button className="dt-link" type="button" onClick={setNow}>现在</button>
-        <button className="page-action is-primary dt-done" type="button" onClick={() => onClose(true)}>完成</button>
+        <button className="dt-link" type="button" onClick={setNow}>{t("现在")}</button>
+        <button className="page-action is-primary dt-done" type="button" onClick={() => onClose(true)}>{t("完成")}</button>
       </div>
     </div>,
     document.body,
   );
 }
 
-export function DateInput({ id, value, onChange, placeholder = "选择日期", min, max, disabled, required, invalid, ariaLabel, ariaDescribedBy, className, inputRef: providedRef }: PickerFieldProps) {
+export function DateInput({ id, value, onChange, placeholder, min, max, disabled, required, invalid, ariaLabel, ariaDescribedBy, className, inputRef: providedRef }: PickerFieldProps) {
+  const { t } = useI18n();
+  const placeholderText = placeholder ?? t("选择日期");
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<PopupPosition>(POPUP_CLOSED);
   const fallbackRef = useRef<HTMLInputElement>(null);
@@ -357,7 +369,7 @@ export function DateInput({ id, value, onChange, placeholder = "选择日期", m
         inputMode="none"
         readOnly
         value={value}
-        placeholder={placeholder}
+        placeholder={placeholderText}
         aria-label={ariaLabel}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -390,7 +402,9 @@ export function DateInput({ id, value, onChange, placeholder = "选择日期", m
   );
 }
 
-export function TimeInput({ id, value, onChange, placeholder = "选择时间", defaultValue = "", disabled, required, invalid, ariaLabel, ariaDescribedBy, className }: PickerFieldProps & { defaultValue?: string }) {
+export function TimeInput({ id, value, onChange, placeholder, defaultValue = "", disabled, required, invalid, ariaLabel, ariaDescribedBy, className }: PickerFieldProps & { defaultValue?: string }) {
+  const { t } = useI18n();
+  const placeholderText = placeholder ?? t("选择时间");
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<PopupPosition>(POPUP_CLOSED);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -415,7 +429,7 @@ export function TimeInput({ id, value, onChange, placeholder = "选择时间", d
         inputMode="none"
         readOnly
         value={value}
-        placeholder={placeholder}
+        placeholder={placeholderText}
         aria-label={ariaLabel}
         aria-haspopup="dialog"
         aria-expanded={open}

@@ -14,6 +14,7 @@ import {
   usePopupPlacement,
   type PopupPosition,
 } from "./usePopupPlacement";
+import { t, useI18n } from "../i18n";
 
 export interface SettingsSelectOption {
   value: string;
@@ -62,6 +63,8 @@ export function SettingsSelect({
   pendingValues = [],
   formatSummary,
 }: SettingsSelectProps) {
+  // Subscribe so option labels, hints and summaries follow live language changes.
+  useI18n();
   const [open, setOpen] = useState(false);
   const [placement, setPlacement] = useState<{ position: PopupPosition; width: number }>({
     position: POPUP_CLOSED,
@@ -85,11 +88,13 @@ export function SettingsSelect({
     ? formatSummary
       ? formatSummary(selectedOptions, options)
       : options.length === 0 || selectedCount === 0
-        ? emptyLabel
+        ? t(emptyLabel)
         : selectedCount === options.length
-          ? `${allLabel}（${selectedCount} 项）`
-          : `已选 ${selectedCount} 项`
-    : (selectedOption?.label ?? currentValue);
+          ? t("{all}（{count} 项）", { all: t(allLabel), count: selectedCount })
+          : t("已选 {count} 项", { count: selectedCount })
+    : selectedOption
+      ? t(selectedOption.label)
+      : currentValue;
   const viewportMax = typeof window === "undefined" ? 200 : Math.max(200, window.innerWidth - 16);
   // The trigger stays the compact 200px settings control (long summaries use
   // ellipsis + title). Menus with right-hand hints need their own 240px floor
@@ -293,7 +298,7 @@ export function SettingsSelect({
         >
           {options.map((option) => (
             <option value={option.value} key={option.value}>
-              {option.label}
+              {t(option.label)}
             </option>
           ))}
         </select>
@@ -308,7 +313,7 @@ export function SettingsSelect({
         >
           {options.map((option) => (
             <option value={option.value} data-hint={option.hint} key={option.value}>
-              {option.label}
+              {t(option.label)}
             </option>
           ))}
         </select>
@@ -359,9 +364,9 @@ export function SettingsSelect({
                 data-marquee={activeMarquee ? "" : undefined}
                 style={textStyle}
               >
-                <span className="info-select-option-travel">{option.label}</span>
+                <span className="info-select-option-travel">{t(option.label)}</span>
               </span>
-              {option.hint ? <span className="info-select-option-hint">{option.hint}</span> : null}
+              {option.hint ? <span className="info-select-option-hint">{t(option.hint)}</span> : null}
               {!multiple && selected ? (
                 <Icon name="ic-tabler-check-outline" className="icon info-select-check" />
               ) : null}

@@ -75,6 +75,7 @@ import {
 import {
   customFolderLabel,
   defaultTagForFolderId,
+  folderDisplayName,
   folderForId,
   folderIdForLabel,
   folderIdForMetadata,
@@ -181,14 +182,28 @@ import {
   onTrayQuitRequested,
   quitApplication,
   readAppInfo,
+  setShellLanguage,
   setWindowFullscreen,
 } from "./lib/desktop";
+import {
+  getLocale,
+  initLocale,
+  normalizeLocale,
+  setLocale,
+  t,
+  useI18n,
+  type Locale,
+} from "./i18n";
 
 const THEME_STORAGE_KEY = "vein.desktop.theme";
 const RIGHT_RAIL_WIDTH = { default: 260, min: 228, max: 360, hideBelow: 196, step: 16 } as const;
 const LIBRARY_WIDTH = { default: 220, min: 180, max: 340, hideBelow: 156, step: 16 } as const;
 const BLANK_PREFIX = "__blank__";
 const GRAPH_TAB = "__graph__";
+// Canonical persisted fallback for an untitled note. UI labels translate this
+// via t("未命名笔记") at render time; write paths must not localize the title
+// stored in frontmatter or used as a filename.
+const UNTITLED_NOTE_TITLE = "未命名笔记";
 // The prototype defines a slow-start message but no activation threshold.
 // Four seconds separates a genuinely slow initial load from the normal
 // launch screen, whose messages cycle every 1.9 seconds.
@@ -291,9 +306,9 @@ function noteFromWire(wire: WireNote): Note {
   return {
     id: wire.id,
     title: wire.title,
-    tag: metadata.tags.join(" · ") || "未分组",
+    tag: metadata.tags.join(" · ") || t("未分组"),
     folder: folderIdForMetadata(metadata),
-    updated: wire.updatedAt || "刚刚更新",
+    updated: wire.updatedAt || t("刚刚更新"),
     reviewRequired: verification.reviewRequired,
     blocks,
     backlinks: [],
@@ -377,6 +392,7 @@ function storedThemePreference(): ThemePreference {
 }
 
 export default function App() {
+  const { locale } = useI18n();
   const [notes, setNotes] = useState<Record<string, Note>>(() => clone(INITIAL_LIBRARY_SEED?.notes ?? initialNotes));
   const [metadata, setMetadata] = useState<Record<string, DocumentMetadata>>(() => clone(INITIAL_LIBRARY_SEED?.metadata ?? initialMetadata));
   const [verifications, setVerifications] = useState<Record<string, VerificationRecord>>(() => clone(INITIAL_LIBRARY_SEED?.verifications ?? initialVerifications));
@@ -407,6 +423,9 @@ export default function App() {
   const [contextTab, setContextTab] = useState<"outline" | "links">("outline");
   const [activeHeading, setActiveHeading] = useState(INITIAL_ACTIVE_HEADING);
   const [themePreference, setThemePreference] = useState<ThemePreference>(storedThemePreference);
+  useEffect(() => {
+    document.title = t("知脉 · Vein");
+  }, [locale]);
   const [graphPreferences, setGraphPreferences] = useState<GraphPreferences>({
     maxNodes: GRAPH_MAX_NODES_DEFAULT,
     showIsolated: true,
@@ -571,6 +590,7 @@ export default function App() {
   const libraryResizeCleanupRef = useRef<(() => void) | null>(null);
   const rightRailResizeCleanupRef = useRef<(() => void) | null>(null);
   const noteStyleSaveSeqRef = useRef(0);
+  const languageSaveSeqRef = useRef(0);
   const clearToastTimer = () => {
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -917,7 +937,7 @@ export default function App() {
       })
       .catch((error) => {
         console.error("Unable to load link graph", error);
-        if (!cancelled) toast(`读取图谱失败：${errorMessage(error)}`);
+        if (!cancelled) toast(t("读取图谱失败：{error}", { error: errorMessage(error) }));
       });
     return () => {
       cancelled = true;
@@ -941,7 +961,7 @@ export default function App() {
       })
       .catch((error) => {
         console.error("Unable to load backlinks", error);
-        if (!cancelled) toast(`读取反向链接失败：${errorMessage(error)}`);
+        if (!cancelled) toast(t("读取反向链接失败：{error}", { error: errorMessage(error) }));
       });
     return () => {
       cancelled = true;
@@ -974,7 +994,7 @@ export default function App() {
     let cancelled = false;
     void ensureNoteLoaded(activeNoteId).catch((error) => {
       console.error("Unable to read the active note", error);
-      if (!cancelled) toast(`重新读取失败：${errorMessage(error)}`);
+      if (!cancelled) toast(t("重新读取失败：{error}", { error: errorMessage(error) }));
     });
     return () => {
       cancelled = true;
@@ -1042,7 +1062,7 @@ export default function App() {
         // Metadata-only notes never get here through the UI (every write path
         // awaits ensureNoteLoaded), but a missing body/revision must never be
         // saved as an empty document.
-        toast("这篇笔记尚未从本地后端载入，暂时无法保存");
+        toast(t("这篇笔记尚未从本地后端载入，暂时无法保存"));
         continue;
       }
       const job = (async () => {
@@ -1051,7 +1071,7 @@ export default function App() {
           const saved = await backendSaveNote({
             id,
             expectedRevision,
-            title: snapshotNote.title.trim() || "未命名笔记",
+            title: snapshotNote.title.trim() || UNTITLED_NOTE_TITLE,
             markdown: bodyChanged ? blocksToMarkdown(snapshotNote.blocks) : undefined,
             metadata: backendMetadataFromUi(snapshotMeta),
             verification: backendVerificationFromUi(snapshotVerification),
@@ -1084,14 +1104,14 @@ export default function App() {
           if (saved.warnings?.length) {
             toast(saved.warnings[0]);
           } else if (manual) {
-            toast("已保存到本地 Markdown");
+            toast(t("已保存到本地 Markdown"));
           }
         } catch (error) {
           const message = errorMessage(error);
           if (message.includes("REVISION_CONFLICT")) {
-            toast("保存冲突：磁盘上的笔记已被其它程序更新，请从磁盘重新加载后再编辑");
+            toast(t("保存冲突：磁盘上的笔记已被其它程序更新，请从磁盘重新加载后再编辑"));
           } else {
-            toast(`保存失败：${message}`);
+            toast(t("保存失败：{error}", { error: message }));
           }
           throw error;
         }
@@ -1254,7 +1274,7 @@ export default function App() {
    */
   function ensureNoteLoaded(id: string): Promise<Note> {
     const current = notesRef.current[id] ?? archivedRef.current[id];
-    if (!current) return Promise.reject(new Error("这篇笔记不在当前书库中"));
+    if (!current) return Promise.reject(new Error(t("这篇笔记不在当前书库中")));
     if (noteContentLoaded(current)) {
       return Promise.resolve(notesRef.current[id] ?? archivedRef.current[id] ?? current);
     }
@@ -1265,7 +1285,7 @@ export default function App() {
     job = backendOpenNote(id, path)
       .then((saved) => {
         if (saved.contentLoaded === false || saved.id !== id) {
-          throw new Error("本地后端未返回完整笔记正文");
+          throw new Error(t("本地后端未返回完整笔记正文"));
         }
         applyLoadedNoteWire(saved);
         return notesRef.current[id] ?? archivedRef.current[id] ?? noteFromWire(saved);
@@ -1297,7 +1317,7 @@ export default function App() {
     }
     const pending = linkGraphPromiseRef.current;
     if (pending) return pending;
-    if (!backendReadyRef.current) return Promise.reject(new Error("本地知识库尚未就绪"));
+    if (!backendReadyRef.current) return Promise.reject(new Error(t("本地知识库尚未就绪")));
     const generation = linkGraphGenerationRef.current;
     let job!: Promise<BackendLinkGraph | null>;
     job = backendGraph()
@@ -1357,23 +1377,23 @@ export default function App() {
     const note = activeNote;
     if (!note) return;
     if (!noteContentLoaded(note)) {
-      toast("这篇笔记尚未从本地后端载入，暂时无法保存");
+      toast(t("这篇笔记尚未从本地后端载入，暂时无法保存"));
       return;
     }
     if (backendEnabledRef.current) {
       if (!backendReadyRef.current) {
-        toast("本地知识库尚未就绪，请稍候重试");
+        toast(t("本地知识库尚未就绪，请稍候重试"));
         return;
       }
       if (!dirtyIdsRef.current.has(note.id)) {
-        toast("已经是最新保存");
+        toast(t("已经是最新保存"));
         return;
       }
       void persistDirtyIds([note.id], true).catch(() => undefined);
       return;
     }
     if (!dirtyIdsRef.current.has(note.id)) {
-      toast("已经是最新保存");
+      toast(t("已经是最新保存"));
       return;
     }
     const latest = notesRef.current[note.id];
@@ -1389,7 +1409,7 @@ export default function App() {
       };
     }
     clearDirtyIds([note.id]);
-    toast("已保存到本地");
+    toast(t("已保存到本地"));
   };
 
   const sessionSavedToast = (message: string) => toast(message);
@@ -1440,11 +1460,11 @@ export default function App() {
     if (dirty.length > 0) {
       const first = notes[dirty[0]];
       setConfirmRequest({
-        title: single ? "关闭这篇笔记的标签页？" : `关闭 ${unique.length} 个标签页？`,
+        title: single ? t("关闭这篇笔记的标签页？") : t("关闭 {count} 个标签页？", { count: unique.length }),
         description: single
-      ? `《${first?.title.trim() || "未命名笔记"}》有未保存的修改，关闭后将丢失。`
-      : `${dirty.length} 个标签页有未保存的修改，关闭后将丢失。`,
-        confirmLabel: single ? "关闭标签页" : "关闭标签页",
+      ? t("《{title}》有未保存的修改，关闭后将丢失。", { title: first?.title.trim() || t("未命名笔记") })
+      : t("{count} 个标签页有未保存的修改，关闭后将丢失。", { count: dirty.length }),
+        confirmLabel: t("关闭标签页"),
         onConfirm: () => {
           setConfirmRequest(null);
           removeTabsNow(unique);
@@ -1464,7 +1484,7 @@ export default function App() {
       loaded = await ensureNoteLoaded(id);
     } catch (error) {
       console.error("Unable to read note on demand", error);
-      if (sequence === navigationSeqRef.current) toast(`重新读取失败：${errorMessage(error)}`);
+      if (sequence === navigationSeqRef.current) toast(t("重新读取失败：{error}", { error: errorMessage(error) }));
       return false;
     }
     // A newer navigation (another note, a blank tab, graph) wins; the read is
@@ -1499,7 +1519,7 @@ export default function App() {
         await ensureLinkGraph();
       } catch (error) {
         console.error("Unable to load link graph", error);
-        if (sequence === navigationSeqRef.current) toast(`读取图谱失败：${errorMessage(error)}`);
+        if (sequence === navigationSeqRef.current) toast(t("读取图谱失败：{error}", { error: errorMessage(error) }));
         return;
       }
     } else if (!blankPrefix(id) && notesRef.current[id]) {
@@ -1507,7 +1527,7 @@ export default function App() {
         await ensureNoteLoaded(id);
       } catch (error) {
         console.error("Unable to read note on demand", error);
-        if (sequence === navigationSeqRef.current) toast(`重新读取失败：${errorMessage(error)}`);
+        if (sequence === navigationSeqRef.current) toast(t("重新读取失败：{error}", { error: errorMessage(error) }));
         return;
       }
     }
@@ -1664,6 +1684,27 @@ export default function App() {
     if (runtimeTheme === "system" || runtimeTheme === "light" || runtimeTheme === "dark") {
       setThemePreference(runtimeTheme);
     }
+    const rawLanguage = boot.runtime.settings.ui.language;
+    const bootLanguage = normalizeLocale(rawLanguage);
+    if (getLocale() !== bootLanguage) {
+      setLocale(bootLanguage);
+    } else {
+      initLocale(bootLanguage, true);
+    }
+    // Apply the persisted language to native chrome as well. This also covers
+    // the main window created after onboarding, whose initial title comes
+    // from the shell but must follow the runtime setting at boot.
+    void setShellLanguage(bootLanguage);
+    if (typeof rawLanguage === "string" && rawLanguage !== bootLanguage) {
+      // Hand-edited invalid values are normalized in memory and written back
+      // once so they cannot block every later settings save.
+      void updateRuntimeSettingsFromUi((latest) => ({
+        ...latest,
+        ui: { ...latest.ui, language: bootLanguage },
+      })).catch((error) => {
+        console.error("Unable to repair invalid interface language", error);
+      });
+    }
     setGlobalNoteStyle(noteStyleFromBackend(boot.runtime.settings.ui.note_style));
     setNotifications(clone(boot.runtime.notifications));
     setNotificationFilter("all");
@@ -1696,7 +1737,7 @@ export default function App() {
         } catch (error) {
           const message = errorMessage(error);
           console.error("Unable to read the first note", error);
-          setBackendError(`重新读取失败：${message}`);
+          setBackendError(t("重新读取失败：{error}", { error: message }));
           setBackendStatus("error");
           return;
         }
@@ -1705,9 +1746,9 @@ export default function App() {
       const firstWarning =
         boot.workspace.warnings[0] ??
         folderListing?.warnings?.[0] ??
-        (folderListError ? `读取文件夹列表失败：${folderListError}` : "");
+        (folderListError ? t("读取文件夹列表失败：{error}", { error: folderListError }) : "");
       if (firstWarning) {
-        toast(`已载入本地知识库；提示：${firstWarning}`);
+        toast(t("已载入本地知识库；提示：{warning}", { warning: firstWarning }));
       }
     } catch (error) {
       const message = errorMessage(error);
@@ -1719,7 +1760,7 @@ export default function App() {
 
   async function createBackendNote(folderId: string, focusTitle = false) {
     if (!backendReadyRef.current) {
-      toast("本地知识库尚未就绪，暂时无法新建笔记");
+      toast(t("本地知识库尚未就绪，暂时无法新建笔记"));
       return;
     }
     if (noteCreationPendingRef.current) return;
@@ -1737,7 +1778,7 @@ export default function App() {
     const draftVerification = verificationForNewNote();
     try {
       const saved = await backendCreateNote({
-        title: "未命名笔记",
+        title: UNTITLED_NOTE_TITLE,
         markdown: "",
         metadata: backendMetadataFromUi(draftMeta),
         verification: backendVerificationFromUi(draftVerification),
@@ -1749,7 +1790,7 @@ export default function App() {
       note.title = "";
       note.tag = tag;
       note.folder = folderIdForMetadata(metadata);
-      note.updated = "刚刚更新";
+      note.updated = t("刚刚更新");
       const verification = uiVerificationFromWire(saved.verification);
       revisionsRef.current[saved.id] = saved.revision;
       const nextNotes = { ...notesRef.current, [saved.id]: note };
@@ -1790,14 +1831,14 @@ export default function App() {
         setModal(null);
         setReviewOnly(false);
         setReviewCategory(null);
-        toast("已新建空白笔记并写入本地 Markdown");
+        toast(t("已新建空白笔记并写入本地 Markdown"));
       } else {
         setTabs((previous) => (previous.includes(saved.id) ? previous : [...previous, saved.id]));
-        toast("已新建空白笔记并写入本地 Markdown；可在标签栏打开");
+        toast(t("已新建空白笔记并写入本地 Markdown；可在标签栏打开"));
       }
     } catch (error) {
       console.error("Unable to create note", error);
-      toast(`新建笔记失败：${errorMessage(error)}`);
+      toast(t("新建笔记失败：{error}", { error: errorMessage(error) }));
     } finally {
       noteCreationPendingRef.current = false;
     }
@@ -1865,7 +1906,7 @@ export default function App() {
     );
     const problem = folderNameProblem(name, knownFolderNames(existing));
     if (problem) throw new Error(problem);
-    if (folderCreatePendingRef.current) throw new Error("正在创建文件夹，请稍候");
+    if (folderCreatePendingRef.current) throw new Error(t("正在创建文件夹，请稍候"));
     folderCreatePendingRef.current = true;
     const folderId = folderIdForLabel(name);
     const reveal = () => {
@@ -1879,7 +1920,7 @@ export default function App() {
     try {
       if (backendEnabledRef.current) {
         if (!backendReadyRef.current) {
-          throw new Error("本地知识库尚未就绪，暂时无法创建文件夹");
+          throw new Error(t("本地知识库尚未就绪，暂时无法创建文件夹"));
         }
         const created = await backendCreateFolder(name);
         const refreshed = await refreshFoldersFromBackend();
@@ -1894,7 +1935,7 @@ export default function App() {
         }
         const createdId = folderIdForLabel(created.name);
         setFolderOpen((previous) => ({ ...previous, [createdId]: true }));
-        toast(`已创建文件夹「${created.name}」`);
+        toast(t("已创建文件夹「{name}」", { name: created.name }));
         reveal();
         return;
       }
@@ -1907,7 +1948,7 @@ export default function App() {
       }
       mergeFoldersFromState();
       setFolderOpen((previous) => ({ ...previous, [folderId]: true }));
-      toast(`已创建文件夹「${name}」（当前界面演示，未写入磁盘）`);
+      toast(t("已创建文件夹「{name}」（当前界面演示，未写入磁盘）", { name }));
       reveal();
     } finally {
       folderCreatePendingRef.current = false;
@@ -1922,7 +1963,7 @@ export default function App() {
       await ensureLinkGraph();
     } catch (error) {
       console.error("Unable to load link graph", error);
-      if (sequence === navigationSeqRef.current) toast(`读取图谱失败：${errorMessage(error)}`);
+      if (sequence === navigationSeqRef.current) toast(t("读取图谱失败：{error}", { error: errorMessage(error) }));
       return;
     }
     if (sequence !== navigationSeqRef.current) return;
@@ -1938,7 +1979,7 @@ export default function App() {
     setAiOpen(false);
   };
 
-  const resetNoteToSaved = (id: string, message = "已还原到上次保存") => {
+  const resetNoteToSaved = (id: string, message = t("已还原到上次保存")) => {
     const saved = savedRef.current[id];
     if (!saved) return;
     const restored = clone(saved);
@@ -1968,13 +2009,13 @@ export default function App() {
     const note = activeNote;
     if (!note) return;
     if (!dirtyIds.has(note.id)) {
-      toast("已经是最新保存");
+      toast(t("已经是最新保存"));
       return;
     }
     setConfirmRequest({
-      title: "还原到上次保存？",
-      description: "未保存的修改将丢失，无法撤销。",
-      confirmLabel: "还原",
+      title: t("还原到上次保存？"),
+      description: t("未保存的修改将丢失，无法撤销。"),
+      confirmLabel: t("还原"),
       onConfirm: () => {
         setConfirmRequest(null);
         resetNoteToSaved(note.id);
@@ -1987,9 +2028,9 @@ export default function App() {
     if (!note) return;
     if (backendEnabledRef.current) {
       setConfirmRequest({
-        title: "从磁盘重新加载？",
-      description: "将丢弃尚未保存的修改。",
-        confirmLabel: "重新加载",
+        title: t("从磁盘重新加载？"),
+      description: t("将丢弃尚未保存的修改。"),
+        confirmLabel: t("重新加载"),
         danger: false,
         onConfirm: () => {
           setConfirmRequest(null);
@@ -1999,13 +2040,13 @@ export default function App() {
       return;
     }
     setConfirmRequest({
-      title: "从磁盘重新加载？",
-      description: "未保存的修改将丢失，无法撤销。",
-      confirmLabel: "重新加载",
+      title: t("从磁盘重新加载？"),
+      description: t("未保存的修改将丢失，无法撤销。"),
+      confirmLabel: t("重新加载"),
       danger: false,
       onConfirm: () => {
         setConfirmRequest(null);
-        resetNoteToSaved(note.id, "已从上次保存的快照重新加载");
+        resetNoteToSaved(note.id, t("已从上次保存的快照重新加载"));
       },
     });
   };
@@ -2034,10 +2075,10 @@ export default function App() {
       clearDirtyIds([id]);
       setEditorEpoch((value) => value + 1);
       invalidateLinkGraph();
-      if (!quiet) toast("已从本地 Markdown 重新加载");
+      if (!quiet) toast(t("已从本地 Markdown 重新加载"));
     } catch (error) {
       console.error("Unable to reload note from disk", error);
-      toast(`重新读取失败：${errorMessage(error)}`);
+      toast(t("重新读取失败：{error}", { error: errorMessage(error) }));
     }
   }
 
@@ -2123,7 +2164,7 @@ export default function App() {
     const noteVerification = verificationsRef.current[id] ?? emptyVerification();
     if (backendEnabledRef.current) {
       if (!backendReadyRef.current) {
-        toast("本地知识库尚未就绪，暂时无法归档");
+        toast(t("本地知识库尚未就绪，暂时无法归档"));
         return;
       }
       const job = (async () => {
@@ -2132,7 +2173,7 @@ export default function App() {
           if (running) await running.catch(() => undefined);
           await ensureNoteLoaded(id);
           const expectedRevision = revisionsRef.current[id];
-          if (!expectedRevision) throw new Error("缺少已载入的笔记 revision");
+          if (!expectedRevision) throw new Error(t("缺少已载入的笔记 revision"));
           const latestNote = notesRef.current[id] ?? note;
           const latestMeta = metadataRef.current[id] ?? noteMeta;
           const latestVerification = verificationsRef.current[id] ?? noteVerification;
@@ -2145,7 +2186,7 @@ export default function App() {
           const saved = await backendSaveNote({
             id,
             expectedRevision,
-            title: latestNote.title.trim() || "未命名笔记",
+            title: latestNote.title.trim() || UNTITLED_NOTE_TITLE,
             markdown: dirtyBodiesRef.current.has(id)
               ? blocksToMarkdown(latestNote.blocks)
               : undefined,
@@ -2165,7 +2206,7 @@ export default function App() {
             latestNote,
             finalMeta,
             finalVerification,
-            "已归档并写入本地 Markdown；归档笔记只能取消归档或永久删除",
+            t("已归档并写入本地 Markdown；归档笔记只能取消归档或永久删除"),
           );
           void prunePendingSecretsAfterSave();
           // Archived notes no longer keep implicit folders alive in the core
@@ -2173,7 +2214,7 @@ export default function App() {
           void refreshFoldersFromBackend();
         } catch (error) {
           console.error("Unable to archive note", error);
-          toast(`归档失败：${errorMessage(error)}`);
+          toast(t("归档失败：{error}", { error: errorMessage(error) }));
         }
       })();
       savePromisesRef.current.set(id, job);
@@ -2192,7 +2233,7 @@ export default function App() {
       note,
       archivedMeta,
       noteVerification,
-      "已归档并关闭对应标签；归档笔记只能取消归档或删除（当前界面状态，未写入真实 vault）",
+      t("已归档并关闭对应标签；归档笔记只能取消归档或删除（当前界面状态，未写入真实 vault）"),
     );
   };
 
@@ -2206,14 +2247,14 @@ export default function App() {
     const noteVerification = archivedVerificationsRef.current[id] ?? emptyVerification();
     if (backendEnabledRef.current) {
       if (!backendReadyRef.current) {
-        toast("本地知识库尚未就绪，暂时无法取消归档");
+        toast(t("本地知识库尚未就绪，暂时无法取消归档"));
         return;
       }
       void (async () => {
         try {
           await ensureNoteLoaded(id);
           const expectedRevision = revisionsRef.current[id];
-          if (!expectedRevision) throw new Error("缺少已载入的笔记 revision");
+          if (!expectedRevision) throw new Error(t("缺少已载入的笔记 revision"));
           const saved = await backendSetStatus({ id, expectedRevision, status: "active" });
           revisionsRef.current[id] = saved.revision;
           const activeNote = noteFromWire(saved);
@@ -2248,10 +2289,10 @@ export default function App() {
           setFolderOpen((previous) => ({ ...previous, [activeNote.folder]: true }));
           void refreshFoldersFromBackend();
           setClosedTabs((previous) => previous.filter((tabId) => tabId !== id));
-          toast(`已取消归档《${activeNote.title.trim() || "未命名笔记"}》，已恢复为活动笔记（不自动打开标签）`);
+          toast(t("已取消归档《{title}》，已恢复为活动笔记（不自动打开标签）", { title: activeNote.title.trim() || t("未命名笔记") }));
         } catch (error) {
           console.error("Unable to unarchive note", error);
-          toast(`取消归档失败：${errorMessage(error)}`);
+          toast(t("取消归档失败：{error}", { error: errorMessage(error) }));
         }
       })();
       return;
@@ -2287,7 +2328,7 @@ export default function App() {
     );
     setFolderOpen((previous) => ({ ...previous, [note.folder]: true }));
     setClosedTabs((previous) => previous.filter((tabId) => tabId !== id));
-    toast(`已取消归档《${note.title.trim() || "未命名笔记"}》，已恢复树目录（不自动打开标签）`);
+    toast(t("已取消归档《{title}》，已恢复树目录（不自动打开标签）", { title: note.title.trim() || t("未命名笔记") }));
   };
 
   const requestAppClose = (explicitQuit = false) => {
@@ -2297,14 +2338,14 @@ export default function App() {
     if (explicitQuit) {
       if (dirtyIdsRef.current.size > 0) {
         setConfirmRequest({
-          title: "退出知脉？",
-          description: "尚有未保存的笔记修改，退出后这些修改将丢失。",
-          confirmLabel: "退出应用",
+          title: t("退出知脉？"),
+          description: t("尚有未保存的笔记修改，退出后这些修改将丢失。"),
+          confirmLabel: t("退出应用"),
           onConfirm: () => {
             setConfirmRequest(null);
             void quitApplication().catch((error) => {
               console.error("Unable to quit desktop application", error);
-              toast("退出应用失败，请重试");
+              toast(t("退出应用失败，请重试"));
             });
           },
         });
@@ -2312,7 +2353,7 @@ export default function App() {
       }
       void quitApplication().catch((error) => {
         console.error("Unable to quit desktop application", error);
-        toast("退出应用失败，请重试");
+        toast(t("退出应用失败，请重试"));
       });
       return;
     }
@@ -2321,14 +2362,14 @@ export default function App() {
         setConfirmRequest(null);
         void hideMainWindow().catch((error) => {
           console.error("Unable to hide window to tray", error);
-          toast("隐藏到托盘失败，请重试");
+          toast(t("隐藏到托盘失败，请重试"));
         });
       };
       if (dirtyIdsRef.current.size > 0) {
         setConfirmRequest({
-          title: "隐藏到系统托盘？",
-          description: "尚未保存的修改会保留在应用内；隐藏后自动保存与后台巡检仍会继续运行。可从托盘菜单重新打开或退出。",
-          confirmLabel: "隐藏到托盘",
+          title: t("隐藏到系统托盘？"),
+          description: t("尚未保存的修改会保留在应用内；隐藏后自动保存与后台巡检仍会继续运行。可从托盘菜单重新打开或退出。"),
+          confirmLabel: t("隐藏到托盘"),
           onConfirm: hideNow,
         });
       } else {
@@ -2338,16 +2379,16 @@ export default function App() {
     }
     if (dirtyIdsRef.current.size > 0) {
       setConfirmRequest({
-        title: "退出知脉？",
-        description: "尚有未保存的笔记修改，退出后这些修改将丢失。",
-        confirmLabel: "退出应用",
+        title: t("退出知脉？"),
+        description: t("尚有未保存的笔记修改，退出后这些修改将丢失。"),
+        confirmLabel: t("退出应用"),
         onConfirm: () => {
           setConfirmRequest(null);
           allowNativeCloseRef.current = true;
           void closeWindow().catch((error) => {
             allowNativeCloseRef.current = false;
             console.error("Unable to close desktop window", error);
-            toast("关闭窗口失败，请重试");
+            toast(t("关闭窗口失败，请重试"));
           });
         },
       });
@@ -2357,7 +2398,7 @@ export default function App() {
     void closeWindow().catch((error) => {
       allowNativeCloseRef.current = false;
       console.error("Unable to close desktop window", error);
-      toast("关闭窗口失败，请重试");
+      toast(t("关闭窗口失败，请重试"));
     });
   };
   requestCloseRef.current = () => requestAppClose(false);
@@ -2466,7 +2507,7 @@ export default function App() {
     const focusWasInside = Boolean(active && (library.contains(active) || active.classList.contains("library-resizer")));
     if (focusWasInside) {
       window.requestAnimationFrame(() => {
-        document.querySelector<HTMLButtonElement>('button[aria-label="展开书库"]')?.focus({ preventScroll: true });
+        document.querySelector<HTMLButtonElement>('button[aria-controls="library"]')?.focus({ preventScroll: true });
       });
     }
   }, [libraryVisible]);
@@ -2526,9 +2567,9 @@ export default function App() {
       if (wantsHide) {
         setLibraryVisible(false);
         setLibraryWidth(startWidth);
-        toast("已隐藏左栏 · Ctrl+\\ 可再次打开");
+        toast(t("已隐藏左栏 · Ctrl+\\ 可再次打开"));
         window.requestAnimationFrame(() => {
-          document.querySelector<HTMLButtonElement>('button[aria-label="展开书库"]')?.focus({ preventScroll: true });
+          document.querySelector<HTMLButtonElement>('button[aria-controls="library"]')?.focus({ preventScroll: true });
         });
         return;
       }
@@ -2572,8 +2613,8 @@ export default function App() {
 
   const rightRailToastFor = (wasUtility: boolean) =>
     wasUtility
-      ? "已隐藏附加功能 · 点击附加功能按钮可再次打开"
-      : "已隐藏脉络 · 点击脉络按钮可再次打开";
+      ? t("已隐藏附加功能 · 点击附加功能按钮可再次打开")
+      : t("已隐藏脉络 · 点击脉络按钮可再次打开");
 
   const hideRightRailByGesture = (wasUtility: boolean) => {
     setUtilityOpen(false);
@@ -2626,7 +2667,7 @@ export default function App() {
           ? {
               left: Math.min(window.innerWidth - 176 - 8, Math.max(12, Math.round(nextEvent.clientX + 14))),
               top: Math.max(52, Math.min(window.innerHeight - 24, Math.round(nextEvent.clientY))),
-              text: wasUtility ? "松开以隐藏附加功能" : "松开以隐藏脉络",
+              text: wasUtility ? t("松开以隐藏附加功能") : t("松开以隐藏脉络"),
             }
           : null,
       );
@@ -2708,9 +2749,9 @@ export default function App() {
   };
 
   const tabTitle = (id: string) => {
-    if (blankPrefix(id)) return "新标签页";
-    if (id === GRAPH_TAB) return "图谱";
-    return notes[id]?.title.trim() || "未命名笔记";
+    if (blankPrefix(id)) return t("新标签页");
+    if (id === GRAPH_TAB) return t("图谱");
+    return notes[id]?.title.trim() || t("未命名笔记");
   };
 
   const changeTitle = (title: string) => {
@@ -2726,7 +2767,7 @@ export default function App() {
       trust: current.trust === "trusted" ? "review" : current.trust,
       bodyChanged: true,
       reviewRequired: true,
-      staleReason: "正文在上次评审后发生变化，旧评审已失效，需要重新确认依据。",
+      staleReason: t("正文在上次评审后发生变化，旧评审已失效，需要重新确认依据。"),
     };
     const all = { ...verificationsRef.current, [id]: next };
     verificationsRef.current = all;
@@ -2862,15 +2903,15 @@ export default function App() {
         ? { noteId: current.id, anchor: parsed.anchor }
         : null;
     if (!target) {
-      const label = displayText?.trim() || (identity ? "目标笔记" : parsed.name) || raw;
+      const label = displayText?.trim() || (identity ? t("目标笔记") : parsed.name) || raw;
       const archivedMatch = Object.values(archived).find(
         (note) =>
           identity
             ? note.id === identity
             : (note.title.trim() || "未命名笔记") === parsed.name,
       );
-      if (archivedMatch) toast(`《${label}》当前在归档中，取消归档后可打开`);
-      else toast(`没有找到笔记《${label}》`);
+      if (archivedMatch) toast(t("《{label}》当前在归档中，取消归档后可打开", { label }));
+      else toast(t("没有找到笔记《{label}》", { label }));
       return;
     }
     const navigating = openInNewTab
@@ -2896,8 +2937,8 @@ export default function App() {
       const archivedMatch = Object.values(archived).find(
         (note) => (note.title.trim() || "未命名笔记") === item.source,
       );
-      if (archivedMatch) toast(`《${item.source}》当前在归档中，取消归档后可打开`);
-      else toast(`没有找到来源笔记《${item.source}》`);
+      if (archivedMatch) toast(t("《{title}》当前在归档中，取消归档后可打开", { title: item.source }));
+      else toast(t("没有找到来源笔记《{title}》", { title: item.source }));
       return;
     }
     const navigating = openInNewTab
@@ -2951,7 +2992,7 @@ export default function App() {
     } else if (item.target.startsWith("note:")) {
       const id = item.target.slice("note:".length);
       if (!notesRef.current[id]) {
-        toast("找不到这篇笔记，可能已归档或被删除");
+        toast(t("找不到这篇笔记，可能已归档或被删除"));
         return;
       }
       setModal(null);
@@ -2969,10 +3010,10 @@ export default function App() {
         setSettingsTab(target as SettingsTab);
         setModal("settings");
       } else {
-        toast("这个设置页面暂不可用");
+        toast(t("这个设置页面暂不可用"));
       }
     } else {
-      toast("这条通知没有可打开的内容");
+      toast(t("这条通知没有可打开的内容"));
     }
   };
 
@@ -3031,23 +3072,23 @@ export default function App() {
     if (!target) return;
     if (backendEnabledRef.current) {
       if (!backendReadyRef.current) {
-        toast("本地知识库尚未就绪，暂时无法重命名");
+        toast(t("本地知识库尚未就绪，暂时无法重命名"));
         return;
       }
       const current = notesRef.current[target];
       if (!current) return;
       const oldTitle = current.title;
-      const cleanTitle = nextTitle.trim() || "未命名笔记";
+      const cleanTitle = nextTitle.trim() || UNTITLED_NOTE_TITLE;
       const job = (async () => {
         try {
           // Renaming needs the loaded body + revision; metadata-only notes are
           // read on demand before any optimistic title change is applied.
           await ensureNoteLoaded(target);
-          mutateNote(target, (note) => ({ ...note, title: cleanTitle, updated: "刚刚更新" }), true, false);
+          mutateNote(target, (note) => ({ ...note, title: cleanTitle, updated: t("刚刚更新") }), true, false);
           setMoveTargetId(null);
           setManageModal(null);
           const expectedRevision = revisionsRef.current[target];
-          if (!expectedRevision) throw new Error("缺少已载入的笔记 revision");
+          if (!expectedRevision) throw new Error(t("缺少已载入的笔记 revision"));
           const saved = await backendRenameNote({ id: target, expectedRevision, title: cleanTitle });
           revisionsRef.current[target] = saved.revision;
           const latest = notesRef.current[target];
@@ -3057,7 +3098,7 @@ export default function App() {
               [target]: {
                 ...latest,
                 title: saved.title,
-                updated: saved.updatedAt || "刚刚更新",
+                updated: saved.updatedAt || t("刚刚更新"),
                 path: saved.path || latest.path,
                 aliases: saved.aliases ?? latest.aliases,
               },
@@ -3066,7 +3107,7 @@ export default function App() {
             setNotes(nextNotes);
           }
           invalidateLinkGraph();
-          toast(`已重命名《${saved.title}》并同步本地 Markdown 文件`);
+          toast(t("已重命名《{title}》并同步本地 Markdown 文件", { title: saved.title }));
         } catch (error) {
           console.error("Unable to rename note", error);
           const latest = notesRef.current[target];
@@ -3077,17 +3118,17 @@ export default function App() {
           }
           setMoveTargetId(null);
           setManageModal(null);
-          toast(`重命名失败：${errorMessage(error)}`);
+          toast(t("重命名失败：{error}", { error: errorMessage(error) }));
         }
       })();
       savePromisesRef.current.set(target, job.finally(() => undefined));
       void job.finally(() => savePromisesRef.current.delete(target));
       return;
     }
-    mutateNote(target, (note) => ({ ...note, title: nextTitle, updated: "刚刚更新" }), true, false);
+    mutateNote(target, (note) => ({ ...note, title: nextTitle, updated: t("刚刚更新") }), true, false);
     setMoveTargetId(null);
     setManageModal(null);
-    toast(`已在当前界面重命名《${nextTitle}》（未写入磁盘）`);
+    toast(t("已在当前界面重命名《{title}》（未写入磁盘）", { title: nextTitle }));
   };
 
   type FolderChangeResult =
@@ -3120,18 +3161,18 @@ export default function App() {
         // lazy-load guard or write an empty body.
         await ensureNoteLoaded(noteId);
       } catch (error) {
-        return { ok: false, error: `读取笔记失败：${errorMessage(error)}` };
+        return { ok: false, error: t("读取笔记失败：{error}", { error: errorMessage(error) }) };
       }
     }
     const noteBefore = notesRef.current[noteId];
     const metaBefore = metadataRef.current[noteId];
     if (!noteBefore || !metaBefore) {
-      return { ok: false, error: "这篇笔记不在当前书库中" };
+      return { ok: false, error: t("这篇笔记不在当前书库中") };
     }
     const beforeFolderId = noteBefore.folder;
     const beforeExplicitFolder = (metaBefore.folder ?? "").trim();
     const nextFolder = rawNextFolder.trim();
-    const title = noteBefore.title.trim() || "未命名笔记";
+    const title = noteBefore.title.trim() || t("未命名笔记");
     if (nextFolder === beforeExplicitFolder) {
       return {
         ok: true,
@@ -3199,7 +3240,7 @@ export default function App() {
     }
     if (!backendReadyRef.current) {
       rollbackFolder();
-      return { ok: false, error: "本地知识库尚未就绪" };
+      return { ok: false, error: t("本地知识库尚未就绪") };
     }
 
     const previousJob = savePromisesRef.current.get(noteId);
@@ -3212,16 +3253,16 @@ export default function App() {
         savePromisesRef.current.set(noteId, job);
       }
       const expectedRevision = revisionsRef.current[noteId];
-      if (!expectedRevision) throw new Error("缺少已载入的笔记 revision");
+      if (!expectedRevision) throw new Error(t("缺少已载入的笔记 revision"));
       const latestNote = notesRef.current[noteId];
       const latestMeta = metadataRef.current[noteId];
       const latestVerification = verificationsRef.current[noteId] ?? emptyVerification();
-      if (!latestNote || !latestMeta) throw new Error("这篇笔记不在当前书库中");
+      if (!latestNote || !latestMeta) throw new Error(t("这篇笔记不在当前书库中"));
       const bodyChanged = dirtyBodiesRef.current.has(noteId);
       const saved = await backendSaveNote({
         id: noteId,
         expectedRevision,
-        title: latestNote.title.trim() || "未命名笔记",
+        title: latestNote.title.trim() || UNTITLED_NOTE_TITLE,
         markdown: bodyChanged ? blocksToMarkdown(latestNote.blocks) : undefined,
         metadata: backendMetadataFromUi(latestMeta),
         verification: backendVerificationFromUi(latestVerification),
@@ -3286,11 +3327,11 @@ export default function App() {
     originalFolderId: string,
   ) => {
     if (folderMovesInFlightRef.current.has(noteId)) {
-      toast("这篇笔记正在保存，请稍后再撤销");
+      toast(t("这篇笔记正在保存，请稍后再撤销"));
       return;
     }
     if (!notesRef.current[noteId]) {
-      toast("这篇笔记已不在当前书库中，无法撤销");
+      toast(t("这篇笔记已不在当前书库中，无法撤销"));
       return;
     }
     folderMovesInFlightRef.current.add(noteId);
@@ -3302,11 +3343,11 @@ export default function App() {
           originalFolderId,
         );
         if (!result.ok) {
-          toast(`撤销失败：${result.error}`);
+          toast(t("撤销失败：{error}", { error: result.error }));
           return;
         }
         if (!result.changed) return;
-        toast(`已撤销：将《${result.title}》移回「${result.afterLabel}」`);
+        toast(t("已撤销：将《{title}》移回「{folder}」", { title: result.title, folder: folderDisplayName({ id: result.afterFolderId, label: result.afterLabel }) }));
       } finally {
         folderMovesInFlightRef.current.delete(noteId);
       }
@@ -3326,13 +3367,13 @@ export default function App() {
       try {
         const result = await persistNoteFolderChange(noteId, targetLabel, targetFolderId);
         if (!result.ok) {
-          toast(`移动失败：${result.error}`);
+          toast(t("移动失败：{error}", { error: result.error }));
           return;
         }
         if (!result.changed) return;
-        const demoSuffix = backendEnabledRef.current ? "" : "（当前界面演示，未写入磁盘）";
-        toastWithAction(`已将《${result.title}》移动到「${result.afterLabel}」${demoSuffix}`, {
-          label: "撤销",
+        const demoSuffix = backendEnabledRef.current ? "" : t("（当前界面演示，未写入磁盘）");
+        toastWithAction(t("已将《{title}》移动到「{folder}」{suffix}", { title: result.title, folder: folderDisplayName({ id: result.afterFolderId, label: result.afterLabel }), suffix: demoSuffix }), {
+          label: t("撤销"),
           onClick: () => {
             undoNoteFolderMove(noteId, result.beforeExplicitFolder, result.beforeFolderId);
           },
@@ -3354,9 +3395,9 @@ export default function App() {
       id,
       (note) => ({
         ...note,
-        tag: draft.tags.join(" · ") || "未分组",
+        tag: draft.tags.join(" · ") || t("未分组"),
         folder: nextFolder,
-        updated: "刚刚更新",
+        updated: t("刚刚更新"),
       }),
       true,
       false,
@@ -3375,8 +3416,8 @@ export default function App() {
     }
     toast(
       backendEnabledRef.current
-        ? "已更新笔记信息并保存到本地 Markdown"
-        : "已保存笔记信息（当前界面元数据，未触碰正文或真实磁盘）",
+        ? t("已更新笔记信息并保存到本地 Markdown")
+        : t("已保存笔记信息（当前界面元数据，未触碰正文或真实磁盘）"),
     );
   };
 
@@ -3393,7 +3434,7 @@ export default function App() {
       reviewedAt: now,
       reviewBasis: "",
       bodyChanged: false,
-      staleReason: input.trusted ? "" : "已设为未信任。",
+      staleReason: input.trusted ? "" : t("已设为未信任。"),
     });
     const submittedMeta = metadataRef.current[id];
     const submittedVerification = verificationsRef.current[id];
@@ -3406,7 +3447,7 @@ export default function App() {
           try {
             await persistDirtyIds([id]);
             const expectedRevision = revisionsRef.current[id];
-            if (!expectedRevision) throw new Error("缺少已载入的笔记 revision");
+            if (!expectedRevision) throw new Error(t("缺少已载入的笔记 revision"));
             const saved = await backendTrustReview({
               id,
               expectedRevision,
@@ -3419,7 +3460,7 @@ export default function App() {
               metadataRef.current[id] === submittedMeta &&
               verificationsRef.current[id] === submittedVerification;
             if (!unchanged) {
-              toast("信任状态已保存；继续自动保存最新内容");
+              toast(t("信任状态已保存；继续自动保存最新内容"));
               return;
             }
             const finalMeta = uiMetadataFromWire(saved.metadata);
@@ -3432,40 +3473,40 @@ export default function App() {
             if (currentNote) {
               const nextNotes = {
                 ...notesRef.current,
-                [id]: { ...currentNote, reviewRequired: finalVerification.reviewRequired, updated: saved.updatedAt || "刚刚更新" },
+                [id]: { ...currentNote, reviewRequired: finalVerification.reviewRequired, updated: saved.updatedAt || t("刚刚更新") },
               };
               notesRef.current = nextNotes;
               setNotes(nextNotes);
               savedRef.current = { ...savedRef.current, [id]: clone(nextNotes[id]) };
             }
             clearDirtyIds([id]);
-            toast(input.trusted ? "已设为可信" : "已设为未信任");
+            toast(input.trusted ? t("已设为可信") : t("已设为未信任"));
           } catch (error) {
             console.error("Unable to persist trust state", error);
             const message = errorMessage(error);
             if (!dirtyIdsRef.current.has(id)) {
               void reloadNoteFromDisk(id, true);
-              toast(`信任状态未保存，已同步磁盘状态：${message}`);
+              toast(t("信任状态未保存，已同步磁盘状态：{error}", { error: message }));
             } else {
-              toast(`信任状态未保存：${message}`);
+              toast(t("信任状态未保存：{error}", { error: message }));
             }
           }
         })();
       } else {
-        toast("本地知识库尚未就绪，信任状态未保存");
+        toast(t("本地知识库尚未就绪，信任状态未保存"));
       }
       return;
     }
-    toast(input.trusted ? "已设为可信（界面演示）" : "已设为未信任（界面演示）");
+    toast(input.trusted ? t("已设为可信（界面演示）") : t("已设为未信任（界面演示）"));
   };
 
   const deleteArchivedNotes = (ids: string[]) => {
     if (ids.length === 0) return;
     if (backendEnabledRef.current) {
       setConfirmRequest({
-        title: ids.length === 1 ? "删除这篇归档笔记？" : `删除这 ${ids.length} 篇归档笔记？`,
-        description: "将永久删除，无法恢复。",
-        confirmLabel: ids.length === 1 ? "直接删除" : `删除 ${ids.length} 篇`,
+        title: ids.length === 1 ? t("删除这篇归档笔记？") : t("删除这 {count} 篇归档笔记？", { count: ids.length }),
+        description: t("将永久删除，无法恢复。"),
+        confirmLabel: ids.length === 1 ? t("直接删除") : t("删除 {count} 篇", { count: ids.length }),
         onConfirm: () => {
           setConfirmRequest(null);
           void (async () => {
@@ -3477,7 +3518,7 @@ export default function App() {
                 if (running) await running.catch(() => undefined);
                 await ensureNoteLoaded(id);
                 const expectedRevision = revisionsRef.current[id];
-                if (!expectedRevision) throw new Error("缺少已载入的笔记 revision");
+                if (!expectedRevision) throw new Error(t("缺少已载入的笔记 revision"));
                 await backendDeleteNote({
                   id,
                   expectedRevision,
@@ -3514,9 +3555,9 @@ export default function App() {
               });
             }
             if (failed.length > 0) {
-              toast(`已永久删除 ${removed.length} 篇；${failed.length} 篇删除失败，已保留`);
+              toast(t("已永久删除 {removed} 篇；{failed} 篇删除失败，已保留", { removed: removed.length, failed: failed.length }));
             } else {
-              toast(`已从本地 vault 永久删除 ${removed.length} 篇笔记`);
+              toast(t("已从本地 vault 永久删除 {count} 篇笔记", { count: removed.length }));
             }
           })();
         },
@@ -3524,9 +3565,9 @@ export default function App() {
       return;
     }
     setConfirmRequest({
-      title: ids.length === 1 ? "删除这篇归档笔记？" : `删除这 ${ids.length} 篇归档笔记？`,
-      description: "将永久删除，无法恢复。",
-      confirmLabel: ids.length === 1 ? "直接删除" : `删除 ${ids.length} 篇`,
+      title: ids.length === 1 ? t("删除这篇归档笔记？") : t("删除这 {count} 篇归档笔记？", { count: ids.length }),
+      description: t("将永久删除，无法恢复。"),
+      confirmLabel: ids.length === 1 ? t("直接删除") : t("删除 {count} 篇", { count: ids.length }),
       onConfirm: () => {
         const nextArchived = { ...archivedRef.current };
         const nextArchivedMetadata = { ...archivedMetadataRef.current };
@@ -3549,7 +3590,7 @@ export default function App() {
           return next;
         });
         setConfirmRequest(null);
-        toast(`已从界面移除 ${ids.length} 篇归档笔记（未触碰磁盘文件）`);
+        toast(t("已从界面移除 {count} 篇归档笔记（未触碰磁盘文件）", { count: ids.length }));
       },
     });
   };
@@ -3567,7 +3608,7 @@ export default function App() {
       try {
         await Promise.all(pendingLoadIds.map((id) => ensureNoteLoaded(id)));
       } catch (error) {
-        toast(`删除文件夹未完成：${errorMessage(error)}`);
+        toast(t("删除文件夹未完成：{error}", { error: errorMessage(error) }));
         return;
       }
     }
@@ -3587,10 +3628,10 @@ export default function App() {
         folder: hadExplicitFolder ? "" : currentMeta.folder,
       };
       const nextFolder = folderIdForMetadata(nextMeta);
-      const nextTag = remaining.join(" · ") || "未分组";
+      const nextTag = remaining.join(" · ") || t("未分组");
       nextNotes = {
         ...nextNotes,
-        [note.id]: { ...note, folder: nextFolder, tag: nextTag, updated: "刚刚更新" },
+        [note.id]: { ...note, folder: nextFolder, tag: nextTag, updated: t("刚刚更新") },
       };
       nextMetadata[note.id] = nextMeta;
       markDirty(note.id, false);
@@ -3611,7 +3652,7 @@ export default function App() {
     const builtIn = isCoreStandardFolderLabel(folder.label);
     if (backendEnabledRef.current) {
       if (!backendReadyRef.current) {
-        toast("本地知识库尚未就绪，文件夹变更未保存");
+        toast(t("本地知识库尚未就绪，文件夹变更未保存"));
         return;
       }
       void (async () => {
@@ -3632,17 +3673,17 @@ export default function App() {
           if (builtIn) {
             toast(
               affected.length > 0
-                ? `已重新归组「${folder.label}」中的 ${affected.length} 篇笔记；内置文件夹仍会保留`
-                : `「${folder.label}」是内置文件夹，仍会保留在书库中`,
+                ? t("已重新归组「{folder}」中的 {count} 篇笔记；内置文件夹仍会保留", { folder: folderDisplayName(folder), count: affected.length })
+                : t("「{folder}」是内置文件夹，仍会保留在书库中", { folder: folderDisplayName(folder) }),
             );
           } else if (affected.length > 0) {
-            toast(`已移除文件夹「${folder.label}」并重新归组 ${affected.length} 篇笔记`);
+            toast(t("已移除文件夹「{folder}」并重新归组 {count} 篇笔记", { folder: folderDisplayName(folder), count: affected.length }));
           } else {
-            toast(`已移除空文件夹「${folder.label}」`);
+            toast(t("已移除空文件夹「{folder}」", { folder: folderDisplayName(folder) }));
           }
         } catch (error) {
           console.error("Unable to persist folder deletion", error);
-          toast(`删除文件夹未完成：${errorMessage(error)}`);
+          toast(t("删除文件夹未完成：{error}", { error: errorMessage(error) }));
           // Show whatever the backend actually holds: an unsaved note or a
           // failed config write can leave the folder (and its notes) in place.
           await refreshFoldersFromBackend();
@@ -3652,9 +3693,9 @@ export default function App() {
     }
     if (affected.length) {
       setFolderOpen((previous) => ({ ...previous, drafts: true }));
-      toast(`已移除文件夹「${folder.label}」并重新归组 ${affected.length} 篇笔记；正文与路径未改（界面状态）`);
+      toast(t("已移除文件夹「{folder}」并重新归组 {count} 篇笔记；正文与路径未改（界面状态）", { folder: folderDisplayName(folder), count: affected.length }));
     } else {
-      toast(`已移除空文件夹「${folder.label}」（界面状态）`);
+      toast(t("已移除空文件夹「{folder}」（界面状态）", { folder: folderDisplayName(folder) }));
     }
     })();
   };
@@ -3670,7 +3711,7 @@ export default function App() {
     window.setTimeout(() => {
       setLoadErrorBusy(false);
       setDemoState("none");
-      toast("已重新读取当前笔记（界面演示）");
+      toast(t("已重新读取当前笔记（界面演示）"));
     }, 620);
   };
 
@@ -3731,11 +3772,11 @@ export default function App() {
 
   const markAllNotificationsRead = () => {
     setNotifications((previous) => previous.map((item) => ({ ...item, unread: false })));
-    toast("已将全部通知标为已读");
+    toast(t("已将全部通知标为已读"));
     if (backendEnabledRef.current && backendReadyRef.current) {
       void enqueueRuntime(() => backendMarkAllNotificationsRead())
         .then((snapshot) => applyRuntimeSnapshot(snapshot))
-        .catch((error) => toast(`标记已读失败：${errorMessage(error)}`));
+        .catch((error) => toast(t("标记已读失败：{error}", { error: errorMessage(error) })));
     }
   };
 
@@ -3748,15 +3789,15 @@ export default function App() {
       void enqueueRuntime(() => backendClearAllNotifications())
         .then((snapshot) => {
           applyRuntimeSnapshot(snapshot);
-          toast("已删除全部通知");
+          toast(t("已删除全部通知"));
         })
         .catch((error) => {
           setNotifications(previousNotifications);
           setNotificationFilter(previousFilter);
-          toast(`删除全部通知失败：${errorMessage(error)}`);
+          toast(t("删除全部通知失败：{error}", { error: errorMessage(error) }));
         });
     } else {
-      toast("已删除全部通知");
+      toast(t("已删除全部通知"));
     }
   };
 
@@ -3791,11 +3832,11 @@ export default function App() {
 
   const changeVaultLocationFromUi = async (target: string): Promise<void> => {
     if (!backendEnabledRef.current || !backendReadyRef.current) {
-      throw new Error("当前不是已就绪的本地笔记库工作区");
+      throw new Error(t("当前不是已就绪的本地笔记库工作区"));
     }
     const saved = await prepareForInstall();
     if (!saved) {
-      throw new Error("仍有未保存的修改，请先处理保存提示后再切换位置");
+      throw new Error(t("仍有未保存的修改，请先处理保存提示后再切换位置"));
     }
     await vaultChangeLocation(target);
   };
@@ -3834,7 +3875,7 @@ export default function App() {
           setGraphPreferences(previous);
         }
       }
-      toast(`图谱视图设置未保存：${errorMessage(error)}`);
+      toast(t("图谱视图设置未保存：{error}", { error: errorMessage(error) }));
     });
   };
 
@@ -3844,7 +3885,7 @@ export default function App() {
     void setWindowFullscreen(next).catch((error) => {
       console.error("Unable to toggle native fullscreen", error);
       setGraphFullscreen(!next);
-      toast(`全屏切换失败：${errorMessage(error)}`);
+      toast(t("全屏切换失败：{error}", { error: errorMessage(error) }));
     });
   };
 
@@ -3856,8 +3897,52 @@ export default function App() {
     })).catch((error) => {
       console.error("Unable to persist theme preference in runtime settings", error);
       setThemePreference(previous);
-      toast(`外观偏好未保存，已恢复为${previous === "system" ? "跟随系统" : previous === "dark" ? "暗色" : "亮色"}：${errorMessage(error)}`);
+      toast(
+        t(
+          previous === "system"
+            ? "外观偏好未保存，已恢复为跟随系统：{error}"
+            : previous === "dark"
+              ? "外观偏好未保存，已恢复为暗色：{error}"
+              : "外观偏好未保存，已恢复为亮色：{error}",
+          { error: errorMessage(error) },
+        ),
+      );
     });
+  };
+
+  /** Settings → 外观 界面语言: applies immediately and persists in runtime settings. */
+  const changeLanguage = (next: Locale) => {
+    const currentRuntimeLanguage = runtimeInfoRef.current?.settings.ui.language;
+    if (next === locale && (!currentRuntimeLanguage || currentRuntimeLanguage === next)) return;
+    const previous = locale;
+    setLocale(next);
+    const successMessage =
+      next === "en" ? t("界面语言已设为 English") : t("界面语言已设为中文");
+    void setShellLanguage(next);
+    if (!backendEnabledRef.current || !backendReadyRef.current || !runtimeInfoRef.current) {
+      toast(successMessage);
+      return;
+    }
+    const saveSeq = ++languageSaveSeqRef.current;
+    void updateRuntimeSettingsFromUi((latest) => ({
+      ...latest,
+      ui: { ...latest.ui, language: next },
+    }))
+      .then(() => {
+        if (saveSeq !== languageSaveSeqRef.current) return;
+        toast(successMessage);
+      })
+      .catch((error) => {
+        console.error("Unable to persist interface language", error);
+        if (saveSeq !== languageSaveSeqRef.current) return;
+        setLocale(previous);
+        void setShellLanguage(previous);
+        toast(
+          t("界面语言未保存，已恢复：{error}", {
+            error: errorMessage(error),
+          }),
+        );
+      });
   };
 
   /** Settings → 外观 全局阅读样式: applies immediately and persists in runtime settings. */
@@ -3876,7 +3961,7 @@ export default function App() {
       console.error("Unable to persist global reading style", error);
       if (saveSeq === noteStyleSaveSeqRef.current) {
         setGlobalNoteStyle(previous);
-        toast(`全局阅读样式未保存，已恢复：${errorMessage(error)}`);
+        toast(t("全局阅读样式未保存，已恢复：{error}", { error: errorMessage(error) }));
       }
     });
   };
@@ -3963,8 +4048,10 @@ export default function App() {
     globalNoteStyle,
     activeNoteStyleOverrides,
   );
-  const rightRailResizerLabel = utilityOpen ? "调整附加功能宽度" : "调整脉络宽度";
-  const rightRailResizerTitle = `拖拽${rightRailResizerLabel}；继续向右拖可隐藏，双击恢复默认宽度（空间不足时取可用上限）`;
+  const rightRailResizerLabel = utilityOpen ? t("调整附加功能宽度") : t("调整脉络宽度");
+  const rightRailResizerTitle = utilityOpen
+    ? t("拖拽调整附加功能宽度；继续向右拖可隐藏，双击恢复默认宽度（空间不足时取可用上限）")
+    : t("拖拽调整脉络宽度；继续向右拖可隐藏，双击恢复默认宽度（空间不足时取可用上限）");
   const appStyle = {
     "--left-w": `${libraryWidth}px`,
     "--right-w": `${rightRailValue}px`,
@@ -4129,15 +4216,15 @@ export default function App() {
             onOpenNoteInfo={openActiveInfo}
             onOpenTrustReview={openActiveTrustReview}
             onOpenMove={() => requestMoveNote()}
-            onAdoptNote={() => toast("这篇示例笔记已处于纳管状态；真实 vault 的纳管尚未接入")}
+            onAdoptNote={() => toast(t("这篇示例笔记已处于纳管状态；真实 vault 的纳管尚未接入"))}
             onTakeOverLease={() => {
               if (!backendEnabledRef.current) {
-                toast("当前笔记没有 AI 任务租约");
+                toast(t("当前笔记没有 AI 任务租约"));
                 return;
               }
               void backendTakeOverLease(activeNote.id)
                 .then((message) => toast(message))
-                .catch((error) => toast(`接管 AI 租约失败：${errorMessage(error)}`));
+                .catch((error) => toast(t("接管 AI 租约失败：{error}", { error: errorMessage(error) })));
             }}
           />
         ) : activeNote ? (
@@ -4156,11 +4243,11 @@ export default function App() {
           role="separator"
           tabIndex={0}
           aria-orientation="vertical"
-          aria-label="调整书库宽度"
+          aria-label={t("调整书库宽度")}
           aria-valuemin={180}
           aria-valuemax={340}
           aria-valuenow={libraryWidth}
-          title="拖拽调整左栏宽度；继续向左拖可隐藏左栏，双击恢复默认宽度（空间不足时取可用上限）"
+          title={t("拖拽调整左栏宽度；继续向左拖可隐藏左栏，双击恢复默认宽度（空间不足时取可用上限）")}
           onPointerDown={startLibraryResize}
           onKeyDown={handleLibraryResizeKey}
           onDoubleClick={() => {
@@ -4179,7 +4266,7 @@ export default function App() {
           aria-valuemin={RIGHT_RAIL_WIDTH.min}
           aria-valuemax={RIGHT_RAIL_WIDTH.max}
           aria-valuenow={rightRailValue}
-          aria-valuetext={`${rightRailValue} 像素`}
+          aria-valuetext={t("{size} 像素", { size: rightRailValue })}
           title={rightRailResizerTitle}
           hidden={!effectiveContextOpen}
           onPointerDown={startRightRailResize}
@@ -4201,7 +4288,7 @@ export default function App() {
                   top: `${(rightRailResizeHint ?? libraryResizeHint)!.top}px`,
                 }}
               >
-                {rightRailResizeHint?.text ?? "松开以隐藏左栏"}
+                {rightRailResizeHint?.text ?? t("松开以隐藏左栏")}
               </div>,
               document.body,
             )
@@ -4261,6 +4348,8 @@ export default function App() {
           resolvedTheme={resolvedTheme}
           globalNoteStyle={globalNoteStyle}
           onGlobalNoteStyleChange={changeGlobalNoteStyle}
+          language={locale}
+          onLanguageChange={changeLanguage}
           onTabChange={setSettingsTab}
           onThemePreference={(preference) => {
             const previousTheme = themePreference;
@@ -4268,8 +4357,8 @@ export default function App() {
             persistThemePreference(preference, previousTheme);
             toast(
               preference === "system"
-                ? `外观已设为跟随系统，当前为${resolvedTheme === "dark" ? "墨台（暗色）" : "纸白（亮色）"}`
-                : `外观已设为${preference === "dark" ? "暗色" : "亮色"} · ${preference === "dark" ? "墨台" : "纸白"}`,
+                ? t(resolvedTheme === "dark" ? "外观已设为跟随系统，当前为墨台（暗色）" : "外观已设为跟随系统，当前为纸白（亮色）")
+                : t(preference === "dark" ? "外观已设为暗色 · 墨台" : "外观已设为亮色 · 纸白"),
             );
           }}
           onClose={() => setModal(null)}
@@ -4304,7 +4393,7 @@ export default function App() {
           }
           onSearchError={(error) => {
             console.error("Unable to search notes on demand", error);
-            toast(`搜索失败：${errorMessage(error)}`);
+            toast(t("搜索失败：{error}", { error: errorMessage(error) }));
           }}
           onClose={() => setModal(null)}
           onOpen={(id) => {
@@ -4330,7 +4419,7 @@ export default function App() {
           currentNoteId={activeNote.id}
           noteTitle={activeNote.title}
           metadata={activeMetadata}
-          noteChoices={Object.values(notes).map((note) => ({ id: note.id, title: note.title.trim() || "未命名笔记" }))}
+          noteChoices={Object.values(notes).map((note) => ({ id: note.id, title: note.title.trim() || t("未命名笔记") }))}
           onClose={() => setManageModal(null)}
           onSubmit={commitNoteInfo}
         />
@@ -4370,6 +4459,7 @@ export default function App() {
         return (
           <FolderDeleteModal
             key={`folder-${folder.id}`}
+            folderId={folder.id}
             folderLabel={folder.label}
             noteCount={noteCount}
             onClose={() => {

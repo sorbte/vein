@@ -12,6 +12,7 @@ import type {
   MouseEvent as ReactMouseEvent,
 } from "react";
 import { Icon } from "./Icon";
+import { useI18n } from "../i18n";
 import type { Note } from "../data/workspace";
 import type { BackendLinkGraph } from "../lib/backend";
 import {
@@ -169,6 +170,7 @@ export function GraphView({
   fullscreen = false,
   onFullscreenChange,
 }: GraphViewProps) {
+  const { locale, t } = useI18n();
   const [showIsolated, setShowIsolated] = useState(preferences?.showIsolated ?? true);
   const [showBroken, setShowBroken] = useState(preferences?.showBroken ?? true);
   const maxNodes = normalizeGraphMaxNodes(preferences?.maxNodes ?? GRAPH_MAX_NODES_DEFAULT);
@@ -203,7 +205,7 @@ export function GraphView({
       linkGraph
         ? buildGraphDatasetFromLinkGraph(notes, archivedNotes ?? {}, linkGraph)
         : buildGraphDataset(notes, archivedNotes),
-    [notes, archivedNotes, linkGraph],
+    [notes, archivedNotes, linkGraph, locale],
   );
   const view = useMemo(
     () => buildGraphViewData(dataset, { showIsolated, showBroken, focusId: activeNoteId }),
@@ -675,7 +677,11 @@ export function GraphView({
     const match = findGraphNodeByQuery(dataset.nodes, raw);
     if (!match) {
       setSearchInvalid(true);
-      setSearchStatus(`没有找到「${raw.length > 22 ? `${raw.slice(0, 21)}…` : raw}」`);
+      setSearchStatus(
+        t("没有找到「{query}」", {
+          query: raw.length > 22 ? `${raw.slice(0, 21)}…` : raw,
+        }),
+      );
       return;
     }
     const currentView = viewRef.current;
@@ -702,7 +708,11 @@ export function GraphView({
         return;
       }
       setSearchInvalid(true);
-      setSearchStatus(`节点「${raw.length > 22 ? `${raw.slice(0, 21)}…` : raw}」当前不可显示`);
+      setSearchStatus(
+        t("节点「{query}」当前不可显示", {
+          query: raw.length > 22 ? `${raw.slice(0, 21)}…` : raw,
+        }),
+      );
       return;
     }
     selectNode(match.id, { preserveFocus: true, focusLayer: false });
@@ -778,7 +788,9 @@ export function GraphView({
     const index = currentView.indexById.get(start);
     if (index !== undefined) {
       const node = currentView.nodes[index];
-      setAnnouncement(`已聚焦：${graphNodeDisplayName(node.title, node.archived)}`);
+      setAnnouncement(
+        t("已聚焦：{name}", { name: graphNodeDisplayName(node.title, node.archived) }),
+      );
     }
   };
 
@@ -805,14 +817,16 @@ export function GraphView({
       if (!focused) return;
       if (event.key === " " && selectedRef.current === focused) {
         clearSelection();
-        setAnnouncement("已取消选中");
+        setAnnouncement(t("已取消选中"));
         return;
       }
       selectNode(focused, { focusLayer: false });
       const index = currentView.indexById.get(focused);
       if (index !== undefined) {
         const node = currentView.nodes[index];
-        setAnnouncement(`已选中：${graphNodeDisplayName(node.title, node.archived)}`);
+        setAnnouncement(
+          t("已选中：{name}", { name: graphNodeDisplayName(node.title, node.archived) }),
+        );
       }
       return;
     }
@@ -836,7 +850,10 @@ export function GraphView({
     if (index !== undefined) {
       const node = currentView.nodes[index];
       setAnnouncement(
-        `已聚焦：${graphNodeDisplayName(node.title, node.archived)}，${node.degree} 条链接`,
+        t("已聚焦：{name}，{degree} 条链接", {
+          name: graphNodeDisplayName(node.title, node.archived),
+          degree: node.degree,
+        }),
       );
     }
   };
@@ -858,30 +875,41 @@ export function GraphView({
   const focusedKeyId = runtimeRef.current?.keyId || "";
   const focusedKeyIndex = focusedKeyId ? view.indexById.get(focusedKeyId) : undefined;
   const focusedKeyNode = focusedKeyIndex !== undefined ? view.nodes[focusedKeyIndex] : null;
-  const starsAriaLabel = `笔记节点：当前显示 ${renderedCount} 个 / 上限 ${maxNodes} 个${visibleArchivedCount > 0 ? `，其中 ${visibleArchivedCount} 个已归档` : ""}${focusedKeyNode?.title ? `。当前焦点：${graphNodeDisplayName(focusedKeyNode.title, focusedKeyNode.archived ?? false)}` : ""}。方向键在当前显示的节点间切换，Enter 或空格查看详情。`;
+  const archivedAria = visibleArchivedCount > 0
+    ? t("，其中 {count} 个已归档", { count: visibleArchivedCount })
+    : "";
+  const focusAria = focusedKeyNode?.title
+    ? t("。当前焦点：{name}", {
+        name: graphNodeDisplayName(focusedKeyNode.title, focusedKeyNode.archived ?? false),
+      })
+    : "";
+  const starsAriaLabel = t(
+    "笔记节点：当前显示 {rendered} 个 / 上限 {max} 个{archived}{focus}。方向键在当前显示的节点间切换，Enter 或空格查看详情。",
+    { rendered: renderedCount, max: maxNodes, archived: archivedAria, focus: focusAria },
+  );
 
   const emptyCopy =
     view.nodes.length > 0
       ? null
       : dataset.nodes.length === 0
         ? {
-            title: "图谱还是空的",
-            copy: "新建一篇笔记，或在左侧打开已有笔记，链接关系会出现在这里。",
+            title: t("图谱还是空的"),
+            copy: t("新建一篇笔记，或在左侧打开已有笔记，链接关系会出现在这里。"),
           }
         : !showIsolated && view.hiddenIsolated > 0
           ? {
-              title: "当前筛选下没有可显示的节点",
-              copy: "在右上角的更多菜单里打开「显示孤立笔记」。",
+              title: t("当前筛选下没有可显示的节点"),
+              copy: t("在右上角的更多菜单里打开「显示孤立笔记」。"),
             }
           : {
-              title: "没有可显示的笔记",
-              copy: "在右上角的更多菜单里调整筛选条件。",
+              title: t("没有可显示的笔记"),
+              copy: t("在右上角的更多菜单里调整筛选条件。"),
             };
 
   return (
-    <main className="paper graph-page" id="paper" aria-label="图谱">
+    <main className="paper graph-page" id="paper" aria-label={t("图谱")}>
       <section className="app-page graph-page" id="graphPage" aria-labelledby="graphPageTitle">
-        <div className="graph-canvas" id="graphCanvas" role="group" aria-label="三维图谱" ref={wrapperRef}>
+        <div className="graph-canvas" id="graphCanvas" role="group" aria-label={t("三维图谱")} ref={wrapperRef}>
           <canvas className="graph-render" id="graphRender" aria-hidden="true" ref={canvasRef} />
           <div
             className="graph-stars is-canvas-nodes"
@@ -897,11 +925,16 @@ export function GraphView({
           />
           <header className="graph-topbar">
             <div className="graph-heading">
-              <h1 className="graph-title" id="graphPageTitle">图谱</h1>
+              <h1 className="graph-title" id="graphPageTitle">{t("图谱")}</h1>
               <p className="graph-stats" id="graphSummary">
-                {view.totalNodes} 个节点 · {view.edgeCount} 条链接 · 当前显示 {renderedCount} / 上限 {maxNodes}
-                {view.brokenCount > 0 ? ` · ${view.brokenCount} 条未解析引用` : ""}
-                {!showBroken && dataset.brokenCount > 0 ? `（已隐藏 ${dataset.brokenCount} 条）` : ""}
+                {t("{nodes} 个节点 · {edges} 条链接 · 当前显示 {rendered} / 上限 {max}", {
+                  nodes: view.totalNodes,
+                  edges: view.edgeCount,
+                  rendered: renderedCount,
+                  max: maxNodes,
+                })}
+                {view.brokenCount > 0 ? t(" · {count} 条未解析引用", { count: view.brokenCount }) : ""}
+                {!showBroken && dataset.brokenCount > 0 ? t("（已隐藏 {count} 条）", { count: dataset.brokenCount }) : ""}
                 {visibleArchivedCount > 0 ? (
                   <span className="graph-archived-count"> · {graphArchivedSummary(visibleArchivedCount)}</span>
                 ) : null}
@@ -921,10 +954,10 @@ export function GraphView({
                   className="graph-search-toggle"
                   id="graphSearchToggle"
                   type="button"
-                  aria-label="搜索节点"
+                  aria-label={t("搜索节点")}
                   aria-expanded={searchOpen}
                   aria-controls="graphSearchInput"
-                  title="搜索节点"
+                  title={t("搜索节点")}
                   ref={searchToggleRef}
                   onClick={handleSearchToggle}
                 >
@@ -935,8 +968,8 @@ export function GraphView({
                   id="graphSearchInput"
                   type="text"
                   name="graph-search"
-                  placeholder="搜索后回车，如 笔记标题"
-                  aria-label="搜索图谱节点"
+                  placeholder={t("搜索后回车，如 笔记标题")}
+                  aria-label={t("搜索图谱节点")}
                   autoComplete="off"
                   spellCheck={false}
                   tabIndex={searchOpen ? 0 : -1}
@@ -955,11 +988,11 @@ export function GraphView({
                 className={`graph-options-btn${menuOpen ? " is-active" : ""}`}
                 id="graphOptionsBtn"
                 type="button"
-                aria-label="图谱视图选项"
+                aria-label={t("图谱视图选项")}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 aria-controls="graphOptionsMenu"
-                title="视图选项"
+                title={t("视图选项")}
                 ref={optionsButtonRef}
                 onClick={handleOptionsToggle}
               >
@@ -969,7 +1002,7 @@ export function GraphView({
           </header>
 
           <p className="graph-hint" id="graphHint" hidden={Boolean(selectedNode) || view.nodes.length === 0}>
-            拖动旋转 · Ctrl/⌘ 拖动平移 · 滚轮缩放 · 点击节点查看
+            {t("拖动旋转 · Ctrl/⌘ 拖动平移 · 滚轮缩放 · 点击节点查看")}
           </p>
 
           {emptyCopy ? (
@@ -983,16 +1016,16 @@ export function GraphView({
           ) : null}
 
           {selectedNode ? (
-            <aside className="graph-inspector" id="graphDetail" data-size="small" aria-label="节点详情" aria-live="polite">
+            <aside className="graph-inspector" id="graphDetail" data-size="small" aria-label={t("节点详情")} aria-live="polite">
               <div className="graph-inspector-top">
                 <span className="graph-inspector-kind">
-                  {KIND_LABEL[selectedNode.kind]} · {roleLabel(selectedNode)}
+                  {t(KIND_LABEL[selectedNode.kind])} · {t(roleLabel(selectedNode))}
                 </span>
                 <button
                   className="graph-inspector-close"
                   type="button"
-                  aria-label="关闭节点详情"
-                  title="关闭 (Esc)"
+                  aria-label={t("关闭节点详情")}
+                  title={t("关闭 (Esc)")}
                   onClick={() => clearSelection({ keepKey: true, focusLayer: true })}
                 >
                   <Icon name="ic-tabler-x-outline" />
@@ -1002,15 +1035,17 @@ export function GraphView({
               <div className="graph-inspector-meta">
                 {selectedNode.tags.length ? (
                   selectedNode.tags.map((tag) => (
-                    <span className="graph-inspector-tag" key={tag}>{tag}</span>
+                    <span className="graph-inspector-tag" key={tag}>
+                      {tag === "未分组" || tag === "未解析引用" ? t(tag) : tag}
+                    </span>
                   ))
                 ) : (
-                  <span className="graph-inspector-tag">未分组</span>
+                  <span className="graph-inspector-tag">{t("未分组")}</span>
                 )}
-                <span>{selectedLinks.length ? `${selectedLinks.length} 条链接` : "暂无链接"}</span>
+                <span>{selectedLinks.length ? t("{count} 条链接", { count: selectedLinks.length }) : t("暂无链接")}</span>
               </div>
               {selectedLinks.length ? (
-                <div className="graph-inspector-links" role="group" aria-label="相邻笔记">
+                <div className="graph-inspector-links" role="group" aria-label={t("相邻笔记")}>
                   {neighborNodes.map((node) => (
                     <button
                       className="graph-neighbor"
@@ -1023,19 +1058,19 @@ export function GraphView({
                     </button>
                   ))}
                   {hiddenNeighborCount > 0 ? (
-                    <span className="graph-inspector-more">另有 {hiddenNeighborCount} 个相邻节点</span>
+                    <span className="graph-inspector-more">{t("另有 {count} 个相邻节点", { count: hiddenNeighborCount })}</span>
                   ) : null}
                 </div>
               ) : (
-                <p className="graph-inspector-empty">还没有与其它笔记建立链接。</p>
+                <p className="graph-inspector-empty">{t("还没有与其它笔记建立链接。")}</p>
               )}
               {selectedNode.broken ? (
                 <p className="graph-inspector-empty">
-                  这条引用没有对应的本地笔记。请检查标题是否正确，或补写同名笔记后重新打开图谱。
+                  {t("这条引用没有对应的本地笔记。请检查标题是否正确，或补写同名笔记后重新打开图谱。")}
                 </p>
               ) : selectedNode.archived ? (
                 <p className="graph-inspector-empty">
-                  已归档笔记只能取消归档或删除，请在工作区的归档管理弹窗中操作。
+                  {t("已归档笔记只能取消归档或删除，请在工作区的归档管理弹窗中操作。")}
                 </p>
               ) : (
                 <div className="graph-inspector-actions">
@@ -1044,7 +1079,7 @@ export function GraphView({
                     type="button"
                     onClick={() => onOpenNote(selectedNode.noteId ?? selectedNode.id)}
                   >
-                    <span>打开笔记</span>
+                    <span>{t("打开笔记")}</span>
                     <Icon name="ic-tabler-chevron-right-outline" />
                   </button>
                 </div>
@@ -1056,11 +1091,11 @@ export function GraphView({
             className="popover graph-options-menu"
             id="graphOptionsMenu"
             role="menu"
-            aria-label="图谱选项"
+            aria-label={t("图谱选项")}
             hidden={!menuOpen}
             ref={optionsMenuRef}
           >
-            <p className="graph-menu-caption">显示</p>
+            <p className="graph-menu-caption">{t("显示")}</p>
             <button
               className={`graph-menu-toggle${showIsolated ? " is-on" : ""}`}
               type="button"
@@ -1073,7 +1108,7 @@ export function GraphView({
                 updatePreferences({ showIsolated: next });
               }}
             >
-              <span className="graph-menu-option-text">显示孤立笔记</span>
+              <span className="graph-menu-option-text">{t("显示孤立笔记")}</span>
               <span className="graph-menu-switch" aria-hidden="true"><span /></span>
             </button>
             <button
@@ -1088,19 +1123,19 @@ export function GraphView({
                 updatePreferences({ showBroken: next });
               }}
             >
-              <span className="graph-menu-option-text">显示断链/未解析引用</span>
+              <span className="graph-menu-option-text">{t("显示断链/未解析引用")}</span>
               <span className="graph-menu-switch" aria-hidden="true"><span /></span>
             </button>
           </div>
 
-          <div className="graph-zoom" data-size="small" role="group" aria-label="图谱视图控制">
+          <div className="graph-zoom" data-size="small" role="group" aria-label={t("图谱视图控制")}>
             <button
               className={`graph-zoom-btn graph-fullscreen-btn${fullscreen ? " is-active" : ""}`}
               id="graphFullscreenBtn"
               type="button"
-              aria-label={fullscreen ? "退出全屏图谱" : "全屏图谱"}
+              aria-label={fullscreen ? t("退出全屏图谱") : t("全屏图谱")}
               aria-pressed={fullscreen}
-              title={fullscreen ? "退出全屏 (Esc)" : "全屏图谱 (Esc)"}
+              title={fullscreen ? t("退出全屏 (Esc)") : t("全屏图谱 (Esc)")}
               onClick={handleFullscreenToggle}
             >
               <Icon name="ic-tabler-arrows-maximize-outline" className="icon graph-fullscreen-enter" />
@@ -1110,8 +1145,8 @@ export function GraphView({
               className="graph-zoom-btn"
               id="graphZoomOut"
               type="button"
-              aria-label="缩小图谱"
-              title="缩小"
+              aria-label={t("缩小图谱")}
+              title={t("缩小")}
               disabled={zoom <= GRAPH_ZOOM_MIN + 0.001}
               onClick={() => zoomTo(zoom / GRAPH_ZOOM_STEP)}
             >
@@ -1121,8 +1156,8 @@ export function GraphView({
               className="graph-zoom-btn"
               id="graphZoomIn"
               type="button"
-              aria-label="放大图谱"
-              title="放大"
+              aria-label={t("放大图谱")}
+              title={t("放大")}
               disabled={zoom >= GRAPH_ZOOM_MAX - 0.001}
               onClick={() => zoomTo(zoom * GRAPH_ZOOM_STEP)}
             >
@@ -1131,11 +1166,11 @@ export function GraphView({
           </div>
 
           <p className="graph-sr-only" id="graphKeyboardHelp">
-            图谱以单个可聚焦图层提供键盘操作：方向键在节点间切换，Home 和 End 跳到首尾，Enter 或空格打开节点详情，再次按空格或 Escape 取消选中；Ctrl 或 Command 加方向拖动可平移视图；全屏时按 Escape 退出全屏。
+            {t("图谱以单个可聚焦图层提供键盘操作：方向键在节点间切换，Home 和 End 跳到首尾，Enter 或空格打开节点详情，再次按空格或 Escape 取消选中；Ctrl 或 Command 加方向拖动可平移视图；全屏时按 Escape 退出全屏。")}
           </p>
           <p className="graph-sr-only" role="status" aria-live="polite">
             {announcement}
-            {renderedCount ? ` 当前显示 ${renderedCount} 个节点。` : ""}
+            {renderedCount ? ` ${t("当前显示 {count} 个节点。", { count: renderedCount })}` : ""}
           </p>
         </div>
       </section>

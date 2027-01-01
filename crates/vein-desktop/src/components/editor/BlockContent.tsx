@@ -22,6 +22,7 @@ import {
   normalizeCodeLanguage,
 } from "../../editor/markdown";
 import { getRichText } from "../../editor/rich-text";
+import { useI18n } from "../../i18n";
 
 type RichListMarker = { depth: number; label: string; width: number };
 
@@ -63,6 +64,7 @@ interface BlockContentProps {
 
 /** Renders one model block as its design-system DOM. Kept uncontrolled per field. */
 export function BlockContent({ block, editable, epoch, orderedStart, listMarkers, handlers }: BlockContentProps) {
+  const { t } = useI18n();
   switch (block.type) {
     case "lead":
     case "p":
@@ -83,7 +85,7 @@ export function BlockContent({ block, editable, epoch, orderedStart, listMarkers
           }
           initialHtml={block.html || "<br>"}
           editable={editable}
-          placeholder={block.type === "quote" ? undefined : EMPTY_BLOCK_PLACEHOLDER}
+          placeholder={block.type === "quote" ? undefined : t(EMPTY_BLOCK_PLACEHOLDER)}
           sanitize={sanitizeInlineHtml}
           blockId={block.id}
           onFocus={() => handlers.onActivateBlock(block.id)}
@@ -122,7 +124,7 @@ export function BlockContent({ block, editable, epoch, orderedStart, listMarkers
             initialHtml={escapeHtml(block.text)}
             editable={editable}
             blockId={block.id}
-            ariaLabel={`H${block.level} 标题`}
+            ariaLabel={t("H{level} 标题", { level: block.level })}
             onFocus={() => handlers.onActivateBlock(block.id)}
             onInput={(_, text) => handlers.onInlineInput(block.id, text, text)}
             onKeyDown={(event) => handlers.onInlineKeyDown(event, block.id)}
@@ -188,7 +190,10 @@ export function BlockContent({ block, editable, epoch, orderedStart, listMarkers
                 type="button"
                 role="checkbox"
                 aria-checked={item.done}
-                aria-label={`${item.done ? "标记为未完成" : "标记为已完成"}：${emptyFallback(htmlToPlain(item.html))}`}
+                aria-label={t("{action}：{title}", {
+                  action: item.done ? t("标记为未完成") : t("标记为已完成"),
+                  title: emptyFallback(htmlToPlain(item.html), t("待办事项")),
+                })}
                 disabled={!editable}
                 onClick={() => handlers.onToggleTask(block.id, item.id)}
               >
@@ -233,8 +238,8 @@ export function BlockContent({ block, editable, epoch, orderedStart, listMarkers
               className="block-code-icon-btn block-code-collapse"
               type="button"
               aria-expanded={!collapsed}
-              aria-label={collapsed ? "展开代码块" : "折叠代码块"}
-              title={collapsed ? "展开代码块" : "折叠代码块"}
+              aria-label={collapsed ? t("展开代码块") : t("折叠代码块")}
+              title={collapsed ? t("展开代码块") : t("折叠代码块")}
               onClick={() => handlers.onCodeCollapse(block.id)}
             >
               <Icon name="ic-tabler-chevron-down-outline" />
@@ -246,8 +251,8 @@ export function BlockContent({ block, editable, epoch, orderedStart, listMarkers
               maxLength={80}
               autoComplete="off"
               spellCheck={false}
-              placeholder="请输入代码块名称"
-              aria-label="代码块名称"
+              placeholder={t("请输入代码块名称")}
+              aria-label={t("代码块名称")}
               value={block.title ?? ""}
               readOnly={!editable}
               tabIndex={editable ? 0 : -1}
@@ -260,8 +265,8 @@ export function BlockContent({ block, editable, epoch, orderedStart, listMarkers
               aria-haspopup="menu"
               aria-expanded={false}
               aria-controls="codeOptionsMenu"
-              aria-label={`代码语言：${codeLanguageLabel(language)}`}
-              title="切换代码语言"
+              aria-label={t("代码语言：{language}", { language: codeLanguageLabel(language) })}
+              title={t("切换代码语言")}
               data-code-lang={block.id}
               onClick={(event) => handlers.onCodeLanguage(block.id, event.currentTarget)}
             >
@@ -272,8 +277,8 @@ export function BlockContent({ block, editable, epoch, orderedStart, listMarkers
             <button
               className="block-code-icon-btn"
               type="button"
-              aria-label="复制代码"
-              title="复制代码"
+              aria-label={t("复制代码")}
+              title={t("复制代码")}
               data-code-copy={block.id}
               onClick={() => handlers.onCodeCopy(block.id)}
             >
@@ -285,8 +290,8 @@ export function BlockContent({ block, editable, epoch, orderedStart, listMarkers
               aria-haspopup="menu"
               aria-expanded={false}
               aria-controls="codeOptionsMenu"
-              aria-label="更多代码块选项"
-              title="更多代码块选项"
+              aria-label={t("更多代码块选项")}
+              title={t("更多代码块选项")}
               data-code-more={block.id}
               onClick={(event) => handlers.onCodeMore(block.id, event.currentTarget)}
             >
@@ -315,7 +320,7 @@ export function BlockContent({ block, editable, epoch, orderedStart, listMarkers
                 editable={editable}
                 blockId={block.id}
                 spellCheck={false}
-                ariaLabel="代码内容"
+                ariaLabel={t("代码内容")}
                 extraAttributes={{ "data-language": language }}
                 onFocus={() => handlers.onActivateBlock(block.id)}
                 onInput={(_, text) => handlers.onCodeInput(block.id, text)}
@@ -350,7 +355,7 @@ export function BlockContent({ block, editable, epoch, orderedStart, listMarkers
             className="table-tools"
             data-size="small"
             role="toolbar"
-            aria-label="表格工具"
+            aria-label={t("表格工具")}
             onMouseDown={(event) => event.preventDefault()}
           >
             <button
@@ -358,19 +363,19 @@ export function BlockContent({ block, editable, epoch, orderedStart, listMarkers
               type="button"
               data-table-tool="fit"
               aria-pressed={fit}
-              aria-label="自适应宽度"
-              title="按内容自适应表格宽度"
+              aria-label={t("自适应宽度")}
+              title={t("按内容自适应表格宽度")}
               onClick={() => handlers.onTableFit(block.id)}
             >
               <Icon name="ic-tabler-adjustments-horizontal-outline" />
-              <span>自适应宽度</span>
+              <span>{t("自适应宽度")}</span>
             </button>
             <button
               className="table-tool-btn"
               type="button"
               data-table-tool="row-below"
-              aria-label="在下方插入行"
-              title="在下方插入行"
+              aria-label={t("在下方插入行")}
+              title={t("在下方插入行")}
               onClick={() => handlers.onTableQuickInsert(block.id, "row-below")}
             >
               <Icon name="ic-tabler-row-insert-bottom-outline" />
@@ -379,8 +384,8 @@ export function BlockContent({ block, editable, epoch, orderedStart, listMarkers
               className="table-tool-btn"
               type="button"
               data-table-tool="col-right"
-              aria-label="在右侧插入列"
-              title="在右侧插入列"
+              aria-label={t("在右侧插入列")}
+              title={t("在右侧插入列")}
               onClick={() => handlers.onTableQuickInsert(block.id, "col-right")}
             >
               <Icon name="ic-tabler-column-insert-right-outline" />
@@ -393,15 +398,15 @@ export function BlockContent({ block, editable, epoch, orderedStart, listMarkers
               aria-haspopup="menu"
               aria-expanded={false}
               aria-controls="tableOptionsMenu"
-              aria-label="表格设置"
-              title="表格设置"
+              aria-label={t("表格设置")}
+              title={t("表格设置")}
               onClick={(event) => handlers.onTableMore(block.id, event.currentTarget)}
             >
               <Icon name="ic-tabler-dots-outline" />
             </button>
           </div>
           <div className={`table-scroll${fit ? " is-fit" : ""}`} data-id={block.id}>
-            <table className={tableClasses} aria-label="可编辑表格">
+            <table className={tableClasses} aria-label={t("可编辑表格")}>
               <thead>
                 <tr>
                   {rows[0].map((cell, col) => {
@@ -415,7 +420,9 @@ export function BlockContent({ block, editable, epoch, orderedStart, listMarkers
                         row={0}
                         col={col}
                         spellCheck={false}
-                        ariaLabel={Tag === "th" ? `表头第 ${col + 1} 列` : `第 1 行第 ${col + 1} 列`}
+                        ariaLabel={Tag === "th"
+                          ? t("表头第 {col} 列", { col: col + 1 })
+                          : t("第 {row} 行第 {col} 列", { row: 1, col: col + 1 })}
                         onFocus={() => {
                           handlers.onActivateBlock(block.id);
                           handlers.onCellFocus(block.id, 0, col);
@@ -441,7 +448,9 @@ export function BlockContent({ block, editable, epoch, orderedStart, listMarkers
                       row={offset + 1}
                       col={col}
                       spellCheck={false}
-                      ariaLabel={Tag === "th" ? `标题列第 ${offset + 2} 行` : `第 ${offset + 2} 行第 ${col + 1} 列`}
+                      ariaLabel={Tag === "th"
+                        ? t("标题列第 {row} 行", { row: offset + 2 })
+                        : t("第 {row} 行第 {col} 列", { row: offset + 2, col: col + 1 })}
                       onFocus={() => {
                         handlers.onActivateBlock(block.id);
                         handlers.onCellFocus(block.id, offset + 1, col);
@@ -466,8 +475,8 @@ export function BlockContent({ block, editable, epoch, orderedStart, listMarkers
   }
 }
 
-function emptyFallback(value: string): string {
-  return value.trim() || "待办事项";
+function emptyFallback(value: string, fallback: string): string {
+  return value.trim() || fallback;
 }
 
 function htmlToPlain(html: string): string {

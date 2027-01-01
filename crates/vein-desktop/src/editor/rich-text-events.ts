@@ -167,6 +167,134 @@ import { subscribeLocale, t } from "../i18n/core.ts";
     RT.core.state.editorSelection = { editable, range: range.cloneRange() };
   }
 
+  const INLINE_CAPSULE_SELECTOR = "a.wikilink, code.inline-code, .vein-secret-field";
+
+  /**
+   * Return the inline capsule that ends immediately before `text` starts
+   * ordinary content, optionally inside formatting wrappers. Chromium treats
+   * that text offset 0 as the capsule's own tail, so callers use this lookup
+   * to keep an explicit caret position outside the capsule.
+   */
+  function inlineCapsuleBeforeText(text, editable) {
+    let node = text;
+    while (node && node !== editable) {
+      let previous = node.previousSibling;
+      while (
+        previous &&
+        previous.nodeType === Node.TEXT_NODE &&
+        !(previous.nodeValue || "").replace(ZERO_WIDTH_RE, "")
+      ) {
+        previous = previous.previousSibling;
+      }
+      if (previous) {
+        return previous.nodeType === Node.ELEMENT_NODE &&
+          previous.matches(INLINE_CAPSULE_SELECTOR) &&
+          editable.contains(previous)
+          ? previous
+          : null;
+      }
+      node = node.parentNode;
+      if (!node || node === editable) return null;
+    }
+    return null;
+  }
+
+  let pendingInlineBoundaryDelete = null;
+
+  /**
+   * Deleting the only separator right after a capsule moves Chromium's caret
+   * into the capsule tail, where the next keystroke edits its label. Remember
+   * that this deletion started at the capsule's following-text boundary so the
+   * input handler can restore the outside caret once native editing settles.
+   */
+  function armInlineBoundaryDelete(event) {
+    if (event.defaultPrevented || RT.core?.state.mode !== "edit") return;
+    const inputType = event.inputType || "";
+    if (!inputType.startsWith("delete")) return;
+    const editable = event.target instanceof Element ? event.target.closest('[contenteditable="true"]') : null;
+    if (!editable || !RT.core.dom.blocks.contains(editable)) return;
+    const selection = window.getSelection();
+    if (!selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (
+      !editable.contains(range.startContainer) ||
+      !editable.contains(range.endContainer) ||
+      range.startContainer.nodeType !== Node.TEXT_NODE
+    ) {
+      return;
+    }
+    const text = range.startContainer;
+    const capsule = inlineCapsuleBeforeText(text, editable);
+    if (!capsule) return;
+    const deletesFromBoundary = range.collapsed
+      ? (inputType === "deleteContentBackward" && range.startOffset === 1) ||
+        (inputType === "deleteContentForward" && range.startOffset === 0)
+      : range.startOffset <= 1;
+    if (!deletesFromBoundary) return;
+    pendingInlineBoundaryDelete = { capsule, text, editable };
+    window.setTimeout(() => {
+      if (pendingInlineBoundaryDelete?.text === text) pendingInlineBoundaryDelete = null;
+    }, 0);
+  }
+
+  function settleInlineBoundaryDelete() {
+    const pending = pendingInlineBoundaryDelete;
+    pendingInlineBoundaryDelete = null;
+    if (!pending || !pending.text.isConnected || !pending.capsule.isConnected) return false;
+    const selection = window.getSelection();
+    if (!selection?.rangeCount) return false;
+    const range = selection.getRangeAt(0);
+    if (!range.collapsed || !pending.capsule.contains(range.startContainer)) return false;
+    try {
+      const tail = document.createRange();
+      tail.setStart(range.startContainer, range.startOffset);
+      tail.setEnd(pending.capsule, pending.capsule.childNodes.length);
+      if (tail.toString().replace(ZERO_WIDTH_RE, "")) return false;
+    } catch (_error) {
+      return false;
+    }
+    const caret = document.createRange();
+    caret.setStart(pending.text, 0);
+    caret.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(caret);
+    RT.core.state.editorSelection = { editable: pending.editable, range: caret.cloneRange() };
+    return true;
+  }
+
+  /**
+   * At the first glyph after a capsule, Chromium skips the following text's
+   * offset 0 when ArrowLeft moves left and lands inside the capsule tail.
+   * Stop at the outside text start instead; a second ArrowLeft can still enter
+   * the capsule intentionally.
+   */
+  function stopArrowLeftBeforeText(event, editable) {
+    if (
+      event.key !== "ArrowLeft" ||
+      event.shiftKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    ) {
+      return false;
+    }
+    const selection = window.getSelection();
+    if (!selection?.rangeCount) return false;
+    const range = selection.getRangeAt(0);
+    if (!range.collapsed || range.startContainer.nodeType !== Node.TEXT_NODE) return false;
+    const text = range.startContainer;
+    const value = text.nodeValue || "";
+    const firstCharacter = Array.from(value)[0] || "";
+    if (!firstCharacter || /[\s\u200b\ufeff\u2060]/.test(firstCharacter)) return false;
+    if (range.startOffset !== firstCharacter.length) return false;
+    if (!inlineCapsuleBeforeText(text, editable)) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    putCaret(text, 0);
+    scheduleAfterChange(0);
+    return true;
+  }
+
   function classifyTextBackward(textNode, limit, editable) {
     const value = textNode.nodeValue || "";
     const prefix = value.slice(0, Math.max(0, Math.min(limit, value.length)));
@@ -1110,6 +1238,7 @@ import { subscribeLocale, t } from "../i18n/core.ts";
       if (RT.core.state.mode !== "edit") return;
       const editable = event.target instanceof Element ? event.target.closest('[contenteditable="true"]') : null;
       if (!editable || !core.dom.blocks.contains(editable)) return;
+      settleInlineBoundaryDelete();
       const changed = cleanActiveInlineCode(editable);
       const removed = event.isComposing ? false : cleanupEmptyInlineEntities(editable);
       if (changed || removed) core.updateEditorToolbar();
@@ -1118,6 +1247,7 @@ import { subscribeLocale, t } from "../i18n/core.ts";
     });
 
     core.dom.blocks.addEventListener("beforeinput", insertAtInlineEntityStart, true);
+    core.dom.blocks.addEventListener("beforeinput", armInlineBoundaryDelete);
     core.dom.blocks.addEventListener("pointerup", normalizeInlineEntityTailSelection, true);
 
     core.dom.blocks.addEventListener(
@@ -1170,6 +1300,7 @@ import { subscribeLocale, t } from "../i18n/core.ts";
             return;
           }
         }
+        if (stopArrowLeftBeforeText(event, editable)) return;
         if (event.key === "Backspace") {
           const liveSelection = window.getSelection();
           const liveRange = liveSelection?.rangeCount ? liveSelection.getRangeAt(0) : null;

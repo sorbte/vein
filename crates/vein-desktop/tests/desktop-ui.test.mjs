@@ -8551,3 +8551,177 @@ test("an invalid persisted interface language is repaired to Chinese and later s
     await evaluate(`(() => { try { localStorage.removeItem("vein.desktop.language"); if (window.__originalInvoke) window.__TAURI_INTERNALS__.invoke = window.__originalInvoke; } catch {} })()`);
   }
 });
+
+test("deleting the space after a capsule keeps click, arrows and typing outside before the following text", async () => {
+  const setupInline = async (html) => {
+    await evaluate(`(() => {
+      const editor = document.querySelector("#blocks .doc-lede");
+      editor.innerHTML = ${JSON.stringify(html)};
+      editor.focus();
+      editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+    })()`);
+    await sleep(280);
+  };
+  const readInline = () =>
+    evaluate(`(() => {
+      const editor = document.querySelector("#blocks .doc-lede");
+      const entity = editor?.querySelector("a.wikilink, code.inline-code, .vein-secret-field");
+      const label = entity?.matches(".vein-secret-field") ? entity.querySelector(".vein-secret-label") : entity;
+      const selection = window.getSelection();
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      const host = range?.startContainer?.nodeType === Node.TEXT_NODE ? range.startContainer.parentElement : range?.startContainer;
+      return {
+        text: editor?.textContent || "",
+        nodeValue: range?.startContainer?.nodeType === Node.TEXT_NODE ? range.startContainer.nodeValue : null,
+        offset: range?.startOffset ?? null,
+        collapsed: range?.isCollapsed ?? null,
+        inEntity: Boolean(host?.closest?.("a.wikilink, code.inline-code, .vein-secret-field")),
+        labelText: label?.textContent || "",
+        linkEditing: entity?.getAttribute?.("data-rt-editing") || null,
+        codeTyping: entity?.dataset?.rtTyping || null,
+        nextIsText: entity?.nextSibling?.nodeType === Node.TEXT_NODE,
+      };
+    })()`);
+  const placeInFollowingText = async (offset) => {
+    await evaluate(`(() => {
+      const editor = document.querySelector("#blocks .doc-lede");
+      const entity = editor.querySelector("a.wikilink, code.inline-code, .vein-secret-field");
+      const text = entity?.nextSibling;
+      if (!text || text.nodeType !== Node.TEXT_NODE) throw new Error("missing following text node");
+      const range = document.createRange();
+      range.setStart(text, ${offset});
+      range.collapse(true);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    })()`);
+    await sleep(120);
+  };
+
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  await setupInline(
+    '前文 <a class="wikilink" href="#" contenteditable="false" data-link="索引只是缓存">索引只是缓存</a> 会成为这张网里的另一条线索。',
+  );
+  await placeInFollowingText(1);
+  await pressNativeKey("Backspace", "Backspace", 8);
+  await sleep(160);
+  let state = await readInline();
+  assert.equal(state.inEntity, false, `deleting the separator must leave the caret outside the link: ${JSON.stringify(state)}`);
+  assert.equal(state.offset, 0, `deleting the separator must leave the caret at following-text offset 0: ${JSON.stringify(state)}`);
+  assert.equal(state.nodeValue, "会成为这张网里的另一条线索。", JSON.stringify(state));
+  assert.equal(state.labelText, "索引只是缓存", "deleting the separator must not edit the link label");
+  assert.equal(state.text, "前文 索引只是缓存会成为这张网里的另一条线索。", JSON.stringify(state));
+
+  // Clicking the left half of the first following glyph after the deletion
+  // keeps the caret outside, then typing stays before that glyph.
+  const firstGlyph = await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .doc-lede");
+    const text = editor.querySelector("a.wikilink").nextSibling;
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 1);
+    const box = range.getBoundingClientRect();
+    return { left: box.left, top: box.top, width: box.width, height: box.height };
+  })()`);
+  await movePointer(firstGlyph.left + firstGlyph.width * 0.25, firstGlyph.top + firstGlyph.height / 2, 2);
+  await clickPoint(firstGlyph.left + firstGlyph.width * 0.25, firstGlyph.top + firstGlyph.height / 2);
+  await sleep(160);
+  state = await readInline();
+  assert.equal(state.inEntity, false, `clicking the first following glyph must stay outside: ${JSON.stringify(state)}`);
+  assert.equal(state.offset, 0, `clicking the left half of the first glyph must land before it: ${JSON.stringify(state)}`);
+  assert.equal(state.labelText, "索引只是缓存", "clicking after the capsule must not edit the link label");
+  await send("Input.insertText", { text: "甲" });
+  await sleep(180);
+  state = await readInline();
+  assert.equal(state.inEntity, false, "typing after the click must stay outside the link");
+  assert.equal(state.labelText, "索引只是缓存", "typing after the click must not edit the link label");
+  assert.equal(state.nodeValue, "甲会成为这张网里的另一条线索。", JSON.stringify(state));
+
+  // ArrowLeft from after the first glyph stops at the outside text start;
+  // a second ArrowLeft still enters the capsule tail intentionally.
+  await setupInline(
+    '前文 <a class="wikilink" href="#" contenteditable="false" data-link="索引只是缓存">索引只是缓存</a> 会成为这张网里的另一条线索。',
+  );
+  await placeInFollowingText(1);
+  await pressNativeKey("Backspace", "Backspace", 8);
+  await sleep(160);
+  await placeInFollowingText(1);
+  await pressNativeKey("ArrowLeft", "ArrowLeft", 37);
+  await sleep(120);
+  state = await readInline();
+  assert.equal(state.inEntity, false, `ArrowLeft after the first glyph must stop outside: ${JSON.stringify(state)}`);
+  assert.equal(state.offset, 0, `ArrowLeft after the first glyph must stop at following-text offset 0: ${JSON.stringify(state)}`);
+  assert.equal(state.nodeValue, "会成为这张网里的另一条线索。", JSON.stringify(state));
+  assert.equal(state.labelText, "索引只是缓存", "ArrowLeft must not edit the link label");
+  await pressNativeKey("ArrowLeft", "ArrowLeft", 37);
+  await sleep(120);
+  state = await readInline();
+  assert.equal(state.inEntity, true, "a second ArrowLeft may still enter the capsule tail");
+  assert.equal(state.labelText, "索引只是缓存", "entering the capsule must not edit its label");
+
+  // Inline code uses the same outside boundary and typing path.
+  await setupInline(
+    '前文 <code class="inline-code">索引只是缓存</code> 会成为这张网里的另一条线索。',
+  );
+  await waitFor(`Boolean(document.querySelector("#blocks .doc-lede code.inline-code .rt-caret-anchor"))`, {
+    label: "inline code caret anchor after setup",
+  });
+  await placeInFollowingText(1);
+  await pressNativeKey("Backspace", "Backspace", 8);
+  await sleep(160);
+  state = await readInline();
+  assert.equal(state.inEntity, false, `deleting the separator after inline code must stay outside: ${JSON.stringify(state)}`);
+  assert.equal(state.offset, 0, `inline-code deletion must leave following-text offset 0: ${JSON.stringify(state)}`);
+  assert.equal(state.nodeValue, "会成为这张网里的另一条线索。", JSON.stringify(state));
+  assert.equal(state.labelText, "索引只是缓存", "inline code text must not change");
+  await send("Input.insertText", { text: "乙" });
+  await sleep(180);
+  state = await readInline();
+  assert.equal(state.inEntity, false, "typing after inline-code deletion must stay outside");
+  assert.equal(state.labelText, "索引只是缓存", "typing outside must not enter inline code");
+  assert.equal(state.nodeValue, "乙会成为这张网里的另一条线索。", JSON.stringify(state));
+
+  // Encrypted field capsules share the same boundary rule.
+  const payload = Buffer.from(
+    '{"v":1,"id":"sec_boundary_ui","alg":"chacha20-poly1305","nonce":"bm9uY2U","ciphertext":"Y2lwaGVy"}',
+  ).toString("base64url");
+  await evaluate(`(() => {
+    const editor = document.querySelector("#blocks .doc-lede");
+    editor.textContent = "前文 ";
+    const field = document.createElement("span");
+    field.className = "vein-secret-field";
+    field.dataset.secret = ${JSON.stringify(payload)};
+    const mark = document.createElement("span");
+    mark.className = "vein-secret-mark";
+    mark.setAttribute("aria-hidden", "true");
+    mark.setAttribute("contenteditable", "false");
+    const label = document.createElement("span");
+    label.className = "vein-secret-label";
+    label.textContent = "索引只是缓存";
+    field.append(mark, label);
+    editor.append(field, document.createTextNode(" 会成为这张网里的另一条线索。"));
+    editor.focus();
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await waitFor(`Boolean(document.querySelector("#blocks .doc-lede .vein-secret-field .vein-secret-label"))`, {
+    label: "encrypted field capsule after setup",
+  });
+  await sleep(260);
+  await placeInFollowingText(1);
+  await pressNativeKey("Backspace", "Backspace", 8);
+  await sleep(160);
+  state = await readInline();
+  assert.equal(state.inEntity, false, `deleting the separator after the encrypted field must stay outside: ${JSON.stringify(state)}`);
+  assert.equal(state.offset, 0, `encrypted-field deletion must leave following-text offset 0: ${JSON.stringify(state)}`);
+  assert.equal(state.nodeValue, "会成为这张网里的另一条线索。", JSON.stringify(state));
+  assert.equal(state.labelText, "索引只是缓存", "encrypted field label must not change");
+  await send("Input.insertText", { text: "丙" });
+  await sleep(180);
+  state = await readInline();
+  assert.equal(state.inEntity, false, "typing after encrypted-field deletion must stay outside");
+  assert.equal(state.labelText, "索引只是缓存", "typing outside must not enter the encrypted field");
+  assert.equal(state.nodeValue, "丙会成为这张网里的另一条线索。", JSON.stringify(state));
+  await assertNoRuntimeErrors();
+});

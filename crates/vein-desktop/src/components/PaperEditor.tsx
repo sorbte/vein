@@ -2729,7 +2729,7 @@ export function PaperEditor({
       node,
       range.startOffset,
       editable,
-      `a.wikilink, .${SECRET_FIELD_CLASS}`,
+      `a.wikilink, code.inline-code, .${SECRET_FIELD_CLASS}`,
     );
     if (boundaryInline) return boundaryInline;
     const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;

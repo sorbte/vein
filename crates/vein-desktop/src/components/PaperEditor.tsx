@@ -194,11 +194,8 @@ import {
   UnderlineGlyph,
 } from "./editor/RichTextGlyphs";
 import {
-  RICH_BACKGROUND_COLORS,
   RICH_LINE_HEIGHTS,
   RICH_LIST_CARDS,
-  RICH_TEXT_COLORS,
-  richColorIsLight,
 } from "./editor/richTextData";
 import { useI18n } from "../i18n";
 import "../styles/editor.css";
@@ -540,6 +537,8 @@ interface HistoryState {
   settled: EditorSnapshot;
   groupBefore: EditorSnapshot | null;
   groupTimer: number | null;
+  batchDepth: number;
+  batchBefore: EditorSnapshot | null;
 }
 
 interface SelectionMenuState {
@@ -1237,6 +1236,8 @@ export function PaperEditor({
       focusListItemById: (...args: unknown[]) => rtOpsRef.current.focusListItemById?.(...args),
       rememberEditorSelection: () => rtOpsRef.current.rememberEditorSelection?.(),
       restoreSavedEditorSelection: () => rtOpsRef.current.restoreSavedEditorSelection?.(),
+      beginHistoryBatch: () => rtOpsRef.current.beginHistoryBatch?.(),
+      endHistoryBatch: () => rtOpsRef.current.endHistoryBatch?.(),
       showToast: (message: string) => rtOpsRef.current.showToast?.(message),
     };
   }
@@ -1493,6 +1494,8 @@ export function PaperEditor({
     settled: { title: note.title, blocks: cloneBlocks(note.blocks) },
     groupBefore: null,
     groupTimer: null,
+    batchDepth: 0,
+    batchBefore: null,
   });
 
   useEffect(() => {
@@ -1609,11 +1612,46 @@ export function PaperEditor({
   function recordEdit(): void {
     const history = historyRef.current;
     history.future = [];
+    if (history.batchDepth > 0) {
+      refreshHistory();
+      return;
+    }
     if (!history.groupBefore) history.groupBefore = cloneSnapshot(history.settled);
     if (history.groupTimer !== null) window.clearTimeout(history.groupTimer);
     history.groupTimer = window.setTimeout(() => {
       flushPendingGroup();
     }, 750);
+    refreshHistory();
+  }
+
+  function beginHistoryBatch(): void {
+    const history = historyRef.current;
+    if (history.batchDepth === 0) {
+      flushPendingGroup();
+      history.batchBefore = cloneSnapshot(history.settled);
+    }
+    history.batchDepth += 1;
+  }
+
+  function endHistoryBatch(): void {
+    const history = historyRef.current;
+    if (history.batchDepth <= 0) return;
+    history.batchDepth -= 1;
+    if (history.batchDepth > 0) return;
+    if (history.groupTimer !== null) {
+      window.clearTimeout(history.groupTimer);
+      history.groupTimer = null;
+    }
+    history.groupBefore = null;
+    const before = history.batchBefore;
+    history.batchBefore = null;
+    const current = collectSnapshot();
+    if (before && !sameSnapshot(before, current)) {
+      history.past.push(before);
+      if (history.past.length > 120) history.past.shift();
+      history.future = [];
+    }
+    history.settled = current;
     refreshHistory();
   }
 
@@ -1995,6 +2033,8 @@ export function PaperEditor({
     }
     history.settled = cloneSnapshot(target);
     history.groupBefore = null;
+    history.batchDepth = 0;
+    history.batchBefore = null;
     if (history.groupTimer !== null) {
       window.clearTimeout(history.groupTimer);
       history.groupTimer = null;
@@ -2006,6 +2046,7 @@ export function PaperEditor({
     setActiveBlockId((previous) =>
       target.blocks.some((block) => block.id === previous) ? previous : (target.blocks[0]?.id ?? null),
     );
+    rich.resetPending?.();
     onApplySnapshot(cloneSnapshot(target));
     setEpoch((value) => value + 1);
     refreshHistory();
@@ -2271,6 +2312,8 @@ export function PaperEditor({
         rtFocusRequest(blockId, itemId, position),
       rememberEditorSelection: rtRememberSelection,
       restoreSavedEditorSelection: rtRestoreSelection,
+      beginHistoryBatch,
+      endHistoryBatch,
       showToast: (message: string) => onToast?.(message),
       activeNoteId: () => noteRef.current.id,
     };
@@ -2311,8 +2354,12 @@ export function PaperEditor({
     const node = richMenuRef.current;
     const anchor = richMenu.anchor;
     if (!node || !anchor?.isConnected) {
+      rich.colorPicker?.close?.();
       setRichMenu(null);
       return;
+    }
+    if (richMenu.kind === "textColor" || richMenu.kind === "bgColor") {
+      rich.colorPicker?.renderPanel?.(node);
     }
     const rect = anchor.getBoundingClientRect();
     const width = node.offsetWidth || 240;
@@ -6960,11 +7007,6 @@ export function PaperEditor({
     if (focus) commitBlocks(base, next, focus);
   }
 
-  const richColorCss = (value: string | null): string => {
-    if (!value) return "";
-    return String(rich.colorToCss?.(value) ?? value).toLowerCase();
-  };
-
   function closeRichMenu(): void {
     rich.colorPicker?.close?.();
     setRichMenu(null);
@@ -6997,12 +7039,6 @@ export function PaperEditor({
     rtRestoreRichSelection();
     if (kind === "inline-code") rich.toggleInlineCode?.();
     else rich.toggleInlineFormat?.(kind);
-  }
-
-  function runRichColor(prop: "color" | "background", value: string | null): void {
-    finishRichMenu();
-    rtRestoreRichSelection();
-    rich.applyColor?.(prop, value);
   }
 
   function runRichListStyle(style: RichListStyle): void {
@@ -7085,63 +7121,8 @@ export function PaperEditor({
       const prop = kind === "textColor" ? "color" : "background";
       id = prop === "color" ? "rtTextColorPop" : "rtBgColorPop";
       label = prop === "color" ? t("字体颜色") : t("背景颜色");
-      widthClass = "rt-popover--color";
-      const colors = prop === "color" ? RICH_TEXT_COLORS : RICH_BACKGROUND_COLORS;
-      const current = prop === "color" ? richTools.color : richTools.background;
-      const currentValue = richColorCss(current);
-      const light = richColorIsLight;
-      content = (
-        <>
-          <button
-            className="menu-item rt-menu-item rt-color-default"
-            type="button"
-            role="menuitemradio"
-            aria-checked={!currentValue}
-            data-rt-color-prop={prop}
-            data-rt-color-value=""
-            onClick={() => runRichColor(prop, null)}
-          >
-            <span className="rt-swatch rt-swatch--reset" aria-hidden="true" />
-            <span className="menu-label">{prop === "color" ? t("默认字体颜色") : t("无背景颜色")}</span>
-            <Icon name="ic-tabler-check-outline" className="icon rt-item-check" />
-          </button>
-          <div className="rt-swatch-grid" role="group" aria-label={prop === "color" ? t("字体色板") : t("背景色板")}>
-            {colors.map((value) => (
-              <button
-                key={value}
-                className="rt-swatch"
-                type="button"
-                role="menuitemradio"
-                aria-checked={currentValue === richColorCss(value)}
-                data-rt-swatch-light={light(value) ? "true" : undefined}
-                data-rt-color-prop={prop}
-                data-rt-color-value={value}
-                aria-label={`${prop === "color" ? t("字体颜色") : t("背景颜色")} ${value}`}
-                title={value}
-                style={{ "--rt-swatch": value } as CSSProperties}
-                onClick={() => runRichColor(prop, value)}
-              />
-            ))}
-          </div>
-          <div className="rt-popover-divider" role="separator" />
-          <button
-            className="menu-item rt-menu-item rt-color-custom"
-            type="button"
-            role="menuitem"
-            aria-haspopup="dialog"
-            aria-controls="rtCustomColorPop"
-            data-rt-color-custom={prop}
-            onClick={(event) => {
-              rtRestoreRichSelection();
-              rich.colorPicker?.open?.(event.currentTarget, prop);
-            }}
-          >
-            <span className="rt-color-wheel" aria-hidden="true" />
-            <span className="menu-label">{t("自定义颜色…")}</span>
-            <Icon name="ic-tabler-chevron-right-outline" className="icon rt-color-custom-arrow" />
-          </button>
-        </>
-      );
+      widthClass = "rt-popover--color rt-color-panel-pop";
+      content = <div className="rt-color-panel-host" data-rt-color-panel={prop} />;
     } else if (kind === "listStyle") {
       id = "rtListStylePop";
       label = t("有序列表");

@@ -239,6 +239,12 @@ const editor: Record<string, string> = {
   "此处原有一块加密内容，独立 HTML 导出不包含密文。": "A legacy encrypted block was here; standalone HTML export does not include the ciphertext.",
   "显示文本最多 {count} 个字符": "Display text can be at most {count} characters",
 
+  "最近使用颜色": "Recently used colors",
+  "将当前颜色加入最近使用": "Add current color to recently used",
+  "已加入最近使用颜色": "Added to recently used colors",
+  "系统预设颜色": "System presets",
+  "颜色格式": "Color format",
+  "RGB 颜色值": "RGB color value",
   // Color picker accessible labels.
   "色相": "Hue",
   "色相 {hue}°": "Hue {hue}°",

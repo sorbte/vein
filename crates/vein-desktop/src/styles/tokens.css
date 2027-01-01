@@ -164,7 +164,7 @@
   /* Shared floating-popup rhythm: AI access, More/folder/tab menus, the
      workspace filter (+ submenu) and graph options use the same outer inset,
      item inset, row height, gap, caption and separator spacing. */
-  --popup-pad: 8px;
+  --popup-pad: 12px;
   --popup-gap: 2px;
   --popup-radius: 12px;
   --popup-item-height: 32px;

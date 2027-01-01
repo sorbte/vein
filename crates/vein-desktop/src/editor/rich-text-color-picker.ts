@@ -1,573 +1,752 @@
-// @ts-nocheck -- ported from the approved rich-text wireframe; DOM algorithms are kept close to the design source.
-/* Custom colour picker for the editor toolbar.
-   A compact "colour halo" panel: the hue orbit surrounds a saturation/value
-   field, an ink ribbon sets opacity, and one readout tray holds the live
-   swatch plus HEX/RGB/A values. Every change applies immediately. */
-import { subscribeLocale, t } from "../i18n/core.ts";
-(() => {
+// @ts-nocheck -- unified colour picker ported from the approved image-2 prototype.
+import { t } from "../i18n/core.ts";
+/* Unified colour picker engine shared by prototype and desktop wrappers. */
+(function (global) {
   "use strict";
 
-  const RT = window.VeinRichText;
-  if (!RT) return;
+  const PRESET_ROWS = [
+    ["#ecf2fe", "#d4e3fc", "#bbd3fb", "#96bbf8", "#699ef5", "#4787f0", "#266fe8", "#0052d9", "#0034b5", "#001f97"],
+    ["#fdecee", "#f9d7d9", "#f8b9be", "#f78d94", "#f36d78", "#e34d59", "#c9353f", "#b11f26", "#951114", "#680506"],
+    ["#fef3e6", "#f9e0c7", "#f7c797", "#f2995f", "#ed7b2f", "#d35a21", "#ba431b", "#9e3610", "#842b0b", "#5a1907"],
+    ["#e8f8f2", "#bcebdc", "#85dbbe", "#48c79c", "#00a870", "#078d5c", "#067945", "#056334", "#044f2a", "#033017"],
+    ["#fbf7e6", "#f9edc6", "#f9e098", "#f9ce59", "#f0b600", "#df9f00", "#c58400", "#a76a00", "#895200", "#6a3c00"],
+    ["#e7f5fb", "#c9eaf6", "#a0ddf4", "#68caed", "#2bb0db", "#0096c2", "#007eab", "#00648d", "#004d71", "#003855"],
+    ["#f4effc", "#e6dcfc", "#d7c5ff", "#bfa6ff", "#a282ff", "#8668fd", "#6e54e1", "#573ec0", "#432c9d", "#321c77"],
+    ["#f7f8fa", "#eceef1", "#dcdfe4", "#c8ccd2", "#afb4bc", "#8d939c", "#6e747e", "#51565f", "#363a42", "#1b1d22"],
+  ];
+  const PRESETS = PRESET_ROWS.flat();
+  const RECENT_LIMIT = 10;
+  const RECENT_KEY = "vein.rt.recentColors.v1";
+  const FORMAT_KEY = "vein.rt.colorFormat.v1";
+  const CHECK_SVG = '<svg class="icon rt-cp-check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+  const CARET_SVG = '<svg class="icon rt-cp-caret-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  const PLUS_SVG = '<svg class="icon rt-cp-plus-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 
-  const DEFAULTS = { color: "#1d4ed8", background: "#fde68a" };
-  const HEX_INPUT = "#rtCustomHex";
-  let popover = null;
-  let state = null;
-  let bound = false;
-
-  const clamp01 = (value) => Math.max(0, Math.min(1, Number(value) || 0));
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+  const clamp01 = (v) => clamp(Number(v) || 0, 0, 1);
 
   function cleanHex(value) {
     const digits = String(value || "").trim().replace(/^#/, "");
     if (/^[0-9a-f]{3}$/i.test(digits)) {
-      return digits
-        .split("")
-        .map((character) => character + character)
-        .join("")
-        .toLowerCase();
+      return digits.split("").map((c) => c + c).join("").toLowerCase();
     }
     if (/^[0-9a-f]{6}$/i.test(digits)) return digits.toLowerCase();
     return null;
   }
 
   function hexToRgb(hex) {
-    const digits = cleanHex(hex);
-    if (!digits) return [0, 0, 0];
+    const clean = cleanHex(hex) || "000000";
     return [
-      Number.parseInt(digits.slice(0, 2), 16),
-      Number.parseInt(digits.slice(2, 4), 16),
-      Number.parseInt(digits.slice(4, 6), 16),
+      Number.parseInt(clean.slice(0, 2), 16),
+      Number.parseInt(clean.slice(2, 4), 16),
+      Number.parseInt(clean.slice(4, 6), 16),
     ];
   }
 
   function rgbToHex(channels) {
-    return `#${channels
-      .map((part) => Math.max(0, Math.min(255, Math.round(part))).toString(16).padStart(2, "0"))
-      .join("")}`;
+    return `#${channels.map((part) => clamp(Math.round(part), 0, 255).toString(16).padStart(2, "0")).join("")}`;
   }
 
   function rgbToHsv(red, green, blue) {
-    const r = red / 255;
-    const g = green / 255;
-    const b = blue / 255;
-    const max = Math.max(r, g, b);
-    const min = Math.min(r, g, b);
-    const delta = max - min;
-    let hue = 0;
+    const r = red / 255, g = green / 255, b = blue / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min;
+    let h = 0;
     if (delta) {
-      if (max === r) hue = ((g - b) / delta) % 6;
-      else if (max === g) hue = (b - r) / delta + 2;
-      else hue = (r - g) / delta + 4;
-      hue *= 60;
-      if (hue < 0) hue += 360;
+      if (max === r) h = ((g - b) / delta) % 6;
+      else if (max === g) h = (b - r) / delta + 2;
+      else h = (r - g) / delta + 4;
+      h *= 60;
+      if (h < 0) h += 360;
     }
-    return { h: hue, s: max ? delta / max : 0, v: max };
+    return { h, s: max ? delta / max : 0, v: max };
   }
 
   function hsvToRgb(hue, saturation, value) {
     const h = ((Number(hue) % 360) + 360) % 360;
-    const s = clamp01(saturation);
-    const v = clamp01(value);
-    const chroma = v * s;
-    const part = chroma * (1 - Math.abs(((h / 60) % 2) - 1));
-    const match = v - chroma;
-    let red = 0;
-    let green = 0;
-    let blue = 0;
-    if (h < 60) [red, green, blue] = [chroma, part, 0];
-    else if (h < 120) [red, green, blue] = [part, chroma, 0];
-    else if (h < 180) [red, green, blue] = [0, chroma, part];
-    else if (h < 240) [red, green, blue] = [0, part, chroma];
-    else if (h < 300) [red, green, blue] = [part, 0, chroma];
-    else [red, green, blue] = [chroma, 0, part];
-    return [(red + match) * 255, (green + match) * 255, (blue + match) * 255];
+    const s = clamp01(saturation), v = clamp01(value);
+    const c = v * s;
+    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    const m = v - c;
+    let r = 0, g = 0, b = 0;
+    if (h < 60) [r, g, b] = [c, x, 0];
+    else if (h < 120) [r, g, b] = [x, c, 0];
+    else if (h < 180) [r, g, b] = [0, c, x];
+    else if (h < 240) [r, g, b] = [0, x, c];
+    else if (h < 300) [r, g, b] = [x, 0, c];
+    else [r, g, b] = [c, 0, x];
+    return [(r + m) * 255, (g + m) * 255, (b + m) * 255];
   }
 
-  function currentChannels() {
-    const [red, green, blue] = hsvToRgb(state.hsv.h, state.hsv.s, state.hsv.v).map((part) =>
-      Math.round(part)
-    );
-    return {
-      r: red,
-      g: green,
-      b: blue,
-      a: Math.round(state.alpha * 100),
-    };
-  }
-
-  function currentCss() {
-    const { r, g, b, a } = currentChannels();
-    if (state.alpha >= 0.999) return rgbToHex([r, g, b]);
-    return `rgba(${r}, ${g}, ${b}, ${Number(state.alpha.toFixed(3))})`;
-  }
-
-  function popoverMarkup() {
-    return (
-      `<div class="rt-halo-stage">` +
-      `<div class="rt-color-halo">` +
-      `<div class="rt-hue-halo" data-rt-hue role="slider" tabindex="0" aria-label="${t("色相")}" aria-valuemin="0" aria-valuemax="360" aria-valuenow="217" aria-valuetext="${t("色相 {hue}°", { hue: 217 })}"></div>` +
-      `<div class="rt-sv-field" data-rt-sv-field role="slider" tabindex="0" aria-label="${t("饱和度与明度")}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-valuetext="${t("饱和度 {saturation}%，明度 {brightness}%", { saturation: 100, brightness: 100 })}"><span class="rt-sv-knob" data-rt-sv-knob></span></div>` +
-      `<span class="rt-hue-knob" data-rt-hue-thumb aria-hidden="true"></span>` +
-      `</div>` +
-      `</div>` +
-      `<div class="rt-alpha-rail" data-rt-alpha role="slider" tabindex="0" aria-label="${t("透明度")}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-valuetext="${t("透明度 {alpha}%", { alpha: 100 })}">` +
-      `<div class="rt-alpha-track"><span class="rt-alpha-thumb" data-rt-alpha-thumb></span></div>` +
-      `</div>` +
-      `<div class="rt-ink-readout">` +
-      `<span class="rt-ink-chip" aria-hidden="true"><i></i></span>` +
-      `<div class="rt-ink-fields">` +
-      `<label class="rt-ink-field rt-ink-field--hex"><span class="rt-ink-sigil">#</span><input id="rtCustomHex" type="text" maxlength="7" autocomplete="off" spellcheck="false" aria-label="${t("十六进制颜色值")}"></label>` +
-      `<label class="rt-ink-field rt-ink-field--alpha"><span class="rt-ink-sigil">A</span><input data-rt-channel="a" type="text" inputmode="numeric" maxlength="3" autocomplete="off" spellcheck="false" aria-label="${t("透明度百分比")}"><span class="rt-ink-sigil">%</span></label>` +
-      `<label class="rt-ink-field"><span class="rt-ink-sigil">R</span><input data-rt-channel="r" type="text" inputmode="numeric" maxlength="3" autocomplete="off" spellcheck="false" aria-label="${t("红通道")}"></label>` +
-      `<label class="rt-ink-field"><span class="rt-ink-sigil">G</span><input data-rt-channel="g" type="text" inputmode="numeric" maxlength="3" autocomplete="off" spellcheck="false" aria-label="${t("绿通道")}"></label>` +
-      `<label class="rt-ink-field"><span class="rt-ink-sigil">B</span><input data-rt-channel="b" type="text" inputmode="numeric" maxlength="3" autocomplete="off" spellcheck="false" aria-label="${t("蓝通道")}"></label>` +
-      `</div>` +
-      `</div>`
-    );
-  }
-
-  function ensureMounted() {
-    if (popover?.isConnected) return popover;
-    popover = document.createElement("section");
-    popover.className = "popover rt-popover rt-custom-color-pop rt-ink-picker";
-    popover.id = "rtCustomColorPop";
-    popover.setAttribute("role", "dialog");
-    popover.setAttribute("aria-modal", "false");
-    popover.setAttribute("aria-label", t("自定义颜色"));
-    popover.hidden = true;
-    popover.innerHTML = popoverMarkup();
-    applyStaticLabels();
-    document.body.appendChild(popover);
-    return popover;
-  }
-
-  function positionPopover() {
-    if (!state || !popover || popover.hidden) return;
-    const parentRect = state.parent.getBoundingClientRect();
-    const width = popover.offsetWidth || 308;
-    const height = popover.offsetHeight || 332;
-    const gap = 8;
-    const margin = 8;
-    let left = parentRect.right + gap;
-    let top = parentRect.top;
-    if (left + width > window.innerWidth - margin) left = parentRect.left - width - gap;
-    if (left < margin) {
-      left = Math.min(
-        Math.max(margin, parentRect.left),
-        Math.max(margin, window.innerWidth - width - margin)
-      );
-      top = parentRect.bottom + gap;
-    }
-    left = Math.max(margin, Math.min(left, Math.max(margin, window.innerWidth - width - margin)));
-    top = Math.max(margin, Math.min(top, Math.max(margin, window.innerHeight - height - margin)));
-    popover.style.left = `${Math.round(left)}px`;
-    popover.style.top = `${Math.round(top)}px`;
-  }
-
-  function render({ skipField = null } = {}) {
-    if (!state || !popover) return;
-    const { hsv } = state;
-    const channels = currentChannels();
-    const solid = rgbToHex([channels.r, channels.g, channels.b]);
-    const css = currentCss();
-    popover.style.setProperty("--rt-custom-hue", String(hsv.h));
-    popover.style.setProperty("--rt-custom-color", css);
-    popover.style.setProperty("--rt-custom-solid", solid);
-
-    const svField = popover.querySelector("[data-rt-sv-field]");
-    const svKnob = popover.querySelector("[data-rt-sv-knob]");
-    if (svField && svKnob) {
-      svKnob.style.left = `calc(${(hsv.s * 100).toFixed(2)}% + ${(8 - 16 * hsv.s).toFixed(2)}px)`;
-      const inverted = 1 - hsv.v;
-      svKnob.style.top = `calc(${(inverted * 100).toFixed(2)}% + ${(8 - 16 * inverted).toFixed(2)}px)`;
-      svField.setAttribute("aria-valuenow", String(Math.round(hsv.v * 100)));
-      svField.setAttribute(
-        "aria-valuetext",
-        t("饱和度 {saturation}%，明度 {brightness}%", {
-          saturation: Math.round(hsv.s * 100),
-          brightness: Math.round(hsv.v * 100),
-        })
-      );
-    }
-
-    const halo = popover.querySelector(".rt-color-halo");
-    const hueRing = popover.querySelector("[data-rt-hue]");
-    const hueKnob = popover.querySelector("[data-rt-hue-thumb]");
-    if (hueRing) {
-      hueRing.setAttribute("aria-valuenow", String(Math.round(hsv.h)));
-      hueRing.setAttribute("aria-valuetext", t("色相 {hue}°", { hue: Math.round(hsv.h) }));
-    }
-    if (halo && hueRing && hueKnob) {
-      const haloSize = halo.clientWidth || 212;
-      const ringSize = hueRing.clientWidth || 196;
-      const radius = ringSize / 2 - 6;
-      const radians = (hsv.h * Math.PI) / 180;
-      hueKnob.style.left = `${(haloSize / 2 + Math.sin(radians) * radius).toFixed(2)}px`;
-      hueKnob.style.top = `${(haloSize / 2 - Math.cos(radians) * radius).toFixed(2)}px`;
-    }
-
-    const alphaRail = popover.querySelector("[data-rt-alpha]");
-    const alphaThumb = popover.querySelector("[data-rt-alpha-thumb]");
-    if (alphaRail) {
-      alphaRail.setAttribute("aria-valuenow", String(channels.a));
-      alphaRail.setAttribute("aria-valuetext", t("透明度 {alpha}%", { alpha: channels.a }));
-    }
-    if (alphaRail && alphaThumb) {
-      alphaThumb.style.left = `calc(${(state.alpha * 100).toFixed(2)}% + ${(8 - 16 * state.alpha).toFixed(2)}px)`;
-    }
-
-    const values = {
-      hex: solid.slice(1).toUpperCase(),
-      r: String(channels.r),
-      g: String(channels.g),
-      b: String(channels.b),
-      a: String(channels.a),
-    };
-    for (const [key, value] of Object.entries(values)) {
-      const input =
-        key === "hex"
-          ? popover.querySelector(HEX_INPUT)
-          : popover.querySelector(`[data-rt-channel="${key}"]`);
-      if (!input || input === skipField) continue;
-      input.value = value;
-      input.removeAttribute("aria-invalid");
-    }
-  }
-
-  function focusTargetWithSelection(control, selection = null) {
-    if (!(control instanceof HTMLElement) || !control.isConnected) return;
-    control.focus({ preventScroll: true });
-    if (selection && control instanceof HTMLInputElement) {
-      try {
-        control.setSelectionRange(selection[0], selection[1]);
-      } catch (_error) {}
-    }
-  }
-
-  function applyLive(control = null) {
-    if (!state) return;
-    const target =
-      control ||
-      (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    const selection =
-      target instanceof HTMLInputElement && target.selectionStart !== null
-        ? [target.selectionStart, target.selectionEnd]
-        : null;
-    RT.applyColor(state.prop, currentCss());
-    focusTargetWithSelection(target, selection);
-    RT.syncToolbarState?.();
-  }
-
-  function commit(control = null) {
-    render({ skipField: control instanceof HTMLInputElement ? control : null });
-    applyLive(control);
-  }
-
-  function bindSlider(control, update) {
-    if (!control) return;
-    const apply = (event) => {
-      if (update(event)) commit(control);
-    };
-    control.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0 && event.pointerType !== "touch") return;
-      event.preventDefault();
-      control.focus({ preventScroll: true });
-      try {
-        control.setPointerCapture(event.pointerId);
-      } catch (_error) {}
-      apply(event);
+  function parseRgbText(raw) {
+    let text = String(raw || "").trim();
+    const fn = /^rgba?\((.*)\)$/i.exec(text);
+    if (fn) text = fn[1];
+    else if (/[a-z]/i.test(text)) return null;
+    const parts = text.split(/[\s,/]+/).filter(Boolean);
+    if (parts.length !== 3) return null;
+    const rgb = parts.map((p) => {
+      if (!/^\d{1,3}$/.test(p)) return NaN;
+      return Number(p);
     });
-    control.addEventListener("pointermove", (event) => {
-      let captured = false;
-      try {
-        captured = control.hasPointerCapture(event.pointerId);
-      } catch (_error) {}
-      if (captured) apply(event);
+    if (rgb.some((n) => !Number.isFinite(n) || n < 0 || n > 255)) return null;
+    return rgb;
+  }
+
+  function createEngine(deps = {}) {
+    const t = deps.t || ((str, params) => String(str).replace(/\{(\w+)\}/g, (_, k) => params?.[k] ?? ""));
+    const parseColor = deps.parseColor || ((v) => {
+      const hex = cleanHex(v);
+      if (hex) { const [r, g, b] = hexToRgb(hex); return { r, g, b, a: 1 }; }
+      const rgb = parseRgbText(v);
+      return rgb ? { r: rgb[0], g: rgb[1], b: rgb[2], a: 1 } : null;
     });
-    const finish = (event) => {
+    const storage = deps.storage || {
+      get(key) { try { return global.localStorage?.getItem(key) ?? null; } catch { return null; } },
+      set(key, value) { try { global.localStorage?.setItem(key, value); } catch {} },
+    };
+    const panels = new Set();
+    let activePanel = null;
+    let pinnedByUs = false;
+    let lastHue = 212;
+
+    function getFormat() {
+      return storage.get(FORMAT_KEY) === "rgb" ? "rgb" : "hex";
+    }
+
+    function getRecentColors() {
       try {
-        if (control.hasPointerCapture(event.pointerId)) {
-          control.releasePointerCapture(event.pointerId);
+        const raw = JSON.parse(storage.get(RECENT_KEY) || "[]");
+        if (!Array.isArray(raw)) return [];
+        const out = [];
+        for (const item of raw) {
+          const parsed = typeof item === "string" ? parseColor(item) : null;
+          if (!parsed) continue;
+          const hex = rgbToHex([parsed.r, parsed.g, parsed.b]);
+          if (!out.includes(hex)) out.push(hex);
+          if (out.length >= RECENT_LIMIT) break;
         }
-      } catch (_error) {}
-    };
-    control.addEventListener("pointerup", finish);
-    control.addEventListener("pointercancel", finish);
-  }
+        return out;
+      } catch { return []; }
+    }
 
-  function normalizedHue(value) {
-    const hue = ((Number(value) % 360) + 360) % 360;
-    return Number.isFinite(hue) ? hue : 0;
-  }
+    function saveRecentColors(list) {
+      storage.set(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_LIMIT)));
+    }
 
-  function bindPickerEvents() {
-    if (bound || !popover) return;
-    bound = true;
-    const hueRing = popover.querySelector("[data-rt-hue]");
-    const svField = popover.querySelector("[data-rt-sv-field]");
-    const alphaRail = popover.querySelector("[data-rt-alpha]");
-    const hexInput = popover.querySelector(HEX_INPUT);
-    const channelInput = (key) => popover.querySelector(`[data-rt-channel="${key}"]`);
-
-    bindSlider(hueRing, (event) => {
-      if (!state) return false;
-      const rect = hueRing.getBoundingClientRect();
-      const dx = event.clientX - (rect.left + rect.width / 2);
-      const dy = event.clientY - (rect.top + rect.height / 2);
-      state.hsv = {
-        ...state.hsv,
-        h: normalizedHue((Math.atan2(dx, -dy) * 180) / Math.PI),
-      };
+    function addRecentColor(value) {
+      const parsed = value ? parseColor(value) : null;
+      if (!parsed) return false;
+      const hex = rgbToHex([parsed.r, parsed.g, parsed.b]);
+      const next = [hex, ...getRecentColors().filter((c) => c !== hex)].slice(0, RECENT_LIMIT);
+      saveRecentColors(next);
+      for (const panel of panels) renderRecent(panel);
       return true;
-    });
+    }
 
-    bindSlider(svField, (event) => {
-      if (!state) return false;
-      const rect = svField.getBoundingClientRect();
-      state.hsv = {
-        ...state.hsv,
-        s: clamp01((event.clientX - rect.left) / rect.width),
-        v: 1 - clamp01((event.clientY - rect.top) / rect.height),
-      };
-      return true;
-    });
+    function isLightHex(hex) {
+      const [r, g, b] = hexToRgb(hex);
+      return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62;
+    }
 
-    bindSlider(alphaRail, (event) => {
-      if (!state) return false;
-      const rect = alphaRail.getBoundingClientRect();
-      state.alpha = clamp01((event.clientX - rect.left) / rect.width);
-      return true;
-    });
+    function swatchHtml(hex, prop, groupKind) {
+      const light = isLightHex(hex);
+      return (
+        `<button class="rt-cp-swatch" type="button" role="radio" aria-checked="false" tabindex="-1"` +
+        `${light ? ' data-rt-swatch-light="true"' : ""}` +
+        ` data-rt-color-prop="${prop}" data-rt-color-value="${hex}" data-rt-cp-group="${groupKind}"` +
+        ` aria-label="${prop === "color" ? t("字体颜色") : t("背景颜色")} ${hex}" title="${hex}"` +
+        ` style="--rt-swatch:${hex}"></button>`
+      );
+    }
 
-    hueRing?.addEventListener("keydown", (event) => {
-      if (!state) return;
-      let hue = state.hsv.h;
-      const step = event.shiftKey ? 1 : 5;
-      if (event.key === "ArrowLeft" || event.key === "ArrowDown") hue -= step;
-      else if (event.key === "ArrowRight" || event.key === "ArrowUp") hue += step;
-      else if (event.key === "Home") hue = 0;
-      else if (event.key === "End") hue = 360 - 0.01;
-      else return;
-      event.preventDefault();
-      state.hsv = { ...state.hsv, h: normalizedHue(hue) };
-      commit(hueRing);
-    });
+    function markup(panel) {
+      const resetLabel = panel.prop === "color" ? t("默认字体颜色") : t("无背景颜色");
+      const inputLabel = panel.format === "rgb" ? t("RGB 颜色值") : t("十六进制颜色值");
+      const presetHtml = PRESETS.map((hex) => swatchHtml(hex, panel.prop, "preset")).join("");
+      return (
+        `<div class="rt-cp" data-rt-cp-root>` +
+          `<button class="rt-cp-reset" type="button" aria-checked="false" data-rt-cp-reset>` +
+            `<span class="rt-cp-reset-swatch" aria-hidden="true"></span>` +
+            `<span class="rt-cp-reset-label">${resetLabel}</span>` +
+            `<span class="rt-cp-reset-check" aria-hidden="true">${CHECK_SVG}</span>` +
+          `</button>` +
+          `<div class="rt-cp-sv" data-rt-cp-sv role="slider" tabindex="0" aria-label="${t("饱和度与明度")}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">` +
+            `<span class="rt-cp-sv-knob" data-rt-cp-sv-knob aria-hidden="true"></span>` +
+          `</div>` +
+          `<div class="rt-cp-hue" data-rt-cp-hue role="slider" tabindex="0" aria-label="${t("色相")}" aria-valuemin="0" aria-valuemax="360" aria-valuenow="0">` +
+            `<span class="rt-cp-hue-track" aria-hidden="true"></span>` +
+            `<span class="rt-cp-hue-thumb" data-rt-cp-hue-thumb aria-hidden="true"></span>` +
+          `</div>` +
+          `<div class="rt-cp-format-row">` +
+            `<label class="rt-cp-format-wrap">` +
+              `<select class="rt-cp-format" data-rt-cp-format aria-label="${t("颜色格式")}">` +
+                `<option value="hex">HEX</option>` +
+                `<option value="rgb">RGB</option>` +
+              `</select>${CARET_SVG}` +
+            `</label>` +
+            `<input class="rt-cp-input" data-rt-cp-input type="text" maxlength="18" autocomplete="off" spellcheck="false" aria-label="${inputLabel}">` +
+          `</div>` +
+          `<div class="rt-cp-section">` +
+            `<div class="rt-cp-section-head">` +
+              `<span class="rt-cp-section-title">${t("最近使用颜色")}</span>` +
+              `<button class="rt-cp-add" type="button" data-rt-cp-add aria-label="${t("将当前颜色加入最近使用")}" title="${t("将当前颜色加入最近使用")}">${PLUS_SVG}</button>` +
+            `</div>` +
+            `<div class="rt-cp-recent" data-rt-cp-recent role="radiogroup" aria-label="${t("最近使用颜色")}"></div>` +
+          `</div>` +
+          `<div class="rt-cp-section">` +
+            `<div class="rt-cp-section-head">` +
+              `<span class="rt-cp-section-title">${t("系统预设颜色")}</span>` +
+            `</div>` +
+            `<div class="rt-cp-presets" data-rt-cp-presets role="radiogroup" aria-label="${t("系统预设颜色")}">${presetHtml}</div>` +
+          `</div>` +
+          `<span class="rt-cp-sr-status" data-rt-cp-status role="status" aria-live="polite"></span>` +
+        `</div>`
+      );
+    }
 
-    svField?.addEventListener("keydown", (event) => {
-      if (!state) return;
-      const step = event.shiftKey ? 0.02 : 0.05;
-      let { s, v } = state.hsv;
-      if (event.key === "ArrowLeft") s = Math.max(0, s - step);
-      else if (event.key === "ArrowRight") s = Math.min(1, s + step);
-      else if (event.key === "ArrowUp") v = Math.min(1, v + step);
-      else if (event.key === "ArrowDown") v = Math.max(0, v - step);
-      else if (event.key === "Home") s = 0;
-      else if (event.key === "End") s = 1;
-      else return;
-      event.preventDefault();
-      state.hsv = { ...state.hsv, s, v };
-      commit(svField);
-    });
+    function currentHex(panel) {
+      return rgbToHex(hsvToRgb(panel.hsv.h, panel.hsv.s, panel.hsv.v));
+    }
 
-    alphaRail?.addEventListener("keydown", (event) => {
-      if (!state) return;
-      let alpha = state.alpha;
-      const step = event.shiftKey ? 0.01 : 0.05;
-      if (event.key === "ArrowLeft" || event.key === "ArrowDown") alpha -= step;
-      else if (event.key === "ArrowRight" || event.key === "ArrowUp") alpha += step;
-      else if (event.key === "Home") alpha = 0;
-      else if (event.key === "End") alpha = 1;
-      else return;
-      event.preventDefault();
-      state.alpha = clamp01(alpha);
-      commit(alphaRail);
-    });
+    function formatInputValue(panel) {
+      const [r, g, b] = hsvToRgb(panel.hsv.h, panel.hsv.s, panel.hsv.v).map((n) => Math.round(n));
+      return panel.format === "rgb" ? `${r}, ${g}, ${b}` : rgbToHex([r, g, b]);
+    }
 
-    hexInput?.addEventListener("input", () => {
-      if (!state) return;
-      const digits = cleanHex(hexInput.value);
-      if (!digits) {
-        hexInput.setAttribute("aria-invalid", "true");
-        return;
+    function initPresetRoving(panel) {
+      const wrap = panel.root.querySelector("[data-rt-cp-presets]");
+      if (!wrap) return;
+      const items = Array.from(wrap.querySelectorAll(".rt-cp-swatch"));
+      const hex = currentHex(panel).toLowerCase();
+      const match = !panel.isDefault ? items.find((el) => el.dataset.rtColorValue.toLowerCase() === hex) : null;
+      for (const el of items) el.tabIndex = el === (match || items[0]) ? 0 : -1;
+    }
+
+    function renderRecent(panel) {
+      if (!panel.root || !panel.root.isConnected) return;
+      const wrap = panel.root.querySelector("[data-rt-cp-recent]");
+      if (!wrap) return;
+      const list = getRecentColors();
+      wrap.innerHTML = list.map((hex) => swatchHtml(hex, panel.prop, "recent")).join("");
+      syncChecked(panel);
+      const swatches = Array.from(wrap.querySelectorAll(".rt-cp-swatch"));
+      const hex = panel.isDefault ? null : currentHex(panel).toLowerCase();
+      const match = hex ? swatches.find((el) => el.dataset.rtColorValue.toLowerCase() === hex) : null;
+      swatches.forEach((el) => { el.tabIndex = el === (match || swatches[0]) ? 0 : -1; });
+    }
+
+    function syncChecked(panel) {
+      if (!panel.root) return;
+      const hex = currentHex(panel).toLowerCase();
+      panel.currentHex = hex;
+      for (const sw of panel.root.querySelectorAll(".rt-cp-swatch")) {
+        const checked = !panel.isDefault && sw.dataset.rtColorValue?.toLowerCase() === hex;
+        sw.setAttribute("aria-checked", String(checked));
       }
-      hexInput.removeAttribute("aria-invalid");
-      const [red, green, blue] = hexToRgb(digits);
-      const next = rgbToHsv(red, green, blue);
-      if (next.s === 0) next.h = state.hsv.h;
-      state.hsv = next;
-      commit(hexInput);
-    });
+      const reset = panel.root.querySelector("[data-rt-cp-reset]");
+      if (reset) {
+        reset.setAttribute("aria-checked", String(Boolean(panel.isDefault)));
+        reset.classList.toggle("is-active", Boolean(panel.isDefault));
+      }
+    }
 
-    for (const key of ["r", "g", "b"]) {
-      const input = channelInput(key);
-      if (!input) continue;
-      input.addEventListener("input", () => {
-        if (!state) return;
-        const raw = input.value.trim();
-        if (!/^\d{1,3}$/.test(raw) || Number(raw) > 255) {
+    function renderVisual(panel, { skipInput = false } = {}) {
+      if (!panel.root) return;
+      const { hsv } = panel;
+      const hex = currentHex(panel);
+      panel.currentHex = hex;
+      panel.root.style.setProperty("--rt-cp-hue", String(Math.round(hsv.h * 100) / 100));
+      panel.root.style.setProperty("--rt-cp-solid", hex);
+      const knob = panel.root.querySelector("[data-rt-cp-sv-knob]");
+      if (knob) {
+        knob.style.left = `calc(${(hsv.s * 100).toFixed(3)}% + ${(7 - 14 * hsv.s).toFixed(2)}px)`;
+        const inv = 1 - hsv.v;
+        knob.style.top = `calc(${(inv * 100).toFixed(3)}% + ${(7 - 14 * inv).toFixed(2)}px)`;
+      }
+      const sv = panel.root.querySelector("[data-rt-cp-sv]");
+      if (sv) {
+        sv.setAttribute("aria-valuenow", String(Math.round(hsv.v * 100)));
+        sv.setAttribute("aria-valuetext", t("饱和度 {saturation}%，明度 {brightness}%", { saturation: Math.round(hsv.s * 100), brightness: Math.round(hsv.v * 100) }));
+      }
+      const hue = panel.root.querySelector("[data-rt-cp-hue]");
+      if (hue) {
+        hue.setAttribute("aria-valuenow", String(Math.round(hsv.h)));
+        hue.setAttribute("aria-valuetext", t("色相 {hue}°", { hue: Math.round(hsv.h) }));
+      }
+      const thumb = panel.root.querySelector("[data-rt-cp-hue-thumb]");
+      if (thumb) {
+        const tRatio = clamp(hsv.h, 0, 360) / 360;
+        thumb.style.left = `calc(${(tRatio * 100).toFixed(3)}% + ${(8 - 16 * tRatio).toFixed(2)}px)`;
+      }
+      const formatSelect = panel.root.querySelector("[data-rt-cp-format]");
+      if (formatSelect && formatSelect.value !== panel.format) formatSelect.value = panel.format;
+      const input = panel.root.querySelector("[data-rt-cp-input]");
+      if (input && !skipInput) {
+        input.value = formatInputValue(panel);
+        input.removeAttribute("aria-invalid");
+      }
+      if (input) input.setAttribute("aria-label", panel.format === "rgb" ? t("RGB 颜色值") : t("十六进制颜色值"));
+      syncChecked(panel);
+    }
+
+    function applyLive(panel, { skipInput = false } = {}) {
+      panel.isDefault = false;
+      renderVisual(panel, { skipInput });
+      deps.applyLiveColor?.(panel.prop, panel.currentHex);
+    }
+
+    function scheduleRecentRecord(panel, delay = 450) {
+      if (panel.recentTimer) clearTimeout(panel.recentTimer);
+      panel.recentTimer = setTimeout(() => {
+        panel.recentTimer = null;
+        if (panel.root?.isConnected && panel.root.offsetParent !== null) addRecentColor(panel.currentHex);
+      }, delay);
+    }
+
+    function commitRecentNow(panel) {
+      if (panel.recentTimer) { clearTimeout(panel.recentTimer); panel.recentTimer = null; }
+      addRecentColor(panel.currentHex);
+    }
+
+    function bindSlider(panel, el, updateFromEvent) {
+      if (!el) return;
+      const win = el.ownerDocument.defaultView || global;
+      let dragging = false;
+      let pointerId = null;
+      let frame = 0;
+      let dirty = false;
+
+      const flush = () => {
+        if (frame) { win.cancelAnimationFrame(frame); frame = 0; }
+        if (dirty) {
+          dirty = false;
+          applyLive(panel);
+        }
+      };
+      const scheduleApply = () => {
+        dirty = true;
+        if (!frame) frame = win.requestAnimationFrame(() => { frame = 0; flush(); });
+      };
+
+      const onDown = (event) => {
+        if (event.button !== 0 && event.pointerType !== "touch") return;
+        event.preventDefault();
+        el.focus({ preventScroll: true });
+        dragging = true;
+        pointerId = event.pointerId;
+        deps.beginBatch?.();
+        try { el.setPointerCapture(event.pointerId); } catch {}
+        updateFromEvent(event);
+        scheduleApply();
+      };
+      const onMove = (event) => {
+        if (!dragging) return;
+        if (pointerId !== null && event.pointerId !== pointerId) return;
+        updateFromEvent(event);
+        scheduleApply();
+      };
+      const finish = (event, cancelled = false) => {
+        if (!dragging) return;
+        if (!cancelled && event && updateFromEvent) updateFromEvent(event);
+        dirty = true;
+        flush();
+        dragging = false;
+        const pid = pointerId;
+        pointerId = null;
+        try { if (pid !== null) el.releasePointerCapture(pid); } catch {}
+        deps.endBatch?.();
+        commitRecentNow(panel);
+      };
+      const onUp = (e) => finish(e, false);
+      const onCancel = (e) => finish(e, true);
+      const onLost = () => { if (dragging) finish(null, true); };
+      el.addEventListener("pointerdown", onDown);
+      el.addEventListener("pointermove", onMove);
+      el.addEventListener("pointerup", onUp);
+      el.addEventListener("pointercancel", onCancel);
+      el.addEventListener("lostpointercapture", onLost);
+      panel.cleanups.push(() => {
+        el.removeEventListener("pointerdown", onDown);
+        el.removeEventListener("pointermove", onMove);
+        el.removeEventListener("pointerup", onUp);
+        el.removeEventListener("pointercancel", onCancel);
+        el.removeEventListener("lostpointercapture", onLost);
+        if (frame) win.cancelAnimationFrame(frame);
+        if (dragging) { dragging = false; deps.endBatch?.(); }
+      });
+    }
+
+    function moveFocusInGrid(panel, sw, key, toGridEdge = false) {
+      const wrap = sw.closest("[data-rt-cp-presets], [data-rt-cp-recent]");
+      if (!wrap) return false;
+      const items = Array.from(wrap.querySelectorAll(".rt-cp-swatch"));
+      const idx = items.indexOf(sw);
+      if (idx < 0) return false;
+      const cols = 10;
+      const isPreset = wrap.hasAttribute("data-rt-cp-presets");
+      let next = idx;
+      if (key === "ArrowRight") next = Math.min(items.length - 1, idx + 1);
+      else if (key === "ArrowLeft") next = Math.max(0, idx - 1);
+      else if (key === "ArrowDown" && isPreset) {
+        next = Math.min(items.length - 1, idx + cols);
+      } else if (key === "ArrowUp") {
+        if (!isPreset) return false;
+        const col = idx % cols;
+        if (idx - cols < 0) {
+          const recentItems = Array.from(panel.root.querySelectorAll("[data-rt-cp-recent] .rt-cp-swatch"));
+          if (recentItems.length) {
+            const target = recentItems[Math.min(col, recentItems.length - 1)];
+            recentItems.forEach((el) => { el.tabIndex = el === target ? 0 : -1; });
+            target.focus({ preventScroll: true });
+          } else {
+            const input = panel.root.querySelector("[data-rt-cp-input]");
+            input?.focus({ preventScroll: true });
+          }
+          return true;
+        }
+        next = idx - cols;
+      } else if (key === "Home") next = isPreset && !toGridEdge ? Math.floor(idx / cols) * cols : 0;
+      else if (key === "End") next = isPreset && !toGridEdge ? Math.min(items.length - 1, Math.floor(idx / cols) * cols + cols - 1) : items.length - 1;
+      else return false;
+      for (const el of items) el.tabIndex = el === items[next] ? 0 : -1;
+      items[next]?.focus({ preventScroll: true });
+      return true;
+    }
+
+    function bindPanel(panel) {
+      const root = panel.root;
+      const on = (target, type, fn, opts) => {
+        if (!target) return;
+        target.addEventListener(type, fn, opts);
+        panel.cleanups.push(() => target.removeEventListener(type, fn, opts));
+      };
+
+      bindSlider(panel, root.querySelector("[data-rt-cp-sv]"), (event) => {
+        const el = root.querySelector("[data-rt-cp-sv]");
+        const rect = el.getBoundingClientRect();
+        const spanX = Math.max(1, rect.width - 14);
+        const spanY = Math.max(1, rect.height - 14);
+        panel.hsv = {
+          ...panel.hsv,
+          s: clamp01((event.clientX - rect.left - 7) / spanX),
+          v: 1 - clamp01((event.clientY - rect.top - 7) / spanY),
+        };
+      });
+      bindSlider(panel, root.querySelector("[data-rt-cp-hue]"), (event) => {
+        const el = root.querySelector("[data-rt-cp-hue]");
+        const rect = el.getBoundingClientRect();
+        const spanX = Math.max(1, rect.width - 16);
+        const ratio = clamp01((event.clientX - rect.left - 8) / spanX);
+        const h = clamp(ratio * 360, 0, 359.99);
+        panel.hsv = { ...panel.hsv, h };
+        lastHue = h;
+      });
+
+      on(root.querySelector("[data-rt-cp-sv]"), "keydown", (event) => {
+        const step = event.shiftKey ? 0.1 : 0.02;
+        let { s, v } = panel.hsv;
+        if (event.key === "ArrowLeft") s = clamp01(s - step);
+        else if (event.key === "ArrowRight") s = clamp01(s + step);
+        else if (event.key === "ArrowUp") v = clamp01(v + step);
+        else if (event.key === "ArrowDown") v = clamp01(v - step);
+        else if (event.key === "Home") s = 0;
+        else if (event.key === "End") s = 1;
+        else return;
+        event.preventDefault();
+        deps.beginBatch?.();
+        panel.hsv = { ...panel.hsv, s, v };
+        applyLive(panel);
+        deps.endBatch?.();
+        scheduleRecentRecord(panel);
+      });
+
+      on(root.querySelector("[data-rt-cp-hue]"), "keydown", (event) => {
+        const step = event.shiftKey ? 10 : 1;
+        let h = panel.hsv.h;
+        if (event.key === "ArrowLeft" || event.key === "ArrowDown") h -= step;
+        else if (event.key === "ArrowRight" || event.key === "ArrowUp") h += step;
+        else if (event.key === "Home") h = 0;
+        else if (event.key === "End") h = 359.99;
+        else return;
+        event.preventDefault();
+        h = ((h % 360) + 360) % 360;
+        deps.beginBatch?.();
+        panel.hsv = { ...panel.hsv, h };
+        lastHue = h;
+        applyLive(panel);
+        deps.endBatch?.();
+        scheduleRecentRecord(panel);
+      });
+
+      on(root.querySelector("[data-rt-cp-format]"), "change", (event) => {
+        panel.format = event.target.value === "rgb" ? "rgb" : "hex";
+        storage.set(FORMAT_KEY, panel.format);
+        renderVisual(panel);
+      });
+
+      const input = root.querySelector("[data-rt-cp-input]");
+      on(input, "input", () => {
+        const raw = input.value;
+        let rgb = null;
+        if (panel.format === "hex") {
+          const clean = cleanHex(raw);
+          if (clean) rgb = hexToRgb(clean);
+        } else {
+          rgb = parseRgbText(raw);
+        }
+        if (!rgb) {
           input.setAttribute("aria-invalid", "true");
           return;
         }
         input.removeAttribute("aria-invalid");
-        const channels = currentChannels();
-        const rgb = [channels.r, channels.g, channels.b];
-        rgb[["r", "g", "b"].indexOf(key)] = Number(raw);
         const next = rgbToHsv(rgb[0], rgb[1], rgb[2]);
-        if (next.s === 0) next.h = state.hsv.h;
-        state.hsv = next;
-        commit(input);
+        if (next.s === 0) next.h = panel.hsv.h;
+        else lastHue = next.h;
+        panel.hsv = next;
+        applyLive(panel, { skipInput: true });
+        scheduleRecentRecord(panel, 600);
       });
-    }
-
-    const alphaInput = channelInput("a");
-    alphaInput?.addEventListener("input", () => {
-      if (!state) return;
-      const raw = alphaInput.value.trim();
-      if (!/^\d{1,3}$/.test(raw) || Number(raw) > 100) {
-        alphaInput.setAttribute("aria-invalid", "true");
-        return;
-      }
-      alphaInput.removeAttribute("aria-invalid");
-      state.alpha = Number(raw) / 100;
-      commit(alphaInput);
-    });
-
-    for (const input of [
-      hexInput,
-      channelInput("r"),
-      channelInput("g"),
-      channelInput("b"),
-      channelInput("a"),
-    ]) {
-      if (!input) continue;
-      input.addEventListener("blur", () => {
-        if (!state) return;
-        render();
+      on(input, "blur", () => {
+        renderVisual(panel);
+        if (panel.root?.offsetParent !== null) commitRecentNow(panel);
       });
-      input.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter") return;
-        event.preventDefault();
-        input.blur();
-      });
-    }
-
-    popover.addEventListener("keydown", (event) => {
-      if (!state) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        close({ restoreFocus: true });
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const items = focusableItems();
-      if (!items.length) return;
-      const current = items.indexOf(document.activeElement);
-      if (event.shiftKey) {
-        if (current <= 0) {
+      on(input, "keydown", (event) => {
+        if (event.key === "Enter") {
           event.preventDefault();
-          items[items.length - 1].focus({ preventScroll: true });
+          if (input.getAttribute("aria-invalid") !== "true") {
+            renderVisual(panel);
+            commitRecentNow(panel);
+          }
         }
-      } else if (current === -1 || current === items.length - 1) {
+      });
+
+      on(root.querySelector("[data-rt-cp-add]"), "click", (event) => {
         event.preventDefault();
-        items[0].focus({ preventScroll: true });
+        addRecentColor(panel.currentHex);
+        const first = root.querySelector("[data-rt-cp-recent] .rt-cp-swatch");
+        if (first) {
+          first.classList.add("is-just-added");
+          setTimeout(() => first.classList.remove("is-just-added"), 550);
+          const status = root.querySelector("[data-rt-cp-status]");
+          if (status) status.textContent = t("已加入最近使用颜色");
+        }
+      });
+
+      on(root, "click", (event) => {
+        const target = event.target instanceof global.Element ? event.target : null;
+        if (!target) return;
+        const reset = target.closest("[data-rt-cp-reset]");
+        if (reset) {
+          event.preventDefault();
+          panel.isDefault = true;
+          renderVisual(panel);
+          syncChecked(panel);
+          deps.selectPreset?.(panel.prop, null);
+          return;
+        }
+        const sw = target.closest(".rt-cp-swatch[data-rt-color-value]");
+        if (sw) {
+          event.preventDefault();
+          const hex = sw.dataset.rtColorValue;
+          const [red, green, blue] = hexToRgb(hex);
+          const next = rgbToHsv(red, green, blue);
+          if (next.s === 0) next.h = panel.hsv.h;
+          else lastHue = next.h;
+          panel.isDefault = false;
+          panel.hsv = next;
+          renderVisual(panel);
+          syncChecked(panel);
+          deps.selectPreset?.(panel.prop, hex);
+        }
+      });
+
+      on(root, "keydown", (event) => {
+        const sw = event.target instanceof global.Element ? event.target.closest(".rt-cp-swatch") : null;
+        if (sw && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+          if (event.metaKey || event.altKey) return;
+          event.preventDefault();
+          moveFocusInGrid(panel, sw, event.key, event.ctrlKey || event.metaKey);
+        }
+      });
+    }
+
+    function destroyContainer(container) {
+      const panel = container?.__rtCpPanel;
+      if (!panel) return;
+      for (const off of panel.cleanups || []) off();
+      panels.delete(panel);
+      if (activePanel === panel) activePanel = null;
+      container.__rtCpPanel = null;
+    }
+
+    function computeInitialHsv(prop, isDefault) {
+      const marks = deps.getMarks?.() || {};
+      const value = prop === "color" ? marks.color : marks.background;
+      const parsed = !isDefault && value ? parseColor(value) : null;
+      if (parsed) {
+        const hsv = rgbToHsv(parsed.r, parsed.g, parsed.b);
+        if (hsv.s === 0) hsv.h = lastHue;
+        else lastHue = hsv.h;
+        return hsv;
       }
-    });
+      if (prop === "color") {
+        return { h: lastHue, s: 1, v: 0.85 };
+      }
+      const def = parseColor("#0052d9");
+      return rgbToHsv(def.r, def.g, def.b);
+    }
+
+    function renderPanel(container, prop, options = {}) {
+      if (!container || !["color", "background"].includes(prop)) return null;
+      destroyContainer(container);
+      const panel = {
+        prop,
+        format: getFormat(),
+        hsv: { h: lastHue, s: 1, v: 0.85 },
+        isDefault: true,
+        currentHex: "",
+        root: null,
+        recentTimer: null,
+        cleanups: [],
+        options: { ...options, prop },
+      };
+      container.innerHTML = markup(panel);
+      panel.root = container.querySelector("[data-rt-cp-root]");
+      panel.root.querySelector("[data-rt-cp-format]").value = panel.format;
+      container.setAttribute("role", "dialog");
+      container.setAttribute("aria-label", prop === "color" ? t("字体颜色") : t("背景颜色"));
+      container.__rtCpPanel = panel;
+      panels.add(panel);
+      bindPanel(panel);
+
+      const marks = deps.getMarks?.() || {};
+      const initialValue = prop === "color" ? marks.color : marks.background;
+      panel.isDefault = !initialValue || (panel.prop === "background" && !parseColor(initialValue));
+      panel.hsv = computeInitialHsv(prop, panel.isDefault);
+      renderVisual(panel);
+      renderRecent(panel);
+      initPresetRoving(panel);
+
+      if (options.activate !== false) activatePanel(container, options);
+      return panel;
+    }
+
+    function activatePanel(container, options = {}) {
+      const panel = container?.__rtCpPanel;
+      if (!panel) return false;
+      if (options && Object.keys(options).length) {
+        panel.options = { ...panel.options, ...options, prop: panel.prop };
+      }
+      const marks = deps.getMarks?.() || {};
+      const value = panel.prop === "color" ? marks.color : marks.background;
+      const parsed = value ? parseColor(value) : null;
+      panel.isDefault = !parsed;
+      panel.hsv = computeInitialHsv(panel.prop, panel.isDefault);
+      renderVisual(panel);
+      renderRecent(panel);
+      initPresetRoving(panel);
+      activePanel = panel;
+      if (!pinnedByUs) {
+        pinnedByUs = Boolean(deps.pinSelection?.());
+      }
+      return true;
+    }
+
+    function close() {
+      for (const panel of Array.from(panels)) {
+        if (panel.recentTimer) { clearTimeout(panel.recentTimer); panel.recentTimer = null; }
+      }
+      if (pinnedByUs) {
+        deps.restoreAndUnpinSelection?.();
+        pinnedByUs = false;
+      }
+      activePanel = null;
+    }
+
+    function refreshLocale() {
+      for (const panel of Array.from(panels)) {
+        const container = panel.root?.closest("[data-rt-color-panel]") || panel.root?.parentElement;
+        if (!container || !container.isConnected) {
+          if (container) destroyContainer(container);
+          continue;
+        }
+        const opts = { ...panel.options, activate: activePanel === panel };
+        renderPanel(container, panel.prop, opts);
+      }
+    }
+
+    return {
+      PRESETS,
+      PRESET_ROWS,
+      RECENT_LIMIT,
+      renderPanel,
+      activatePanel,
+      destroyPanel: destroyContainer,
+      close,
+      addRecentColor,
+      getRecentColors,
+      clearRecentColors() { saveRecentColors([]); for (const p of panels) renderRecent(p); },
+      refreshLocale,
+    };
   }
 
-  function focusableItems() {
-    if (!popover) return [];
-    return Array.from(
-      popover.querySelectorAll(
-        'input:not([disabled]):not([hidden]), [tabindex]:not([tabindex="-1"])'
-      )
-    ).filter(
-      (item) => !item.hidden && item.getAttribute("aria-hidden") !== "true" && item.offsetParent !== null
-    );
-  }
+  global.RTColorPickerEngine = { createEngine, PRESETS, PRESET_ROWS };
+})(typeof window !== "undefined" ? window : globalThis);
 
-  function mount() {
-    const node = ensureMounted();
-    bindPickerEvents();
-    return node;
-  }
 
-  function close({ restoreFocus = false } = {}) {
-    if (!state) return false;
-    const anchor = state.anchorButton;
-    // Put the original editor selection back before releasing the pin so the
-    // main palette behind this picker still targets the same characters.
-    RT.restorePinnedSelection?.();
-    RT.unpinSelection?.();
-    state = null;
-    if (popover) popover.hidden = true;
-    anchor?.setAttribute("aria-expanded", "false");
-    if (restoreFocus && anchor?.isConnected && anchor.offsetParent !== null) {
-      anchor.focus({ preventScroll: true });
+(() => {
+  const RT = window.VeinRichText;
+  if (!RT) return;
+  const Engine = window.RTColorPickerEngine;
+  if (!Engine) return;
+  const engine = Engine.createEngine({
+    t: (source, params) => t(source, params),
+    parseColor: RT.parseColor,
+    getMarks: () => RT.effectiveMarks?.().marks || {},
+    applyLiveColor: (prop, value) => {
+      RT.applyColor?.(prop, value);
+      RT.core?.updateEditorToolbar?.();
+    },
+    selectPreset: (prop, value) => {
+      RT.applyColor?.(prop, value);
+      RT.core?.updateEditorToolbar?.();
+    },
+    beginBatch: () => RT.core?.beginHistoryBatch?.(),
+    endBatch: () => RT.core?.endHistoryBatch?.(),
+    pinSelection: () => Boolean(RT.pinSelection?.()),
+    restoreAndUnpinSelection: () => {
+      RT.restorePinnedSelection?.();
+      RT.unpinSelection?.();
+    },
+  });
+  function renderPanel(popover) {
+    if (!popover) return false;
+    const host = popover.querySelector("[data-rt-color-panel]");
+    if (!host || host.offsetParent === null) return false;
+    if (host.__rtCpPanel && host.querySelector(".rt-cp")) return true;
+    const prop = popover.id === "rtBgColorPop" ? "background" : "color";
+    engine.renderPanel(host, prop, { activate: true });
+    const input = host.querySelector("[data-rt-cp-input]");
+    if (input) {
+      input.focus({ preventScroll: true });
+      input.select();
     }
     return true;
   }
-
-  function open(anchorButton, prop) {
-    if (!anchorButton || !["color", "background"].includes(prop)) return false;
-    const parent = anchorButton.closest(".rt-popover");
-    if (!parent) return false;
-    close();
-    RT.pinSelection?.();
-    const node = mount();
-    const marks = RT.effectiveMarks?.().marks || {};
-    const parsed =
-      RT.parseColor(marks[prop]) ||
-      RT.parseColor(DEFAULTS[prop]) || { r: 29, g: 78, b: 216, a: 1 };
-    state = {
-      parent,
-      anchorButton,
-      prop,
-      hsv: rgbToHsv(parsed.r, parsed.g, parsed.b),
-      alpha: Number.isFinite(parsed.a) ? clamp01(parsed.a) : 1,
-    };
-    anchorButton.setAttribute("aria-expanded", "true");
-    node.hidden = false;
-    render();
-    positionPopover();
-    window.requestAnimationFrame(() => {
-      if (!state || !popover || popover.hidden) return;
-      positionPopover();
-      const hex = popover.querySelector(HEX_INPUT);
-      if (hex) {
-        hex.focus({ preventScroll: true });
-        hex.select();
-      }
-    });
-    return true;
-  }
-
   RT.colorPicker = {
-    mount,
-    open,
-    close,
-    isOpen: () => Boolean(state),
+    mount() {},
+    renderPanel,
+    open(anchor, prop) {
+      const pop = document.getElementById(prop === "background" ? "rtBgColorPop" : "rtTextColorPop");
+      return renderPanel(pop);
+    },
+    close() {
+      engine.close();
+    },
+    isOpen() {
+      return Boolean(document.querySelector(".rt-color-panel-host .rt-cp"));
+    },
+    addRecentColor(value) { return engine.addRecentColor(value); },
+    getRecentColors() { return engine.getRecentColors(); },
   };
-
-  function applyStaticLabels() {
-    if (!popover) return;
-    popover.setAttribute("aria-label", t("自定义颜色"));
-    const label = (selector, text) =>
-      popover.querySelector(selector)?.setAttribute("aria-label", text);
-    label("[data-rt-hue]", t("色相"));
-    label("[data-rt-sv-field]", t("饱和度与明度"));
-    label("[data-rt-alpha]", t("透明度"));
-    label(HEX_INPUT, t("十六进制颜色值"));
-    label('[data-rt-channel="a"]', t("透明度百分比"));
-    label('[data-rt-channel="r"]', t("红通道"));
-    label('[data-rt-channel="g"]', t("绿通道"));
-    label('[data-rt-channel="b"]', t("蓝通道"));
-  }
-
-  subscribeLocale(() => {
-    if (!popover) return;
-    applyStaticLabels();
-    if (state) render();
-  });
 })();

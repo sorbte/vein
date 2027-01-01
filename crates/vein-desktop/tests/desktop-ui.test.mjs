@@ -7077,29 +7077,51 @@ test("rich-text toolbar exposes the approved groups and the text-style menu", as
   await assertNoRuntimeErrors();
 });
 
-test("rich-text color popovers, automatic foreground and custom picker update the selection", async () => {
+test("rich-text colour panel, automatic foreground and unified image-2 picker update the selection", async () => {
   await gotoFresh();
   await enterEdit();
   await sleep(220);
+  await evaluate(`(() => { try { localStorage.removeItem("vein.rt.recentColors.v1"); localStorage.removeItem("vein.rt.colorFormat.v1"); } catch {} })()`);
   await selectLeadPrefix(4);
   await waitFor(`!document.getElementById("rtTextColorBtn")?.disabled`, { label: "text color enabled" });
   await evaluate(`document.querySelector("#rtTextColorBtn").click()`);
-  await waitFor(`Boolean(document.querySelector("#rtTextColorPop"))`, { label: "text color palette" });
+  await waitFor(`Boolean(document.querySelector("#rtTextColorPop"))`, { label: "text color panel" });
+  await waitFor(`Boolean(document.querySelector("#rtTextColorPop .rt-cp"))`, { label: "unified colour panel rendered" });
   let palette = await evaluate(`(() => {
     const popover = document.querySelector("#rtTextColorPop");
     const rect = popover.getBoundingClientRect();
+    const style = getComputedStyle(popover);
     return {
-      swatches: popover.querySelectorAll(".rt-swatch-grid .rt-swatch").length,
-      resets: popover.querySelectorAll('[data-rt-color-value=""]').length,
+      swatches: popover.querySelectorAll(".rt-cp-presets .rt-cp-swatch").length,
+      resets: popover.querySelectorAll("[data-rt-cp-reset]").length,
+      width: Math.round(rect.width),
+      padding: style.padding,
+      radius: style.borderRadius,
       withinViewport:
         rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight,
       expanded: document.querySelector("#rtTextColorBtn")?.getAttribute("aria-expanded"),
     };
   })()`);
-  assert.deepEqual(palette, { swatches: 32, resets: 1, withinViewport: true, expanded: "true" });
-  await evaluate(`document.querySelector('#rtTextColorPop [data-rt-color-value="#dc2626"]').click()`);
-  await waitFor(`!document.querySelector("#rtTextColorPop")`, { label: "text color palette closes after picking" });
-  await sleep(200);
+  assert.equal(palette.swatches, 80);
+  assert.equal(palette.resets, 1);
+  assert.equal(palette.padding, "12px");
+  assert.equal(palette.radius, "12px");
+  assert.equal(palette.withinViewport, true);
+  assert.equal(palette.expanded, "true");
+  assert.ok(palette.width >= 250 && palette.width <= 260, `picker width ${palette.width}`);
+  await evaluate(`document.querySelector('#rtTextColorPop .rt-cp-presets .rt-cp-swatch[data-rt-color-value="#0052d9"]').click()`);
+  await waitFor(
+    `Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.color === "rgb(0, 82, 217)")`,
+    { label: "preset colour applies live" },
+  );
+  assert.equal(await evaluate(`Boolean(document.querySelector("#rtTextColorPop"))`), true, "preset click keeps the panel open for continued tuning");
+  assert.equal(
+    await evaluate(`document.querySelector('#rtTextColorPop .rt-cp-presets .rt-cp-swatch[data-rt-color-value="#0052d9"]')?.getAttribute("aria-checked")`),
+    "true",
+  );
+  await keydown(null, "Escape");
+  await waitFor(`!document.querySelector("#rtTextColorPop")`, { label: "text color panel closes with Escape" });
+  await sleep(160);
   let colored = await evaluate(`(() => {
     const lead = document.querySelector("#blocks .doc-lede");
     const span = Array.from(lead.querySelectorAll("span")).find(
@@ -7112,22 +7134,27 @@ test("rich-text color popovers, automatic foreground and custom picker update th
       pressed: document.querySelector("#rtTextColorBtn")?.getAttribute("aria-pressed"),
     };
   })()`);
-  assert.equal(colored.color, "rgb(220, 38, 38)", JSON.stringify(colored));
+  assert.equal(colored.color, "rgb(0, 82, 217)", JSON.stringify(colored));
   assert.equal(colored.text, "这一页把", JSON.stringify(colored));
-  assert.ok(colored.model.includes("color: rgb(220, 38, 38)"), colored.model);
+  assert.ok(colored.model.includes("color: rgb(0, 82, 217)"), colored.model);
   assert.equal(colored.pressed, "true");
 
   await selectLeadPrefix(4);
   await waitFor(`!document.getElementById("rtBgColorBtn")?.disabled`, { label: "background color enabled" });
   await evaluate(`document.querySelector("#rtBgColorBtn").click()`);
-  await waitFor(`Boolean(document.querySelector("#rtBgColorPop"))`, { label: "background palette" });
+  await waitFor(`Boolean(document.querySelector("#rtBgColorPop .rt-cp"))`, { label: "background panel" });
   assert.equal(
-    await evaluate(`document.querySelectorAll("#rtBgColorPop .rt-swatch-grid .rt-swatch").length`),
-    40,
+    await evaluate(`document.querySelectorAll("#rtBgColorPop .rt-cp-presets .rt-cp-swatch").length`),
+    80,
   );
-  await evaluate(`document.querySelector('#rtBgColorPop [data-rt-color-value="#fef3c7"]').click()`);
-  await waitFor(`!document.querySelector("#rtBgColorPop")`, { label: "background palette closes after picking" });
-  await sleep(200);
+  await evaluate(`document.querySelector('#rtBgColorPop .rt-cp-presets .rt-cp-swatch[data-rt-color-value="#fbf7e6"]').click()`);
+  await waitFor(
+    `Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.backgroundColor === "rgb(251, 247, 230)")`,
+    { label: "background preset applies live" },
+  );
+  await keydown(null, "Escape");
+  await waitFor(`!document.querySelector("#rtBgColorPop")`, { label: "background panel closes after Escape" });
+  await sleep(180);
   colored = await evaluate(`(() => {
     const lead = document.querySelector("#blocks .doc-lede");
     const span = Array.from(lead.querySelectorAll("span")).find(
@@ -7143,12 +7170,12 @@ test("rich-text color popovers, automatic foreground and custom picker update th
       model: window.VeinRichText.core.activeNote().blocks[0].html?.slice(0, 240) || "",
     };
   })()`);
-  assert.equal(colored.background, "rgb(254, 243, 199)", JSON.stringify(colored));
-  assert.equal(colored.auto, false, "an explicit red foreground must not be replaced by automatic dark ink");
+  assert.equal(colored.background, "rgb(251, 247, 230)", JSON.stringify(colored));
+  assert.equal(colored.auto, false, "an explicit blue foreground must not be replaced by automatic dark ink");
   assert.equal(colored.text, "这一页把");
-  assert.equal(colored.computedColor, "rgb(220, 38, 38)");
-  assert.equal(colored.computedBackground, "rgb(254, 243, 199)");
-  assert.ok(colored.model.includes("background-color: rgb(254, 243, 199)"), colored.model);
+  assert.equal(colored.computedColor, "rgb(0, 82, 217)");
+  assert.equal(colored.computedBackground, "rgb(251, 247, 230)");
+  assert.ok(colored.model.includes("background-color: rgb(251, 247, 230)"), colored.model);
 
   // A fresh highlight without a custom text colour gets readable dark ink.
   await gotoFresh();
@@ -7157,10 +7184,15 @@ test("rich-text color popovers, automatic foreground and custom picker update th
   await selectLeadPrefix(4);
   await waitFor(`!document.getElementById("rtBgColorBtn")?.disabled`, { label: "background color enabled on fresh page" });
   await evaluate(`document.querySelector("#rtBgColorBtn").click()`);
-  await waitFor(`Boolean(document.querySelector("#rtBgColorPop"))`, { label: "background palette on fresh page" });
-  await evaluate(`document.querySelector('#rtBgColorPop [data-rt-color-value="#fef3c7"]').click()`);
-  await waitFor(`!document.querySelector("#rtBgColorPop")`, { label: "background picked on fresh page" });
-  await sleep(200);
+  await waitFor(`Boolean(document.querySelector("#rtBgColorPop .rt-cp"))`, { label: "background panel on fresh page" });
+  await evaluate(`document.querySelector('#rtBgColorPop .rt-cp-presets .rt-cp-swatch[data-rt-color-value="#fbf7e6"]').click()`);
+  await waitFor(
+    `Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.backgroundColor === "rgb(251, 247, 230)")`,
+    { label: "background picked on fresh page" },
+  );
+  await keydown(null, "Escape");
+  await waitFor(`!document.querySelector("#rtBgColorPop")`, { label: "background picked on fresh page closes" });
+  await sleep(180);
   colored = await evaluate(`(() => {
     const lead = document.querySelector("#blocks .doc-lede");
     const span = Array.from(lead.querySelectorAll("span")).find(
@@ -7177,83 +7209,227 @@ test("rich-text color popovers, automatic foreground and custom picker update th
       model: window.VeinRichText.core.activeNote().blocks[0].html?.slice(0, 260) || "",
     };
   })()`);
-  assert.equal(colored.background, "rgb(254, 243, 199)", JSON.stringify(colored));
+  assert.equal(colored.background, "rgb(251, 247, 230)", JSON.stringify(colored));
   assert.equal(colored.autoAnywhere, true);
   assert.equal(colored.computedColor, "rgb(23, 24, 26)");
   assert.ok(colored.model.includes("rt-auto-color"), JSON.stringify(colored));
-  assert.ok(colored.model.includes("background-color: rgb(254, 243, 199)"), colored.model);
+  assert.ok(colored.model.includes("background-color: rgb(251, 247, 230)"), colored.model);
 
-  // Custom picker: live HEX/RGBA input, invalid feedback, main palette stays
-  // behind, and Esc closes only the secondary picker first.
+  // Unified panel: live HEX / RGB input, invalid feedback, recent-colour pin,
+  // and one Escape closes the whole panel returning focus to the editor.
   await gotoFresh();
   await enterEdit();
   await sleep(220);
+  await evaluate(`(() => { try { localStorage.removeItem("vein.rt.recentColors.v1"); localStorage.removeItem("vein.rt.colorFormat.v1"); } catch {} })()`);
   await selectLeadPrefix(4);
-  await waitFor(`!document.getElementById("rtTextColorBtn")?.disabled`, { label: "text color enabled for custom picker" });
+  await waitFor(`!document.getElementById("rtTextColorBtn")?.disabled`, { label: "text color enabled for unified panel" });
   await evaluate(`document.querySelector("#rtTextColorBtn").click()`);
-  await waitFor(`Boolean(document.querySelector("#rtTextColorPop"))`, { label: "main text palette for custom picker" });
-  await evaluate(`document.querySelector('#rtTextColorPop [data-rt-color-custom="color"]').click()`);
-  await waitFor(`!document.querySelector("#rtCustomColorPop")?.hidden`, { label: "custom color picker opens" });
-  await sleep(80);
+  await waitFor(`Boolean(document.querySelector("#rtTextColorPop .rt-cp"))`, { label: "unified colour panel opens" });
+  await sleep(60);
   const picker = await evaluate(`(() => {
-    const node = document.querySelector("#rtCustomColorPop");
-    const rect = node.getBoundingClientRect();
+    const popover = document.querySelector("#rtTextColorPop");
+    const node = popover.querySelector(".rt-cp");
+    const rect = popover.getBoundingClientRect();
     return {
-      inputs: Array.from(node.querySelectorAll("input")).map((input) => input.id || input.dataset.rtChannel),
-      sliders: Array.from(node.querySelectorAll("[role=slider]")).map((slider) => slider.getAttribute("aria-label")),
+      inputs: popover.querySelectorAll("input").length,
+      hasInput: Boolean(popover.querySelector("[data-rt-cp-input]")),
+      hasRgbSelect: popover.querySelector("[data-rt-cp-format]")?.value === "hex",
+      sliders: Array.from(popover.querySelectorAll("[role=slider]")).map((slider) => slider.getAttribute("aria-label")),
+      recentAdd: Boolean(popover.querySelector("[data-rt-cp-add]")),
+      recentCount: popover.querySelectorAll("[data-rt-cp-recent] .rt-cp-swatch").length,
       mainPaletteOpen: Boolean(document.querySelector("#rtTextColorPop")),
+      panelWidth: Math.round(rect.width),
       withinViewport:
         rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight,
-      activeId: document.activeElement?.id || "",
+      activeIsInput: document.activeElement?.matches?.("[data-rt-cp-input]") === true,
+      nodeConnected: Boolean(node),
     };
   })()`);
-  assert.deepEqual(picker.inputs, ["rtCustomHex", "a", "r", "g", "b"]);
-  assert.deepEqual(picker.sliders, ["色相", "饱和度与明度", "透明度"]);
+  assert.equal(picker.inputs, 1);
+  assert.equal(picker.hasInput, true);
+  assert.equal(picker.hasRgbSelect, true);
+  assert.deepEqual(picker.sliders, ["饱和度与明度", "色相"]);
+  assert.equal(picker.recentAdd, true);
+  assert.equal(picker.recentCount, 0);
   assert.equal(picker.mainPaletteOpen, true);
+  assert.ok(picker.panelWidth >= 250 && picker.panelWidth <= 260, `picker width ${picker.panelWidth}`);
   assert.equal(picker.withinViewport, true);
-  assert.equal(picker.activeId, "rtCustomHex");
+  assert.equal(picker.activeIsInput, true);
+  assert.equal(picker.nodeConnected, true);
 
-  await setInput("#rtCustomHex", "0EA5E9");
+  await setInput("#rtTextColorPop [data-rt-cp-input]", "0EA5E9");
   await waitFor(
     `Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.color === "rgb(14, 165, 233)")`,
     { label: "custom hex colour applies live" },
   );
   assert.equal(await evaluate(`document.querySelector("#rtTextColorPop") !== null`), true);
-  assert.equal(await evaluate(`document.querySelector("#rtCustomHex")?.getAttribute("aria-invalid")`), null);
-  await setInput("#rtCustomHex", "ZZ");
+  assert.equal(await evaluate(`document.querySelector("#rtTextColorPop [data-rt-cp-input]")?.getAttribute("aria-invalid")`), null);
+  await setInput("#rtTextColorPop [data-rt-cp-input]", "ZZ");
   await sleep(100);
-  assert.equal(await evaluate(`document.querySelector("#rtCustomHex")?.getAttribute("aria-invalid")`), "true");
+  assert.equal(await evaluate(`document.querySelector("#rtTextColorPop [data-rt-cp-input]")?.getAttribute("aria-invalid")`), "true");
   assert.equal(
     await evaluate(`Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.color === "rgb(14, 165, 233)")`),
     true,
     "invalid hex leaves the last valid colour applied",
   );
-  await setInput("#rtCustomHex", "0EA5E9");
-  await sleep(60);
-  await setInput('#rtCustomColorPop [data-rt-channel="a"]', "50");
-  await waitFor(
-    `Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.color === "rgba(14, 165, 233, 0.5)")`,
-    { label: "custom alpha applies live" },
-  );
+  await setInput("#rtTextColorPop [data-rt-cp-input]", "0EA5E9");
+  await sleep(80);
+  await evaluate(`(() => {
+    const format = document.querySelector("#rtTextColorPop [data-rt-cp-format]");
+    format.value = "rgb";
+    format.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  assert.equal(await evaluate(`document.querySelector("#rtTextColorPop [data-rt-cp-input]")?.value`), "14, 165, 233");
+  await setInput("#rtTextColorPop [data-rt-cp-input]", "300, 0, 0");
+  await sleep(80);
+  assert.equal(await evaluate(`document.querySelector("#rtTextColorPop [data-rt-cp-input]")?.getAttribute("aria-invalid")`), "true");
+  await setInput("#rtTextColorPop [data-rt-cp-input]", "14, 165, 233");
+  await sleep(80);
+  assert.equal(await evaluate(`document.querySelector("#rtTextColorPop [data-rt-cp-input]")?.getAttribute("aria-invalid")`), null);
   const customModel = await evaluate(`window.VeinRichText.core.activeNote().blocks[0].html?.slice(0, 200) || ""`);
-  assert.ok(customModel.includes("rgba(14, 165, 233, 0.5)"), customModel);
-
-  await keydown('#rtCustomColorPop [data-rt-channel="a"]', "Escape");
-  await waitFor(`document.querySelector("#rtCustomColorPop")?.hidden === true`, { label: "Esc closes custom picker" });
-  assert.equal(await evaluate(`Boolean(document.querySelector("#rtTextColorPop"))`), true, "Esc must leave the main palette open");
-  assert.equal(
-    await evaluate(`document.activeElement?.matches?.('#rtTextColorPop [data-rt-color-custom="color"]')`),
-    true,
-    "closing the picker restores focus to its trigger",
-  );
-  await keydown(null, "Escape");
-  await waitFor(`!document.querySelector("#rtTextColorPop")`, { label: "second Esc closes main palette" });
-  assert.equal(await evaluate(`document.querySelector("#rtCustomColorPop")?.hidden === true`), true);
+  assert.ok(customModel.includes("color: rgb(14, 165, 233)"), customModel);
+  await evaluate(`document.querySelector("#rtTextColorPop [data-rt-cp-add]").click()`);
+  assert.equal(await evaluate(`document.querySelectorAll("#rtTextColorPop [data-rt-cp-recent] .rt-cp-swatch").length`), 1);
+  assert.equal(await evaluate(`document.querySelector('#rtTextColorPop [data-rt-cp-recent] .rt-cp-swatch')?.getAttribute("data-rt-color-value")`), "#0ea5e9");
+  await keydown('#rtTextColorPop [data-rt-cp-input]', "Escape");
+  await waitFor(`!document.querySelector("#rtTextColorPop")`, { label: "Escape closes the unified colour panel" });
+  await sleep(100);
+  assert.equal(await evaluate(`Boolean(document.querySelector("#rtCustomColorPop"))`), false, "legacy secondary ring picker is gone");
   assert.equal(
     await evaluate(`Boolean(document.activeElement?.closest?.("#blocks .doc-lede"))`),
     true,
-    "closing the main palette with Esc returns keyboard focus to the editor selection",
+    "closing the colour panel with Escape returns keyboard focus to the editor selection",
   );
+  await assertNoRuntimeErrors();
+});
+
+test("one slow colour drag records a single undo step and recent colours persist safely", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  await evaluate(`(() => { try { localStorage.removeItem("vein.rt.recentColors.v1"); localStorage.removeItem("vein.rt.colorFormat.v1"); } catch {} })()`);
+  await selectLeadPrefix(4);
+  await waitFor(`!document.getElementById("rtTextColorBtn")?.disabled`, { label: "text color enabled for drag" });
+  await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    window.__beforeDragText = lead.textContent;
+    window.__hadColorBefore = Array.from(lead.querySelectorAll("span")).some((span) => span.style.color);
+  })()`);
+  await evaluate(`document.querySelector("#rtTextColorBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtTextColorPop .rt-cp"))`, { label: "colour panel for drag" });
+  await evaluate(`(() => {
+    const sv = document.querySelector("#rtTextColorPop [data-rt-cp-sv]");
+    const rect = sv.getBoundingClientRect();
+    const make = (type, fx, fy) => new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      clientX: rect.left + rect.width * fx,
+      clientY: rect.top + rect.height * fy,
+      button: 0,
+      buttons: type === "pointerup" ? 0 : 1,
+      pointerId: 7,
+      pointerType: "mouse",
+      isPrimary: true,
+    });
+    window.__slowDrag = async () => {
+      sv.dispatchEvent(make("pointerdown", 0.15, 0.85));
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      for (const [fx, fy, wait] of [[0.3, 0.72, 180], [0.45, 0.58, 360], [0.58, 0.46, 820], [0.68, 0.36, 180]]) {
+        sv.dispatchEvent(make("pointermove", fx, fy));
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+      sv.dispatchEvent(make("pointerup", 0.68, 0.36));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    };
+  })()`);
+  await evaluate(`window.__slowDrag()`);
+  await waitFor(
+    `Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.color && !span.closest(".rt-seed"))`,
+    { label: "slow drag applies colour live" },
+  );
+  const dragState = await evaluate(`(() => {
+    const popover = document.querySelector("#rtTextColorPop");
+    return {
+      panelOpen: Boolean(popover),
+      recents: Array.from(popover?.querySelectorAll("[data-rt-cp-recent] .rt-cp-swatch") || []).map((node) => node.getAttribute("data-rt-color-value")),
+      input: popover?.querySelector("[data-rt-cp-input]")?.value || "",
+    };
+  })()`);
+  assert.equal(dragState.panelOpen, true);
+  assert.ok(dragState.recents.length >= 1, JSON.stringify(dragState));
+  assert.match(dragState.input, /^#[0-9a-fA-F]{6}$/);
+  await keydown(null, "Escape");
+  await waitFor(`!document.querySelector("#rtTextColorPop")`, { label: "colour panel closes after drag" });
+  await sleep(120);
+  assert.equal(
+    await evaluate(`document.querySelector('[data-tool-id="undo"]')?.disabled`),
+    false,
+    "the drag produced an undo step",
+  );
+  await evaluate(`document.querySelector('[data-tool-id="undo"]').click()`);
+  await sleep(180);
+  const undone = await evaluate(`(() => {
+    const lead = document.querySelector("#blocks .doc-lede");
+    return {
+      hasColor: Array.from(lead.querySelectorAll("span")).some((span) => span.style.color),
+      text: lead.textContent,
+      undoDisabled: document.querySelector('[data-tool-id="undo"]')?.disabled,
+      redoDisabled: document.querySelector('[data-tool-id="redo"]')?.disabled,
+    };
+  })()`);
+  assert.equal(undone.hasColor, false, "one undo removes the whole drag colour");
+  assert.equal(undone.text, await evaluate(`window.__beforeDragText`));
+  assert.equal(undone.undoDisabled, true, "a slow drag is one undo step, not several");
+  assert.equal(undone.redoDisabled, false);
+  // Recent colours survive a fresh load and corrupted storage falls back safely.
+  await evaluate(`(() => {
+    try {
+      localStorage.setItem("vein.rt.recentColors.v1", JSON.stringify(["not-a-color", ${JSON.stringify(dragState.input)}]));
+      localStorage.setItem("vein.rt.colorFormat.v1", "rgb");
+    } catch {}
+  })()`);
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  await selectLeadPrefix(4);
+  await waitFor(`!document.getElementById("rtTextColorBtn")?.disabled`, { label: "text color enabled after reload" });
+  await evaluate(`document.querySelector("#rtTextColorBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtTextColorPop .rt-cp"))`, { label: "colour panel after reload" });
+  const persisted = await evaluate(`(() => {
+    const popover = document.querySelector("#rtTextColorPop");
+    return {
+      recents: Array.from(popover.querySelectorAll("[data-rt-cp-recent] .rt-cp-swatch")).map((node) => node.getAttribute("data-rt-color-value")),
+      format: popover.querySelector("[data-rt-cp-format]")?.value,
+      input: popover.querySelector("[data-rt-cp-input]")?.value || "",
+    };
+  })()`);
+  assert.deepEqual(persisted.recents, [dragState.input.toLowerCase()]);
+  assert.equal(persisted.format, "rgb");
+  assert.match(persisted.input, /^\d{1,3}, \d{1,3}, \d{1,3}$/);
+  await evaluate(`(() => {
+    try {
+      localStorage.setItem("vein.rt.recentColors.v1", "{broken json");
+      localStorage.setItem("vein.rt.colorFormat.v1", "bogus");
+    } catch {}
+  })()`);
+  await keydown(null, "Escape");
+  await waitFor(`!document.querySelector("#rtTextColorPop")`, { label: "colour panel closes before corruption reload" });
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  await selectLeadPrefix(4);
+  await waitFor(`!document.getElementById("rtTextColorBtn")?.disabled`, { label: "text color enabled after corrupt storage" });
+  await evaluate(`document.querySelector("#rtTextColorBtn").click()`);
+  await waitFor(`Boolean(document.querySelector("#rtTextColorPop .rt-cp"))`, { label: "colour panel survives corrupt storage" });
+  const fallback = await evaluate(`(() => {
+    const popover = document.querySelector("#rtTextColorPop");
+    return {
+      recentCount: popover.querySelectorAll("[data-rt-cp-recent] .rt-cp-swatch").length,
+      format: popover.querySelector("[data-rt-cp-format]")?.value,
+    };
+  })()`);
+  assert.equal(fallback.recentCount, 0);
+  assert.equal(fallback.format, "hex");
   await assertNoRuntimeErrors();
 });
 
@@ -7996,8 +8172,10 @@ test("rich block presentation survives save and Markdown reload in a native-back
     await waitFor(`Boolean(document.querySelector("#rtTextColorPop"))`, {
       label: "text colour palette in native mock",
     });
-    await evaluate(`document.querySelector('#rtTextColorPop [data-rt-color-value="#dc2626"]').click()`);
-    await waitFor(`!document.querySelector("#rtTextColorPop")`, { label: "text colour picked in native mock" });
+    await evaluate(`document.querySelector('#rtTextColorPop .rt-cp-presets .rt-cp-swatch[data-rt-color-value="#0052d9"]').click()`);
+    await waitFor(`Boolean(Array.from(document.querySelectorAll("#rtTextColorPop .rt-cp-presets .rt-cp-swatch")).find((swatch) => swatch.getAttribute("data-rt-color-value") === "#0052d9" && swatch.getAttribute("aria-checked") === "true"))`, { label: "text colour picked in native mock" });
+    await keydown(null, "Escape");
+    await waitFor(`!document.querySelector("#rtTextColorPop")`, { label: "text colour panel closed in native mock" });
     await sleep(220);
     const inlineColour = await evaluate(`(() => {
       const lead = document.querySelector("#blocks .doc-lede");
@@ -8009,10 +8187,10 @@ test("rich block presentation survives save and Markdown reload in a native-back
       return { text: span?.textContent || "", color: span?.style.color || "", model: model?.html || "" };
     })()`);
     assert.equal(inlineColour.text, "第一段正", JSON.stringify(inlineColour));
-    assert.equal(inlineColour.color, "rgb(220, 38, 38)");
-    assert.ok(inlineColour.model.includes("color: rgb(220, 38, 38)"), inlineColour.model);
+    assert.equal(inlineColour.color, "rgb(0, 82, 217)");
+    assert.ok(inlineColour.model.includes("color: rgb(0, 82, 217)"), inlineColour.model);
     await waitFor(
-      `window.__backend.calls.some((entry) => entry.cmd === "vein_save" && typeof entry.args.request.markdown === "string" && entry.args.request.markdown.includes("color: rgb(220, 38, 38)"))`,
+      `window.__backend.calls.some((entry) => entry.cmd === "vein_save" && typeof entry.args.request.markdown === "string" && entry.args.request.markdown.includes("color: rgb(0, 82, 217)"))`,
       { timeout: 8000, label: "autosave of inline colour from the rich-text controller" },
     );
 
@@ -8114,7 +8292,7 @@ test("rich block presentation survives save and Markdown reload in a native-back
       );
       return { text: span?.textContent || "", color: span?.style.color || "" };
     })()`);
-    assert.deepEqual(restoredColour, { text: "第一段正", color: "rgb(220, 38, 38)" });
+    assert.deepEqual(restoredColour, { text: "第一段正", color: "rgb(0, 82, 217)" });
     await assertNoRuntimeErrors();
   } finally {
     await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });

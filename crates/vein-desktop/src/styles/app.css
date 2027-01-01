@@ -1858,8 +1858,8 @@ html[data-theme="light"] .app {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 5px 6px;
-  border-radius: 10px;
+  padding: 4px;
+  border-radius: var(--popup-radius);
 }
 
 .link-hover-btn {
@@ -1890,10 +1890,10 @@ html[data-theme="light"] .app {
   z-index: 110;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   width: min(340px, calc(100vw - 24px));
-  padding: 20px;
-  border-radius: 10px;
+  padding: var(--popup-pad);
+  border-radius: var(--popup-radius);
   background: var(--c-212121);
 }
 
@@ -4005,12 +4005,12 @@ html[data-theme="light"] .app {
   top: 0;
   left: 0;
   z-index: 100;
-  width: 190px;
-  padding: 10px 11px 9px;
-  border: 1px solid var(--editor-grid-line);
-  border-radius: 10px;
+  width: 189px;
+  padding: var(--popup-pad);
+  border: 0;
+  border-radius: var(--popup-radius);
   background: var(--c-212121);
-  box-shadow: var(--shadow-pop);
+  box-shadow: var(--shadow-pop), inset 0 1px 0 var(--a-018);
 }
 
 .table-size-picker[hidden] {
@@ -4043,7 +4043,7 @@ html[data-theme="light"] .app {
 }
 
 .table-size-title {
-  margin: 0 0 8px 1px;
+  margin: 0 0 8px;
   color: var(--text-soft);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
@@ -4084,7 +4084,7 @@ html[data-theme="light"] .app {
 }
 
 .table-size-readout {
-  margin: 8px 0 0 1px;
+  margin: 8px 0 0;
   color: var(--text);
   font-family: var(--font-ui);
   font-size: 13px;
@@ -4176,7 +4176,7 @@ html[data-theme="light"] .app {
   align-items: center;
   gap: 2px;
   padding: 4px;
-  border-radius: 10px;
+  border-radius: var(--popup-radius);
   background: var(--c-212121);
   animation: fade-in var(--dur-fast) var(--ease);
 }
@@ -5016,7 +5016,7 @@ html[data-theme="light"] .app {
 .dialog {
   width: min(360px, 100%);
   padding: var(--modal-inset);
-  border-radius: var(--radius-card);
+  border-radius: 16px;
   background: var(--c-212121);
   box-shadow: var(--shadow-pop), inset 0 1px 0 var(--a-018);
   text-align: left;
@@ -5380,7 +5380,7 @@ html[data-theme="light"] .app {
   flex-direction: column;
   gap: var(--popup-gap);
   overflow: visible;
-  width: 210px;
+  width: 216px;
   padding: var(--popup-pad);
   border-radius: var(--popup-radius);
   background: var(--c-212121);
@@ -5657,10 +5657,10 @@ body *::-webkit-scrollbar {
 }
 
 .date-time-pop.is-time {
-  width: 288px;
-  gap: 0;
-  padding: 12px;
-  box-shadow: var(--shadow-pop);
+  width: 304px;
+  gap: var(--popup-gap);
+  padding: var(--popup-pad);
+  box-shadow: var(--shadow-pop), inset 0 1px 0 var(--a-018);
 }
 
 .dt-head {
@@ -5669,7 +5669,7 @@ body *::-webkit-scrollbar {
   justify-content: space-between;
   gap: 8px;
   min-height: var(--control-height);
-  padding: 0 2px 2px;
+  padding: 0 0 2px;
 }
 
 .dt-title {
@@ -5814,7 +5814,7 @@ body *::-webkit-scrollbar {
   gap: 16px;
   min-height: 0;
   margin-bottom: 12px;
-  padding: 0 4px;
+  padding: 0;
 }
 
 .dt-time-meta {

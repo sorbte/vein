@@ -626,9 +626,9 @@
   padding: var(--popup-pad);
   overflow-y: auto;
   border-radius: var(--popup-radius);
-  background: var(--paper);
+  background: var(--c-212121);
   color: var(--text-soft);
-  box-shadow: var(--shadow-pop), inset 0 0 0 1px var(--line-soft);
+  box-shadow: var(--shadow-pop), inset 0 1px 0 var(--a-018);
   animation: graph-menu-in 160ms var(--ease);
 }
 
@@ -1019,7 +1019,7 @@
 }
 
 .notice-group-label {
-  margin: 1px 0 0 2px;
+  margin: 1px 0 0;
   color: var(--text-faint);
   font-size: var(--text-2xs);
   font-weight: 400;
@@ -3870,7 +3870,7 @@
   justify-content: space-between;
   gap: 24px;
   min-height: 38px;
-  padding: 0 4px;
+  padding: 0;
   border-bottom: 1px solid var(--settings-divider);
   font-size: var(--text-sm);
   line-height: 1.5;

@@ -64,12 +64,15 @@
 .app-menu-popover {
   position: fixed;
   z-index: 185;
+  display: flex;
+  flex-direction: column;
+  gap: var(--popup-gap);
   width: 244px;
-  padding: 8px;
-  border-radius: 12px;
-  background: var(--c-242424);
+  padding: var(--popup-pad);
+  border-radius: var(--popup-radius);
+  background: var(--c-212121);
   color: var(--ink);
-  box-shadow: var(--shadow-pop);
+  box-shadow: var(--shadow-pop), inset 0 1px 0 var(--a-018);
   animation: dialog-in var(--dur-fast) var(--ease);
 }
 
@@ -377,7 +380,7 @@
 
 .update-state-centered {
   align-items: center;
-  padding: 10px 10px 4px;
+  padding: 10px 0 4px;
   text-align: center;
 }
 
@@ -628,7 +631,7 @@
 }
 
 .patrol-report-head {
-  margin: 3px 2px 15px;
+  margin: 3px 0 15px;
 }
 
 .patrol-detail-title {
@@ -678,7 +681,7 @@
 }
 
 .patrol-section-label {
-  margin: 17px 0 8px 2px;
+  margin: 17px 0 8px;
   color: var(--text-muted);
   font-size: 11px;
   font-weight: 450;
@@ -690,7 +693,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 17px 2px 8px;
+  margin: 17px 0 8px;
 }
 
 .patrol-findings-head .patrol-section-label {

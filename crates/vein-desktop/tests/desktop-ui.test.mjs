@@ -8260,9 +8260,12 @@ test("interface language setting defaults to Chinese, switches to English immedi
   const readSettings = () =>
     evaluate(`(() => {
       const modal = document.querySelector(".settings-modal");
-      const choices = Array.from(modal.querySelectorAll("[data-language-choice]"));
+      const trigger = modal.querySelector("#settingsLanguageSelectTrigger");
+      const native = modal.querySelector("#settingsLanguageSelect");
+      const menu = modal.querySelector("#settingsLanguageSelectMenu");
       const modalBox = modal.getBoundingClientRect();
-      const row = modal.querySelector("#settingsLanguageControl")?.closest(".setting-row")?.getBoundingClientRect();
+      const row = trigger?.closest(".setting-row")?.getBoundingClientRect();
+      const triggerBox = trigger?.getBoundingClientRect();
       return {
         lang: document.documentElement.lang,
         dataLocale: document.documentElement.dataset.locale,
@@ -8270,11 +8273,27 @@ test("interface language setting defaults to Chinese, switches to English immedi
         modalTitle: modal.querySelector(".settings-modal-title")?.textContent?.trim() || "",
         panelTitle: modal.querySelector(".settings-panel-title")?.textContent?.trim() || "",
         languageLabel: modal.querySelector("#settingsLanguageLabel")?.textContent?.trim() || "",
-        choices: choices.map((choice) => ({
-          value: choice.dataset.languageChoice,
-          label: choice.textContent.trim(),
-          checked: choice.getAttribute("aria-checked"),
-        })),
+        languageSelect: {
+          tag: native?.tagName || "",
+          value: native?.value || "",
+          triggerText: trigger?.querySelector(".info-select-value")?.textContent?.trim() || "",
+          triggerRole: trigger?.getAttribute("role") || "",
+          expanded: trigger?.getAttribute("aria-expanded") || "",
+          triggerWidth: Math.round(triggerBox?.width ?? 0),
+          triggerHeight: Math.round(triggerBox?.height ?? 0),
+          options: Array.from(native?.options || []).map((option) => ({
+            value: option.value,
+            label: option.textContent.trim(),
+            selected: option.selected,
+          })),
+          menuOpen: Boolean(menu && !menu.hidden),
+          menuItems: Array.from(menu?.querySelectorAll(".info-select-option") || []).map((item) => ({
+            value: item.getAttribute("data-info-select-value") || "",
+            label: item.textContent.trim(),
+            selected: item.getAttribute("aria-selected") || "",
+          })),
+        },
+        oldSegmented: Boolean(modal.querySelector("#settingsLanguageControl, [data-language-choice]")),
         nav: Array.from(modal.querySelectorAll(".settings-nav-item")).map((item) => item.textContent.trim()),
         libraryTitle: document.querySelector(".workspace-title")?.textContent?.trim() || "",
         rowLeftGap: row ? Math.round(row.left - modalBox.left) : null,
@@ -8302,6 +8321,23 @@ test("interface language setting defaults to Chinese, switches to English immedi
     );
     await sleep(260);
   };
+  const chooseLanguage = async (value) => {
+    await evaluate(`document.querySelector("#settingsLanguageSelectTrigger").click()`);
+    await waitFor(`Boolean(document.querySelector("#settingsLanguageSelectMenu") && !document.querySelector("#settingsLanguageSelectMenu").hidden)`, {
+      label: "language dropdown opened",
+    });
+    const menuItems = await evaluate(
+      `Array.from(document.querySelectorAll("#settingsLanguageSelectMenu .info-select-option")).map((item) => ({ value: item.getAttribute("data-info-select-value"), selected: item.getAttribute("aria-selected") }))`,
+    );
+    assert.deepEqual(
+      menuItems.map((item) => item.value),
+      ["zh-CN", "en"],
+      "the language select offers Chinese then English",
+    );
+    await evaluate(
+      `document.querySelector('#settingsLanguageSelectMenu .info-select-option[data-info-select-value=${JSON.stringify(value)}]').click()`,
+    );
+  };
   try {
     await evaluate(`(() => { try { localStorage.removeItem("vein.desktop.language"); localStorage.removeItem(${JSON.stringify(persistedKey)}); if (window.__originalInvoke) window.__TAURI_INTERNALS__.invoke = window.__originalInvoke; } catch {} })()`);
     await gotoFresh();
@@ -8318,19 +8354,32 @@ test("interface language setting defaults to Chinese, switches to English immedi
     assert.equal(initial.modalTitle, "设置");
     assert.equal(initial.panelTitle, "外观");
     assert.equal(initial.languageLabel, "界面语言");
-    assert.deepEqual(initial.choices, [
-      { value: "zh-CN", label: "中文", checked: "true" },
-      { value: "en", label: "English", checked: "false" },
+    assert.equal(initial.oldSegmented, false, "the old segmented language control is gone");
+    assert.equal(initial.languageSelect.tag, "SELECT");
+    assert.equal(initial.languageSelect.value, "zh-CN");
+    assert.equal(initial.languageSelect.triggerText, "中文");
+    assert.equal(initial.languageSelect.triggerRole, "combobox");
+    assert.equal(initial.languageSelect.expanded, "false");
+    assert.equal(initial.languageSelect.triggerWidth, 200);
+    assert.equal(initial.languageSelect.triggerHeight, 32);
+    assert.equal(initial.languageSelect.menuOpen, false);
+    assert.deepEqual(initial.languageSelect.options, [
+      { value: "zh-CN", label: "中文", selected: true },
+      { value: "en", label: "English", selected: false },
     ]);
     assert.ok(initial.nav.includes("AI 与 MCP"));
     assert.equal(initial.libraryTitle, "笔记库");
     assert.equal(initial.savedLanguage, null, "opening the default Chinese UI does not rewrite runtime settings");
     assert.ok(initial.rowLeftGap >= 24 && initial.rowRightGap >= 24, JSON.stringify(initial));
 
-    await evaluate(`document.querySelector('[data-language-choice="en"]').click()`);
+    await chooseLanguage("en");
     await waitFor(
       `document.documentElement.lang === "en" && document.querySelector(".settings-modal-title")?.textContent?.trim() === "Settings"`,
       { label: "English interface applies immediately" },
+    );
+    await waitFor(
+      `document.querySelector("#settingsLanguageSelectMenu")?.hidden === true && document.querySelector("#settingsLanguageSelectTrigger")?.getAttribute("aria-expanded") === "false"`,
+      { label: "language dropdown closes after choosing an option" },
     );
     await waitFor(
       `document.querySelector("#toast")?.textContent?.trim() === "Interface language set to English" && localStorage.getItem(${JSON.stringify(persistedKey)})`,
@@ -8343,9 +8392,15 @@ test("interface language setting defaults to Chinese, switches to English immedi
     assert.equal(english.modalTitle, "Settings");
     assert.equal(english.panelTitle, "Appearance");
     assert.equal(english.languageLabel, "Interface language");
-    assert.deepEqual(english.choices, [
-      { value: "zh-CN", label: "中文", checked: "false" },
-      { value: "en", label: "English", checked: "true" },
+    assert.equal(english.languageSelect.value, "en");
+    assert.equal(english.languageSelect.triggerText, "English");
+    assert.equal(english.languageSelect.expanded, "false");
+    assert.equal(english.languageSelect.menuOpen, false);
+    assert.equal(english.languageSelect.triggerWidth, 200);
+    assert.equal(english.languageSelect.triggerHeight, 32);
+    assert.deepEqual(english.languageSelect.options, [
+      { value: "zh-CN", label: "中文", selected: false },
+      { value: "en", label: "English", selected: true },
     ]);
     assert.equal(english.libraryTitle, "Library");
     assert.equal(english.toast, "Interface language set to English");
@@ -8395,13 +8450,16 @@ test("interface language setting defaults to Chinese, switches to English immedi
     assert.equal(restored.title, "Vein");
     assert.equal(restored.panelTitle, "Appearance");
     assert.equal(restored.languageLabel, "Interface language");
-    assert.deepEqual(restored.choices, [
-      { value: "zh-CN", label: "中文", checked: "false" },
-      { value: "en", label: "English", checked: "true" },
+    assert.equal(restored.languageSelect.value, "en");
+    assert.equal(restored.languageSelect.triggerText, "English");
+    assert.equal(restored.languageSelect.menuOpen, false);
+    assert.deepEqual(restored.languageSelect.options, [
+      { value: "zh-CN", label: "中文", selected: false },
+      { value: "en", label: "English", selected: true },
     ]);
     assert.equal(restored.runtimeLanguage, "en");
 
-    await evaluate(`document.querySelector('[data-language-choice="zh-CN"]').click()`);
+    await chooseLanguage("zh-CN");
     await waitFor(
       `document.documentElement.lang === "zh-CN" && document.querySelector(".settings-modal-title")?.textContent?.trim() === "设置" && document.querySelector("#toast")?.textContent?.trim() === "界面语言已设为中文"`,
       { label: "switching back restores Chinese immediately" },
@@ -8411,6 +8469,13 @@ test("interface language setting defaults to Chinese, switches to English immedi
     assert.equal(chinese.panelTitle, "外观");
     assert.equal(chinese.languageLabel, "界面语言");
     assert.equal(chinese.libraryTitle, "笔记库");
+    assert.equal(chinese.languageSelect.value, "zh-CN");
+    assert.equal(chinese.languageSelect.triggerText, "中文");
+    assert.equal(chinese.languageSelect.menuOpen, false);
+    assert.deepEqual(chinese.languageSelect.options, [
+      { value: "zh-CN", label: "中文", selected: true },
+      { value: "en", label: "English", selected: false },
+    ]);
     assert.equal(chinese.savedLanguage, "zh-CN");
     assert.equal(chinese.toast, "界面语言已设为中文");
     assert.equal(chinese.shellCalls.at(-1), "zh-CN");
@@ -8470,7 +8535,11 @@ test("an invalid persisted interface language is repaired to Chinese and later s
     await waitFor(`Boolean(document.querySelector(".settings-modal .settings-nav-item"))`, { label: "settings modal after repair" });
     await evaluate(`Array.from(document.querySelectorAll(".settings-nav-item")).find((item) => item.textContent.includes("外观"))?.click()`);
     await waitFor(`document.querySelector(".settings-nav-item.is-active")?.textContent?.includes("外观")`, { label: "appearance after repair" });
-    await evaluate(`document.querySelector('[data-language-choice="en"]').click()`);
+    await evaluate(`document.querySelector("#settingsLanguageSelectTrigger").click()`);
+    await waitFor(`Boolean(document.querySelector("#settingsLanguageSelectMenu") && !document.querySelector("#settingsLanguageSelectMenu").hidden)`, {
+      label: "language dropdown opened after repair",
+    });
+    await evaluate(`document.querySelector('#settingsLanguageSelectMenu .info-select-option[data-info-select-value="en"]').click()`);
     await waitFor(
       `document.documentElement.lang === "en" && window.__backend.runtimeSettings?.ui?.language === "en" && document.querySelector(".settings-modal-title")?.textContent?.trim() === "Settings"`,
       { label: "language change still saves after repairing the invalid value" },

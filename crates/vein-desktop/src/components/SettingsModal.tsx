@@ -159,6 +159,11 @@ const NAV: Array<{ id: SettingsTab; label: string; icon: string }> = [
   { id: "update", label: "更新与关于", icon: "ic-tabler-download-outline" },
 ];
 
+const LANGUAGE_OPTIONS: SettingsSelectOption[] = [
+  { value: "zh-CN", label: "中文" },
+  { value: "en", label: "English" },
+];
+
 /** Clearly-marked sample shown only in the browser demo, where no local
  *  keystore exists; all key operations stay disabled in that mode. */
 const DEMO_KEY_STATUS: SecretKeyStatusWire = {
@@ -666,7 +671,6 @@ export function SettingsModal({
   const typographyTicks = Array.from({ length: 7 }, (_, index) => <span key={index} />);
   const globalWidthOptions = ["standard", "wide"] as const;
   const globalSpacingOptions = ["normal", "relaxed"] as const;
-  const languageOptions = ["zh-CN", "en"] as const;
 
   const commitGraphLimit = (raw: string = graphLimitDraft): boolean => {
     const trimmed = raw.trim();
@@ -2549,38 +2553,15 @@ export function SettingsModal({
                       <h3 id="settingsLanguageLabel">{t("界面语言")}</h3>
                       <p>{t("切换后立即应用，并在下次启动时保留。默认中文。")}</p>
                     </div>
-                    <div
-                      className="segmented settings-typography-control settings-language-control"
-                      id="settingsLanguageControl"
-                      role="radiogroup"
-                      aria-labelledby="settingsLanguageLabel"
-                      style={{ "--segment-count": 2, "--segment-index": language === "en" ? 1 : 0 } as CSSProperties}
-                    >
-                      <span className="segment-indicator" aria-hidden="true" />
-                      {languageOptions.map((value) => {
-                        const selected = language === value;
-                        return (
-                          <button
-                            className={`segmented-btn${selected ? " is-selected" : ""}`}
-                            type="button"
-                            role="radio"
-                            aria-checked={selected}
-                            data-language-choice={value}
-                            data-typography-choice={value}
-                            tabIndex={selected ? 0 : -1}
-                            key={value}
-                            onClick={() => onLanguageChange?.(value)}
-                            onKeyDown={(event) =>
-                              moveTypograpyChoice(event, language, languageOptions, (next) =>
-                                onLanguageChange?.(next),
-                              )
-                            }
-                          >
-                            {value === "zh-CN" ? t("中文") : t("English")}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <SettingsSelect
+                      id="settingsLanguageSelect"
+                      labelId="settingsLanguageLabel"
+                      value={language}
+                      options={LANGUAGE_OPTIONS}
+                      onChange={(value) => {
+                        if (value === "zh-CN" || value === "en") onLanguageChange?.(value);
+                      }}
+                    />
                   </div>
                   <div className="setting-row setting-row-stack setting-row-last theme-mode-row">
                     <div className="setting-copy">

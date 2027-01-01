@@ -18,7 +18,7 @@
 - 发布命名使用英文：GitHub Release 标题为 `Vein <version> · Preview`，桌面资产名为 `vein-<version>-...`，独立 CLI 资产名为 `vein-cli-<version>-...`；Release 始终标记为 **Pre-release**，不能改名或重新标记为正式版/Latest。
 - 版本递增不代表发布授权：不得自动打 tag、发布 Release 或推送未经授权的提交。
 
-**当前状态：** [release/preview.json](../release/preview.json) 指向 `0.4.0-preview.5`（编辑器字体颜色与背景颜色重构为参考图二的一体取色面板，并将拖动取色真正合并为一步撤销、撤销后清除待输入样式与临时色种子；弹层 / 菜单 / 悬浮工具条四边内距与圆角统一，修复模态弹窗内校验卡 34px 与 2–4px 文字偏移；组件库设计稿与主原型、软件重新对齐的次版本预览，本地构建交付）。`0.1.0`、`0.2.0` 与 `0.3.0` 预览线已因首次公开发布而关闭（最新公开预览版为 [0.3.0-preview.1](https://github.com/sorbte/vein/releases/tag/v0.3.0-preview.1)）；`0.3.1` 是未公开发布、已被 `0.4.0` 取代的修订预览线，包含 Windows 安装器与更新修复；`0.4.0` 为当前目标线，历史版本与标签不重编号。实际可用资产以 GitHub Releases 为准。
+**当前状态：** [release/preview.json](../release/preview.json) 指向 `0.4.0-preview.6`（在 0.4.0-preview.5 的一体取色面板、弹层统一与设计稿同步基础上，按用户确认的 Medium 档将全部弹层四边内距从 12px 收窄到 10px，加密悬停条与链接悬停条统一为 4px 内距；模态 24px 安全区、12px 圆角及内部间距不变，本地构建交付）。`0.1.0`、`0.2.0` 与 `0.3.0` 预览线已因首次公开发布而关闭（最新公开预览版为 [0.3.0-preview.1](https://github.com/sorbte/vein/releases/tag/v0.3.0-preview.1)）；`0.3.1` 是未公开发布、已被 `0.4.0` 取代的修订预览线，包含 Windows 安装器与更新修复；`0.4.0` 为当前目标线，历史版本与标签不重编号。实际可用资产以 GitHub Releases 为准。
 
 ## 2. 预览版发布流水线
 

@@ -8020,6 +8020,257 @@ test("HEX/RGB format picker uses a positioned Vein listbox with pointer, keyboar
   await assertNoRuntimeErrors();
 });
 
+test("tab dragging uses an in-page ghost, an empty source slot and a conditional accent drop line", async () => {
+  await gotoFresh();
+  const initial = await evaluate(`(() => {
+    window.__tabDragEvents = [];
+    for (const type of ["dragstart", "pointerdown", "pointermove", "pointerup", "pointercancel"]) {
+      window.addEventListener(type, (event) => {
+        if (!(event.target instanceof Element) || !event.target.closest("#docTabsViewport")) return;
+        window.__tabDragEvents.push({ type, pointerId: event.pointerId ?? null });
+        if (type === "pointerdown") window.__tabPointerId = event.pointerId;
+      }, true);
+    }
+    const tabs = Array.from(document.querySelectorAll("#docTabsViewport .doc-tab"));
+    return {
+      ids: tabs.map((tab) => tab.dataset.tabId),
+      titles: tabs.map((tab) => tab.querySelector(".doc-tab-title")?.textContent || ""),
+      activeId: document.querySelector("#docTabsViewport .doc-tab.is-active")?.dataset.tabId,
+      draggable: tabs.filter((tab) => tab.hasAttribute("draggable")).length,
+    };
+  })()`);
+  assert.ok(initial.ids.length >= 3, "default workspace needs at least three tabs");
+  assert.equal(initial.draggable, 0, "tabs no longer advertise native HTML5 drag");
+  const [firstId, secondId] = initial.ids;
+  const secondTitle = initial.titles[1];
+  const secondTab = `#docTabsViewport .doc-tab[data-tab-id="${secondId}"]`;
+  const secondSelect = `${secondTab} .doc-tab-select`;
+  const source = await rect(secondSelect);
+  const sourceTab = await rect(secondTab);
+  await movePointer(source.cx, source.cy, 2);
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: source.cx, y: source.cy, button: "left", buttons: 1, clickCount: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: source.cx - 4, y: source.cy, button: "left", buttons: 1 });
+  await sleep(100);
+  assert.deepEqual(
+    await evaluate(`({ ghosts: document.querySelectorAll(".tab-drag-ghost").length, placeholders: document.querySelectorAll(".doc-tab.is-drag-placeholder").length })`),
+    { ghosts: 0, placeholders: 0 },
+    "moving under 5px must not start a drag",
+  );
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: source.cx - 10, y: source.cy, button: "left", buttons: 1 });
+  await waitFor(`document.querySelectorAll(".tab-drag-ghost").length === 1`, { label: "one opaque drag ghost appears after the threshold" });
+  await sleep(80);
+  const started = await evaluate(`(() => {
+    const ghost = document.querySelector(".tab-drag-ghost");
+    const placeholder = document.querySelector(".doc-tab.is-drag-placeholder");
+    const docTabs = document.getElementById("docTabs");
+    const dropLine = document.getElementById("tabDropLine");
+    const ghostStyle = getComputedStyle(ghost);
+    const placeholderStyle = getComputedStyle(placeholder);
+    const sourceTitle = placeholder.querySelector(".doc-tab-title");
+    const sourceClose = placeholder.querySelector(".doc-tab-close");
+    return {
+      ghostCount: document.querySelectorAll(".tab-drag-ghost").length,
+      placeholderCount: document.querySelectorAll(".doc-tab.is-drag-placeholder").length,
+      placeholderId: placeholder.dataset.tabId,
+      sourceClasses: placeholder.className,
+      sourceTransform: placeholderStyle.transform,
+      titleVisibility: getComputedStyle(sourceTitle).visibility,
+      closeVisibility: getComputedStyle(sourceClose).visibility,
+      beforeDisplay: getComputedStyle(placeholder, "::before").display,
+      afterDisplay: getComputedStyle(placeholder, "::after").display,
+      ghostChildren: ghost.children.length,
+      ghostText: ghost.textContent,
+      ghostOpacity: ghostStyle.opacity,
+      ghostBackground: ghostStyle.backgroundColor,
+      ghostRadius: ghostStyle.borderRadius,
+      ghostHeight: Math.round(ghost.getBoundingClientRect().height),
+      ghostWidth: Math.round(ghost.getBoundingClientRect().width),
+      ghostLeft: Math.round(ghost.getBoundingClientRect().left),
+      ghostZ: ghostStyle.zIndex,
+      ghostPosition: ghostStyle.position,
+      ghostParent: ghost.parentElement?.id,
+      ghostAria: ghost.getAttribute("aria-hidden"),
+      tabsClass: docTabs.className,
+      tabsZ: getComputedStyle(docTabs).zIndex,
+      dropHidden: dropLine.hidden,
+      activeId: document.querySelector("#docTabsViewport .doc-tab.is-active")?.dataset.tabId,
+      nativeDragEvents: window.__tabDragEvents.filter((event) => event.type === "dragstart").length,
+    };
+  })()`);
+  assert.equal(started.ghostCount, 1);
+  assert.equal(started.placeholderCount, 1);
+  assert.equal(started.placeholderId, secondId);
+  assert.ok(started.sourceClasses.includes("is-drag-placeholder") && !started.sourceClasses.includes("is-dragging"));
+  assert.equal(started.sourceTransform, "none");
+  assert.equal(started.titleVisibility, "hidden");
+  assert.equal(started.closeVisibility, "hidden");
+  assert.equal(started.beforeDisplay, "none");
+  assert.equal(started.afterDisplay, "none");
+  assert.equal(started.ghostChildren, 1);
+  assert.equal(started.ghostText, secondTitle);
+  assert.equal(started.ghostOpacity, "1");
+  assert.notEqual(started.ghostBackground, "rgba(0, 0, 0, 0)");
+  assert.equal(started.ghostRadius, "9px");
+  assert.equal(started.ghostHeight, 33);
+  assert.ok(Math.abs(started.ghostWidth - sourceTab.width) <= 1, `ghost width ${started.ghostWidth} vs tab ${sourceTab.width}`);
+  assert.ok(Math.abs(started.ghostLeft - (sourceTab.x - 10)) <= 1, `ghost left ${started.ghostLeft} vs expected ${sourceTab.x - 10}`);
+  assert.equal(started.ghostZ, "70");
+  assert.equal(started.ghostPosition, "absolute");
+  assert.equal(started.ghostParent, "docTabs");
+  assert.equal(started.ghostAria, "true");
+  assert.ok(started.tabsClass.includes("is-tab-dragging"));
+  assert.equal(started.tabsZ, "80");
+  assert.equal(started.dropHidden, true, "no drop line when the order would not change");
+  assert.equal(started.activeId, initial.activeId);
+  assert.equal(started.nativeDragEvents, 0);
+
+  const first = await rect(`#docTabsViewport .doc-tab[data-tab-id="${firstId}"]`);
+  const targetX = first.x + 2;
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: targetX, y: source.cy, button: "left", buttons: 1 });
+  await waitFor(`document.getElementById("tabDropLine")?.hidden === false`, { label: "accent drop line appears for a reorder" });
+  await sleep(100);
+  const crossing = await evaluate(`(() => {
+    const line = document.getElementById("tabDropLine");
+    const style = getComputedStyle(line);
+    const box = line.getBoundingClientRect();
+    const ghost = document.querySelector(".tab-drag-ghost").getBoundingClientRect();
+    const placeholder = document.querySelector(".doc-tab.is-drag-placeholder").getBoundingClientRect();
+    return {
+      left: box.left,
+      top: box.top,
+      width: box.width,
+      height: box.height,
+      display: style.display,
+      z: style.zIndex,
+      background: style.backgroundColor,
+      ghostLeft: Math.round(ghost.left),
+      placeholderLeft: Math.round(placeholder.left),
+    };
+  })()`);
+  assert.ok(Math.abs(crossing.left - (first.x - 1)) <= 1.5, `drop line left ${crossing.left} vs ${first.x - 1}`);
+  assert.equal(crossing.width, 2);
+  assert.equal(crossing.height, 22);
+  assert.notEqual(crossing.display, "none");
+  assert.equal(crossing.z, "80");
+  assert.notEqual(crossing.background, "rgba(0, 0, 0, 0)");
+  const movedGhostLeft = sourceTab.x + (targetX - source.cx);
+  assert.ok(Math.abs(crossing.ghostLeft - movedGhostLeft) <= 2, `ghost should follow the pointer: ${crossing.ghostLeft} vs ${movedGhostLeft}`);
+  assert.ok(Math.abs(crossing.placeholderLeft - sourceTab.x) <= 1, "the source tab keeps its original slot");
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: targetX, y: source.cy, button: "left", buttons: 0, clickCount: 1 });
+  await waitFor(
+    `document.querySelector("#docTabsViewport .doc-tab")?.dataset.tabId === ${JSON.stringify(secondId)}`,
+    { label: "pointer drag commits the new tab order" },
+  );
+  await sleep(180);
+  const after = await evaluate(`(() => ({
+    ids: Array.from(document.querySelectorAll("#docTabsViewport .doc-tab")).map((tab) => tab.dataset.tabId),
+    ghostCount: document.querySelectorAll(".tab-drag-ghost").length,
+    placeholderCount: document.querySelectorAll(".doc-tab.is-drag-placeholder").length,
+    lineHidden: document.getElementById("tabDropLine").hidden,
+    tabsClass: document.getElementById("docTabs").className,
+    activeId: document.querySelector("#docTabsViewport .doc-tab.is-active")?.dataset.tabId,
+    focusedId: document.activeElement?.closest?.(".doc-tab")?.dataset.tabId || null,
+    nativeDragEvents: window.__tabDragEvents.filter((event) => event.type === "dragstart").length,
+  }))()`);
+  assert.deepEqual(after.ids, [secondId, firstId, ...initial.ids.slice(2)]);
+  assert.equal(after.ghostCount, 0);
+  assert.equal(after.placeholderCount, 0);
+  assert.equal(after.lineHidden, true);
+  assert.ok(!after.tabsClass.includes("is-tab-dragging"));
+  assert.equal(after.activeId, initial.activeId, "dragging a non-active tab must not switch the active note");
+  assert.equal(after.focusedId, secondId, "focus returns to the dragged tab after reorder");
+  assert.equal(after.nativeDragEvents, 0);
+
+  // A drag that remains inside the same insertion slot cleans up without reordering.
+  await gotoFresh();
+  const fresh = await evaluate(`Array.from(document.querySelectorAll("#docTabsViewport .doc-tab")).map((tab) => tab.dataset.tabId)`);
+  const freshActive = await evaluate(`document.querySelector("#docTabsViewport .doc-tab.is-active")?.dataset.tabId`);
+  const stableSelect = `#docTabsViewport .doc-tab[data-tab-id="${fresh[1]}"] .doc-tab-select`;
+  const stableSource = await rect(stableSelect);
+  await movePointer(stableSource.cx, stableSource.cy, 2);
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: stableSource.cx, y: stableSource.cy, button: "left", buttons: 1, clickCount: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: stableSource.cx + 7, y: stableSource.cy, button: "left", buttons: 1 });
+  await waitFor(`document.querySelectorAll(".tab-drag-ghost").length === 1`, { label: "same-slot drag starts visually" });
+  await sleep(90);
+  const sameSlot = await evaluate(`({ lineHidden: document.getElementById("tabDropLine").hidden, placeholder: document.querySelectorAll(".doc-tab.is-drag-placeholder").length })`);
+  assert.equal(sameSlot.lineHidden, true);
+  assert.equal(sameSlot.placeholder, 1);
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: stableSource.cx + 7, y: stableSource.cy, button: "left", buttons: 0, clickCount: 1 });
+  await sleep(160);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll("#docTabsViewport .doc-tab")).map((tab) => tab.dataset.tabId)`), fresh);
+  assert.deepEqual(
+    await evaluate(`({ ghosts: document.querySelectorAll(".tab-drag-ghost").length, placeholders: document.querySelectorAll(".doc-tab.is-drag-placeholder").length, lineHidden: document.getElementById("tabDropLine").hidden, focusedId: document.activeElement?.closest?.(".doc-tab")?.dataset.tabId || null })`),
+    { ghosts: 0, placeholders: 0, lineHidden: true, focusedId: null },
+  );
+
+  // The close button never begins a drag, and pointercancel restores the original slot.
+  await gotoFresh();
+  const closeRect = await rect(`#docTabsViewport .doc-tab:nth-child(2) .doc-tab-close`);
+  await movePointer(closeRect.cx, closeRect.cy, 2);
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: closeRect.cx, y: closeRect.cy, button: "left", buttons: 1, clickCount: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: closeRect.cx - 40, y: closeRect.cy, button: "left", buttons: 1 });
+  await sleep(100);
+  assert.deepEqual(
+    await evaluate(`({ ghosts: document.querySelectorAll(".tab-drag-ghost").length, placeholders: document.querySelectorAll(".doc-tab.is-drag-placeholder").length })`),
+    { ghosts: 0, placeholders: 0 },
+    "pressing the close button must not start a tab drag",
+  );
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: closeRect.cx - 40, y: closeRect.cy, button: "left", buttons: 0, clickCount: 1 });
+  await sleep(100);
+
+  const cancelSource = await rect(`#docTabsViewport .doc-tab:nth-child(2) .doc-tab-select`);
+  await movePointer(cancelSource.cx, cancelSource.cy, 2);
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: cancelSource.cx, y: cancelSource.cy, button: "left", buttons: 1, clickCount: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: cancelSource.cx - 24, y: cancelSource.cy, button: "left", buttons: 1 });
+  await waitFor(`document.querySelectorAll(".tab-drag-ghost").length === 1 && document.querySelectorAll(".doc-tab.is-drag-placeholder").length === 1`, { label: "tab drag active before cancel" });
+  const pointerId = await evaluate(`window.__tabPointerId ?? 1`);
+  await evaluate(`window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: ${Number(pointerId) || 1}, bubbles: true, cancelable: true, isPrimary: true, pointerType: "mouse" }))`);
+  await sleep(140);
+  const cancelled = await evaluate(`(() => ({
+    ids: Array.from(document.querySelectorAll("#docTabsViewport .doc-tab")).map((tab) => tab.dataset.tabId),
+    ghosts: document.querySelectorAll(".tab-drag-ghost").length,
+    placeholders: document.querySelectorAll(".doc-tab.is-drag-placeholder").length,
+    lineHidden: document.getElementById("tabDropLine").hidden,
+    tabsClass: document.getElementById("docTabs").className,
+    activeId: document.querySelector("#docTabsViewport .doc-tab.is-active")?.dataset.tabId,
+  }))()`);
+  assert.deepEqual(cancelled.ids, fresh);
+  assert.equal(cancelled.ghosts, 0);
+  assert.equal(cancelled.placeholders, 0);
+  assert.equal(cancelled.lineHidden, true);
+  assert.ok(!cancelled.tabsClass.includes("is-tab-dragging"));
+  assert.equal(cancelled.activeId, freshActive);
+  // Releasing over the source select after a cancellation must consume the
+  // would-be click instead of switching away from the originally active tab.
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: cancelSource.cx, y: cancelSource.cy, button: "left", buttons: 0, clickCount: 1 });
+  await sleep(160);
+  assert.deepEqual(
+    await evaluate(`({ ids: Array.from(document.querySelectorAll("#docTabsViewport .doc-tab")).map((tab) => tab.dataset.tabId), activeId: document.querySelector("#docTabsViewport .doc-tab.is-active")?.dataset.tabId })`),
+    { ids: fresh, activeId: freshActive },
+    "pointercancel followed by release on the source does not activate the dragged tab",
+  );
+
+  // A real window resize can cancel a drag while the pointer is still held;
+  // the later release on the source must stay suppressed too.
+  await gotoFresh();
+  const resizeSource = await rect(`#docTabsViewport .doc-tab:nth-child(2) .doc-tab-select`);
+  await movePointer(resizeSource.cx, resizeSource.cy, 2);
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: resizeSource.cx, y: resizeSource.cy, button: "left", buttons: 1, clickCount: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: resizeSource.cx - 24, y: resizeSource.cy, button: "left", buttons: 1 });
+  await waitFor(`document.querySelectorAll(".tab-drag-ghost").length === 1`, { label: "tab drag active before resize cancellation" });
+  await evaluate(`window.dispatchEvent(new Event("resize"))`);
+  await waitFor(`document.querySelectorAll(".tab-drag-ghost").length === 0 && document.querySelectorAll(".doc-tab.is-drag-placeholder").length === 0`, { label: "resize cancels the drag visuals" });
+  await sleep(140);
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: resizeSource.cx, y: resizeSource.cy, button: "left", buttons: 0, clickCount: 1 });
+  await sleep(160);
+  assert.deepEqual(
+    await evaluate(`({ ids: Array.from(document.querySelectorAll("#docTabsViewport .doc-tab")).map((tab) => tab.dataset.tabId), activeId: document.querySelector("#docTabsViewport .doc-tab.is-active")?.dataset.tabId })`),
+    { ids: fresh, activeId: freshActive },
+    "releasing on the source after a resize cancellation does not activate the dragged tab",
+  );
+  await assertNoRuntimeErrors();
+});
+
 test("one slow colour drag records a single undo step and recent colours persist safely", async () => {
   await gotoFresh();
   await enterEdit();

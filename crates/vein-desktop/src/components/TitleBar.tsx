@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Icon, TabCloseIcon } from "./Icon";
 import { AppMenuButton } from "./UpdateCenter";
 import {
@@ -45,6 +45,21 @@ function isBlank(id: string) {
   return id.startsWith("__blank__");
 }
 
+interface TabDragSession {
+  pointerId: number;
+  tabId: string;
+  tabEl: HTMLElement;
+  title: string;
+  startX: number;
+  startY: number;
+  active: boolean;
+  ghost: HTMLDivElement | null;
+  newOrder: string[] | null;
+  changed: boolean;
+  dropVisible: boolean;
+  dropLeft: number | null;
+}
+
 export function TitleBar({
   tabs,
   activeTabId,
@@ -75,8 +90,228 @@ export function TitleBar({
   const { ref: contextMenuRef, style: contextMenuStyle } = usePopupPlacement<HTMLElement>(
     contextMenu?.position ?? POPUP_CLOSED,
   );
-  const [draggedId, setDraggedId] = useState<string | null>(null);
-  const [dropLine, setDropLine] = useState<{ left: number; targetId: string; before: boolean } | null>(null);
+  const docTabsRef = useRef<HTMLDivElement>(null);
+  const dropLineRef = useRef<HTMLSpanElement>(null);
+  const dragRef = useRef<TabDragSession | null>(null);
+  const [dragTabId, setDragTabId] = useState<string | null>(null);
+  const [dropLine, setDropLine] = useState<number | null>(null);
+  const suppressClickRef = useRef(false);
+  const suppressPointerIdRef = useRef<number | null>(null);
+  const suppressTimerRef = useRef<number | null>(null);
+  const focusFrameRef = useRef<number | null>(null);
+  const latestDragPropsRef = useRef<{ tabs: string[]; onReorderTabs?: (tabs: string[]) => void }>({
+    tabs,
+    onReorderTabs,
+  });
+
+  const clearSuppressTimer = () => {
+    if (suppressTimerRef.current === null) return;
+    window.clearTimeout(suppressTimerRef.current);
+    suppressTimerRef.current = null;
+  };
+
+  const clearSuppress = () => {
+    clearSuppressTimer();
+    suppressClickRef.current = false;
+    suppressPointerIdRef.current = null;
+  };
+
+  const scheduleSuppressClear = () => {
+    clearSuppressTimer();
+    suppressTimerRef.current = window.setTimeout(() => {
+      suppressTimerRef.current = null;
+      suppressClickRef.current = false;
+      suppressPointerIdRef.current = null;
+    }, 0);
+  };
+
+  const consumeSuppressedClick = () => {
+    if (!suppressClickRef.current) return false;
+    clearSuppress();
+    return true;
+  };
+
+  const clearDragVisuals = (session: TabDragSession) => {
+    const docTabs = docTabsRef.current;
+    const viewport = viewportRef.current;
+    // Sweep the rail as well as the tracked node so a render that replaced
+    // DOM mid-gesture cannot leave a duplicate ghost or placeholder behind.
+    docTabs?.querySelectorAll(".tab-drag-ghost").forEach((ghost) => ghost.remove());
+    viewport?.querySelectorAll(".doc-tab.is-drag-placeholder").forEach((tab) => tab.classList.remove("is-drag-placeholder"));
+    session.tabEl.classList.remove("is-drag-placeholder");
+    docTabs?.classList.remove("is-tab-dragging");
+    session.ghost = null;
+    try {
+      if (session.tabEl.hasPointerCapture(session.pointerId)) {
+        session.tabEl.releasePointerCapture(session.pointerId);
+      }
+    } catch {
+      // Synthetic pointers or an already-cancelled gesture may reject capture calls.
+    }
+  };
+
+  const cancelActiveDrag = () => {
+    const session = dragRef.current;
+    if (!session) return;
+    dragRef.current = null;
+    clearDragVisuals(session);
+    if (dropLineRef.current) dropLineRef.current.hidden = true;
+    setDragTabId(null);
+    setDropLine(null);
+  };
+
+  const finishDrag = (event: PointerEvent | null, cancelled = false) => {
+    const session = dragRef.current;
+    if (!session) return;
+    if (event && event.pointerId !== session.pointerId) return;
+    const wasActive = session.active;
+    const changed = session.changed;
+    const order = session.newOrder;
+    const tabId = session.tabId;
+    dragRef.current = null;
+    clearDragVisuals(session);
+    if (dropLineRef.current) dropLineRef.current.hidden = true;
+    setDragTabId(null);
+    setDropLine(null);
+    if (!wasActive) return;
+    // Any started drag can still produce a click on the source select, even
+    // when it was cancelled. Arm suppression for this pointer; after a normal
+    // pointerup the following click (if any) happens before the macrotask
+    // cleanup. Cancellation without pointerup keeps the guard until the pointer
+    // is released or a fresh press/key gesture begins.
+    clearSuppress();
+    suppressClickRef.current = true;
+    suppressPointerIdRef.current = session.pointerId;
+    if (!cancelled) scheduleSuppressClear();
+    if (cancelled || !changed || !order) return;
+    const { tabs: currentTabs, onReorderTabs: reorder } = latestDragPropsRef.current;
+    if (!reorder) return;
+    if (order.length !== currentTabs.length || !order.every((id) => currentTabs.includes(id))) return;
+    if (order.every((id, index) => id === currentTabs[index])) return;
+    reorder(order);
+    if (focusFrameRef.current !== null) window.cancelAnimationFrame(focusFrameRef.current);
+    focusFrameRef.current = window.requestAnimationFrame(() => {
+      focusFrameRef.current = null;
+      const viewport = viewportRef.current;
+      if (!viewport) return;
+      for (const tabEl of viewport.querySelectorAll<HTMLElement>(".doc-tab")) {
+        if (tabEl.dataset.tabId !== tabId) continue;
+        tabEl.querySelector<HTMLElement>(".doc-tab-select")?.focus({ preventScroll: true });
+        break;
+      }
+    });
+  };
+
+  const activateDrag = (session: TabDragSession, event: PointerEvent) => {
+    const docTabs = docTabsRef.current;
+    const viewport = viewportRef.current;
+    if (!docTabs || !viewport) return false;
+    docTabs.querySelectorAll(".tab-drag-ghost").forEach((ghost) => ghost.remove());
+    const sourceRect = session.tabEl.getBoundingClientRect();
+    const layerRect = docTabs.getBoundingClientRect();
+    const ghost = document.createElement("div");
+    ghost.className = "tab-drag-ghost is-lifted";
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.style.left = `${sourceRect.left - layerRect.left}px`;
+    ghost.style.top = `${sourceRect.top - layerRect.top}px`;
+    ghost.style.width = `${sourceRect.width}px`;
+    ghost.style.transform = `translate(${event.clientX - session.startX}px, -1px)`;
+    const title = document.createElement("span");
+    title.className = "tab-drag-ghost-title";
+    title.textContent = session.tabEl.querySelector(".doc-tab-title")?.textContent || session.title;
+    ghost.appendChild(title);
+    docTabs.appendChild(ghost);
+    session.ghost = ghost;
+    session.active = true;
+    session.tabEl.classList.add("is-drag-placeholder");
+    docTabs.classList.add("is-tab-dragging");
+    setDragTabId(session.tabId);
+    try {
+      session.tabEl.setPointerCapture(session.pointerId);
+    } catch {
+      // Synthetic pointer events may not support capture; window listeners still track the drag.
+    }
+    return true;
+  };
+
+  const updateDropTarget = (session: TabDragSession, clientX: number) => {
+    const viewport = viewportRef.current;
+    const docTabs = docTabsRef.current;
+    if (!viewport || !docTabs) return;
+    const { tabs: currentTabs } = latestDragPropsRef.current;
+    if (!currentTabs.includes(session.tabId)) {
+      session.newOrder = null;
+      session.changed = false;
+      if (session.dropVisible) {
+        session.dropVisible = false;
+        session.dropLeft = null;
+        setDropLine(null);
+        if (dropLineRef.current) dropLineRef.current.hidden = true;
+      }
+      return;
+    }
+    const remaining = currentTabs.filter((id) => id !== session.tabId);
+    const tabEls = new Map<string, HTMLElement>();
+    viewport.querySelectorAll<HTMLElement>(".doc-tab").forEach((tabEl) => {
+      const id = tabEl.dataset.tabId;
+      if (id) tabEls.set(id, tabEl);
+    });
+    let insertIndex = remaining.length;
+    let beforeRect: DOMRect | null = null;
+    for (let index = 0; index < remaining.length; index += 1) {
+      const tabEl = tabEls.get(remaining[index]);
+      if (!tabEl) continue;
+      const rect = tabEl.getBoundingClientRect();
+      if (clientX < rect.left + rect.width / 2) {
+        insertIndex = index;
+        beforeRect = rect;
+        break;
+      }
+    }
+    const next = remaining.slice();
+    next.splice(insertIndex, 0, session.tabId);
+    const changed = next.length !== currentTabs.length || next.some((id, index) => id !== currentTabs[index]);
+    session.newOrder = next;
+    session.changed = changed;
+    const viewportRect = viewport.getBoundingClientRect();
+    const wrapperRect = docTabs.getBoundingClientRect();
+    let boundaryContentX: number;
+    if (beforeRect) {
+      boundaryContentX = beforeRect.left - viewportRect.left + viewport.scrollLeft - 1;
+    } else {
+      const lastTabEl = remaining.length > 0 ? tabEls.get(remaining[remaining.length - 1]) : null;
+      boundaryContentX = lastTabEl
+        ? lastTabEl.getBoundingClientRect().right - viewportRect.left + viewport.scrollLeft + 1
+        : viewport.clientWidth - 1;
+    }
+    const left = viewportRect.left - wrapperRect.left + boundaryContentX;
+    const previousVisible = session.dropVisible;
+    const previousLeft = session.dropLeft;
+    session.dropVisible = changed;
+    session.dropLeft = changed ? left : null;
+    if (changed) {
+      if (!previousVisible || previousLeft !== left) setDropLine(left);
+    } else if (previousVisible) {
+      setDropLine(null);
+      if (dropLineRef.current) dropLineRef.current.hidden = true;
+    }
+  };
+
+  const moveDrag = (event: PointerEvent) => {
+    const session = dragRef.current;
+    if (!session || event.pointerId !== session.pointerId) return;
+    if (!session.active) {
+      if (Math.hypot(event.clientX - session.startX, event.clientY - session.startY) < 5) return;
+      if (!activateDrag(session, event)) {
+        finishDrag(null, true);
+        return;
+      }
+    }
+    if (!session.ghost) return;
+    event.preventDefault();
+    session.ghost.style.transform = `translate(${event.clientX - session.startX}px, -1px)`;
+    updateDropTarget(session, event.clientX);
+  };
 
   useEffect(() => {
     if (!desktop) return;
@@ -123,6 +358,68 @@ export function TitleBar({
     };
   }, [contextMenu]);
 
+  useEffect(() => {
+    latestDragPropsRef.current = { tabs, onReorderTabs };
+  }, [tabs, onReorderTabs]);
+
+  useEffect(() => {
+    if (dragRef.current) finishDrag(null, true);
+  }, [tabs]);
+
+  useEffect(() => {
+    const handlePointerMove = (event: PointerEvent) => moveDrag(event);
+    const handlePointerUp = (event: PointerEvent) => {
+      if (dragRef.current) finishDrag(event);
+      else if (suppressClickRef.current && suppressPointerIdRef.current === event.pointerId) scheduleSuppressClear();
+    };
+    const handlePointerCancel = (event: PointerEvent) => finishDrag(event, true);
+    const handleCancel = () => {
+      if (dragRef.current) finishDrag(null, true);
+    };
+    window.addEventListener("pointermove", handlePointerMove, { passive: false });
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerCancel);
+    // Window geometry changes invalidate the ghost anchor and tab midpoints;
+    // cancel instead of leaving a stale preview behind. Losing window focus can
+    // also swallow the matching pointerup, so treat it as a cancellation too.
+    window.addEventListener("resize", handleCancel);
+    window.addEventListener("blur", handleCancel);
+    const handleAnyPointerDown = (event: PointerEvent) => {
+      if (event.button === 0 && event.isPrimary && !dragRef.current) clearSuppress();
+    };
+    const handleAnyKeyDown = () => {
+      if (!dragRef.current) clearSuppress();
+    };
+    // A fresh user gesture anywhere supersedes a guard left pending by a
+    // cancelled pointer sequence, without weakening the delayed-release guard.
+    window.addEventListener("pointerdown", handleAnyPointerDown, true);
+    window.addEventListener("keydown", handleAnyKeyDown, true);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerCancel);
+      window.removeEventListener("resize", handleCancel);
+      window.removeEventListener("blur", handleCancel);
+      window.removeEventListener("pointerdown", handleAnyPointerDown, true);
+      window.removeEventListener("keydown", handleAnyKeyDown, true);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      const session = dragRef.current;
+      if (session) {
+        dragRef.current = null;
+        clearDragVisuals(session);
+      }
+      clearSuppress();
+      if (focusFrameRef.current !== null) {
+        window.cancelAnimationFrame(focusFrameRef.current);
+        focusFrameRef.current = null;
+      }
+    };
+  }, []);
+
   const openContextMenu = (event: ReactMouseEvent, tabId: string | null) => {
     if (event.target instanceof Element && event.target.closest(".doc-tab-close, .tab-add-btn, .desktop-window-controls")) return;
     event.preventDefault();
@@ -144,42 +441,37 @@ export function TitleBar({
     closeContextMenu();
   };
 
-  const handleDragStart = (event: ReactDragEvent<HTMLDivElement>, id: string) => {
-    if (!onReorderTabs) {
-      event.preventDefault();
-      return;
-    }
-    setDraggedId(id);
-    event.dataTransfer.effectAllowed = "move";
-    event.dataTransfer.setData("text/plain", id);
-  };
-  const handleDragOver = (event: ReactDragEvent<HTMLDivElement>, id: string) => {
-    if (!onReorderTabs || !draggedId || draggedId === id) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-    const tab = event.currentTarget;
-    const rect = tab.getBoundingClientRect();
-    const before = event.clientX < rect.left + rect.width / 2;
-    setDropLine({ left: tab.offsetLeft + (before ? 0 : tab.offsetWidth), targetId: id, before });
-  };
-  const finishDrag = (event: ReactDragEvent<HTMLDivElement>, id: string) => {
-    event.preventDefault();
-    if (!onReorderTabs || !draggedId || draggedId === id || !dropLine) {
-      setDraggedId(null);
-      setDropLine(null);
-      return;
-    }
-    const next = tabs.filter((tab) => tab !== draggedId);
-    const targetIndex = next.indexOf(id);
-    if (targetIndex < 0) {
-      setDraggedId(null);
-      setDropLine(null);
-      return;
-    }
-    next.splice(targetIndex + (dropLine.before ? 0 : 1), 0, draggedId);
-    onReorderTabs(next);
-    setDraggedId(null);
-    setDropLine(null);
+  const handleTabPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || event.isPrimary === false) return;
+    // A deliberate new press supersedes any guard still pending from a drag
+    // cancelled while its pointer was down.
+    clearSuppress();
+    if (!onReorderTabs || !event.isPrimary) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const selectEl = target?.closest<HTMLElement>(".doc-tab-select") ?? null;
+    const tabEl = selectEl?.closest<HTMLElement>(".doc-tab") ?? null;
+    const viewport = viewportRef.current;
+    const docTabs = docTabsRef.current;
+    if (!selectEl || !tabEl || !viewport || !docTabs || !viewport.contains(tabEl)) return;
+    const tabId = tabEl.dataset.tabId;
+    if (!tabId || !tabs.includes(tabId)) return;
+    latestDragPropsRef.current = { tabs, onReorderTabs };
+    cancelActiveDrag();
+    const domTitle = tabEl.querySelector(".doc-tab-title")?.textContent;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      tabId,
+      tabEl,
+      title: domTitle || tabTitle(tabId),
+      startX: event.clientX,
+      startY: event.clientY,
+      active: false,
+      ghost: null,
+      newOrder: null,
+      changed: false,
+      dropVisible: false,
+      dropLeft: null,
+    };
   };
 
   return (
@@ -234,8 +526,9 @@ export function TitleBar({
       </div>
 
       <div
-        className="doc-tabs"
+        className={`doc-tabs${dragTabId !== null ? " is-tab-dragging" : ""}`}
         id="docTabs"
+        ref={docTabsRef}
         data-tauri-drag-region
         onContextMenu={(event) => openContextMenu(event, null)}
       >
@@ -245,23 +538,16 @@ export function TitleBar({
           role="tablist"
           aria-label={t("已打开的标签页")}
           ref={viewportRef}
+          onPointerDown={handleTabPointerDown}
         >
           {tabs.map((id) => {
             const active = id === activeTabId;
             const title = tabTitle(id);
             return (
               <div
-                className={`doc-tab${active ? " is-active" : ""}${isBlank(id) ? " is-blank-tab" : ""}${id === "__graph__" ? " is-graph-tab" : ""}${draggedId === id ? " is-dragging" : ""}`}
+                className={`doc-tab${active ? " is-active" : ""}${isBlank(id) ? " is-blank-tab" : ""}${id === "__graph__" ? " is-graph-tab" : ""}${dragTabId === id ? " is-drag-placeholder" : ""}`}
                 data-tab-id={id}
                 key={id}
-                draggable={Boolean(onReorderTabs)}
-                onDragStart={(event) => handleDragStart(event, id)}
-                onDragOver={(event) => handleDragOver(event, id)}
-                onDrop={(event) => finishDrag(event, id)}
-                onDragEnd={() => {
-                  setDraggedId(null);
-                  setDropLine(null);
-                }}
                 onAuxClick={(event) => {
                   if (event.button === 1) {
                     event.preventDefault();
@@ -277,7 +563,10 @@ export function TitleBar({
                   aria-selected={active}
                   data-tab-target={id}
                   title={title}
-                  onClick={() => onSelectTab(id)}
+                  onClick={() => {
+                    if (consumeSuppressedClick()) return;
+                    onSelectTab(id);
+                  }}
                 >
                   <span className="doc-tab-title">{title}</span>
                 </button>
@@ -289,6 +578,7 @@ export function TitleBar({
                   data-tab-close={id}
                   onClick={(event) => {
                     event.stopPropagation();
+                    if (consumeSuppressedClick()) return;
                     onCloseTab(id);
                   }}
                 >
@@ -316,8 +606,9 @@ export function TitleBar({
           className="tab-drop-line"
           id="tabDropLine"
           aria-hidden="true"
-          hidden={!dropLine}
-          style={{ left: dropLine?.left ?? 0 }}
+          hidden={dropLine === null}
+          ref={dropLineRef}
+          style={{ left: dropLine ?? 0 }}
         />
       </div>
 

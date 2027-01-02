@@ -188,6 +188,12 @@ html[data-theme="light"] .app {
   transition: left var(--dur) var(--ease);
 }
 
+/* While a tab is in flight, lift the rail above the desktop window controls
+   (z-index 70) so the ghost can travel across the whole titlebar. */
+.doc-tabs.is-tab-dragging {
+  z-index: 80;
+}
+
 .doc-tabs-viewport {
   display: flex;
   flex: 0 1 auto;
@@ -218,6 +224,8 @@ html[data-theme="light"] .app {
   border-radius: 10px 10px 0 0;
   background: transparent;
   color: var(--text-muted);
+  cursor: grab;
+  touch-action: none;
   scroll-margin-inline: 10px;
   transition: background var(--dur-fast), color var(--dur-fast);
 }
@@ -234,8 +242,8 @@ html[data-theme="light"] .app {
 }
 
 /* Hover and selection share the same tab surface and silhouette; only emphasis changes. */
-.doc-tab:not(.is-dragging):hover::before,
-.doc-tab:not(.is-dragging):hover::after,
+.doc-tab:not(.is-drag-placeholder):hover::before,
+.doc-tab:not(.is-drag-placeholder):hover::after,
 .doc-tab.is-active::before,
 .doc-tab.is-active::after {
   position: absolute;
@@ -252,7 +260,7 @@ html[data-theme="light"] .app {
   box-shadow: 4px 4px 0 4px var(--tab-active-bg);
 }
 
-.doc-tab:not(.is-dragging):hover::before {
+.doc-tab:not(.is-drag-placeholder):hover::before {
   left: -8px;
   border-bottom-right-radius: 8px;
   box-shadow: 4px 4px 0 4px var(--tab-active-bg);
@@ -264,7 +272,7 @@ html[data-theme="light"] .app {
   box-shadow: -4px 4px 0 4px var(--tab-active-bg);
 }
 
-.doc-tab:not(.is-dragging):hover::after {
+.doc-tab:not(.is-drag-placeholder):hover::after {
   right: -8px;
   border-bottom-left-radius: 8px;
   box-shadow: -4px 4px 0 4px var(--tab-active-bg);
@@ -279,6 +287,7 @@ html[data-theme="light"] .app {
   height: 27px;
   padding: 0 2px;
   color: inherit;
+  cursor: grab;
   font-size: var(--text-sm);
   font-weight: 400;
   letter-spacing: 0.01em;
@@ -312,9 +321,9 @@ html[data-theme="light"] .app {
   transition: background var(--dur-fast), color var(--dur-fast), opacity var(--dur-fast);
 }
 
-.doc-tab.is-active .doc-tab-close,
-.doc-tab:hover .doc-tab-close,
-.doc-tab:focus-within .doc-tab-close {
+.doc-tab.is-active:not(.is-drag-placeholder) .doc-tab-close,
+.doc-tab:hover:not(.is-drag-placeholder) .doc-tab-close,
+.doc-tab:focus-within:not(.is-drag-placeholder) .doc-tab-close {
   opacity: 1;
   visibility: visible;
 }
@@ -381,33 +390,78 @@ html[data-theme="light"] .app {
 .tab-drop-line {
   position: absolute;
   top: 8px;
-  z-index: 6;
+  z-index: 80;
   width: 2px;
   height: 22px;
   border-radius: 2px;
-  background: var(--c-d8d8d8);
-  box-shadow: 0 0 0 2px var(--a-007);
+  background: var(--accent, #4f6bed);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #4f6bed) 16%, transparent);
   pointer-events: none;
 }
 
-.doc-tab.is-dragging {
-  z-index: 4;
+.doc-tab.is-drag-placeholder {
   border-radius: 9px;
-  background: var(--c-252525);
-  color: var(--text);
-  box-shadow: 0 8px 20px var(--a-008);
-  opacity: 0.94;
-  transition: none;
+  background: color-mix(in srgb, var(--tab-active-bg, #fff) 46%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  opacity: 1;
 }
 
-.doc-tab.is-dragging::before,
-.doc-tab.is-dragging::after {
+/* The close button's hover/active visibility rules are more specific than a bare
+   `.doc-tab.is-drag-placeholder > *`; scoping to the rail keeps every child of
+   the empty slot concealed while the pointer travels over it. */
+.doc-tabs .doc-tab.is-drag-placeholder > * {
+  visibility: hidden;
+}
+
+.doc-tab.is-drag-placeholder::before,
+.doc-tab.is-drag-placeholder::after {
   display: none;
 }
 
-.doc-tab.is-dragging .doc-tab-close {
-  opacity: 0;
-  visibility: hidden;
+/* One opaque, page-drawn card follows the pointer. It lives in the tab rail's
+   stacking context so the drop line (z-index 80) can stay visible above it. */
+.tab-drag-ghost {
+  position: absolute;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  height: 33px;
+  margin: 0;
+  padding: 0 12px;
+  border-radius: 9px;
+  background: var(--tab-active-bg, #fff);
+  color: var(--text);
+  box-shadow:
+    0 0 0 1px var(--line-soft),
+    0 10px 24px rgba(0, 0, 0, 0.2),
+    0 2px 5px rgba(0, 0, 0, 0.08);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  pointer-events: none;
+  touch-action: none;
+}
+
+.tab-drag-ghost-title {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab-drag-ghost.is-lifted {
+  animation: tab-ghost-lift 110ms ease-out both;
+}
+
+@keyframes tab-ghost-lift {
+  from {
+    margin-top: 1px;
+  }
+  to {
+    margin-top: -1px;
+  }
 }
 
 /* ─────────────────────────────  Workspace cards  ───────────────────────────── */

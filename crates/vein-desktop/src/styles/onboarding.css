@@ -183,7 +183,7 @@
   margin: 0;
   padding: 0 var(--control-button-padding-x);
   border: 0;
-  border-radius: var(--control-radius);
+  border-radius: var(--button-radius);
   font-size: var(--control-font-size);
   font-weight: 500;
   line-height: 1;
@@ -234,7 +234,6 @@
   --control-icon-size: var(--control-icon-sm);
   --control-button-padding-x: var(--control-button-padding-x-sm);
   --control-gap: var(--control-gap-sm);
-  --control-radius: var(--control-radius-sm);
 }
 
 .onboarding-status {

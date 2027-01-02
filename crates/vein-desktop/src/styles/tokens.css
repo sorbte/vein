@@ -92,13 +92,19 @@
   --radius-md: 10px;
   --radius-sm: 8px;
   --radius-xs: 6px;
+  /* All action buttons (any size, icon/close/trigger/segmented option) share
+     one radius; fields, checkboxes, switches, cards and menu/option rows keep
+     the size/scale radii below. */
+  --button-radius: 8px;
 
   /* Control size scale. Every basic control (button, icon button, input,
      textarea, select/combobox, remote search, date/time, checkbox, switch,
      choice pill and segmented option) defaults to medium. Set
      data-size="small" | "medium" | "large" on a control or its module root;
-     height, horizontal padding, gap, radius, font and icon size all move
-     together so controls inside one module never mix scales. */
+     height, horizontal padding, gap, font and icon size all move together so
+     controls inside one module never mix scales. Fields, checkboxes, switches
+     and other non-button controls also move their radius via
+     --control-radius; action buttons keep the single --button-radius. */
   --control-height-sm: 28px;
   --control-height-md: 32px;
   --control-height-lg: 40px;
@@ -168,7 +174,10 @@
   --popup-pad: 12px;
   --popup-gap: 0px;
   --date-time-wheel-gap: 2px;
-  --popup-radius: 12px;
+  --popup-radius: 8px;
+  /* Floating text toolbars (link hover bar, selection toolbar) are not popup
+     menu cards; they keep the 12px rail radius while open. */
+  --hover-bar-radius: 12px;
   --popup-item-height: 30px;
   --popup-item-radius: 6px;
   --popup-item-px: 8px;

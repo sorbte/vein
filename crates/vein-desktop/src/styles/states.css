@@ -115,7 +115,7 @@
   height: var(--control-height);
   padding: 0 var(--control-padding-x) 0 28px;
   border: 0;
-  border-radius: var(--control-radius-sm);
+  border-radius: var(--button-radius);
   background: transparent;
   color: var(--text-muted);
   font-family: var(--font-ui);

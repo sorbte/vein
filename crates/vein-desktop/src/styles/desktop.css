@@ -29,7 +29,7 @@
   height: 28px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--button-radius);
   background: transparent;
   color: var(--text-muted);
   cursor: default;

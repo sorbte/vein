@@ -27,7 +27,7 @@
   height: var(--control-height);
   padding: 0 var(--control-button-padding-x);
   border: 0;
-  border-radius: var(--control-radius);
+  border-radius: var(--button-radius);
   background: var(--a-020);
   color: var(--text-soft);
   font-size: var(--control-font-size);
@@ -76,7 +76,6 @@
   --control-icon-size: var(--control-icon-sm);
   --control-button-padding-x: var(--control-button-padding-x-sm);
   --control-gap: var(--control-gap-sm);
-  --control-radius: var(--control-radius-sm);
 }
 
 .page-action.is-large {
@@ -85,7 +84,6 @@
   --control-icon-size: var(--control-icon-lg);
   --control-button-padding-x: var(--control-button-padding-x-lg);
   --control-gap: var(--control-gap-lg);
-  --control-radius: var(--control-radius-lg);
 }
 
 .page-action.is-primary {
@@ -378,7 +376,7 @@
   width: var(--control-height);
   height: var(--control-height);
   padding: 0;
-  border-radius: var(--control-radius);
+  border-radius: var(--button-radius);
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -457,7 +455,7 @@
   place-items: center;
   width: var(--control-height);
   height: var(--control-height);
-  border-radius: var(--control-radius);
+  border-radius: var(--button-radius);
   background: var(--surface-hover);
   color: var(--text-muted);
   transition: background var(--dur-fast), color var(--dur-fast);
@@ -512,7 +510,7 @@
   place-items: center;
   width: var(--control-height);
   height: var(--control-height);
-  border-radius: var(--control-radius);
+  border-radius: var(--button-radius);
   color: var(--text-muted);
   font-size: var(--control-icon-size);
   line-height: 1;
@@ -816,7 +814,7 @@
   width: 24px;
   height: 24px;
   margin: -4px -5px -4px 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--button-radius);
   color: var(--text-faint);
   transition: background var(--dur-fast), color var(--dur-fast);
 }
@@ -880,7 +878,7 @@
   max-width: 100%;
   height: var(--control-height);
   padding: 0 var(--control-padding-x);
-  border-radius: var(--control-radius);
+  border-radius: var(--button-radius);
   background: var(--surface-hover);
   color: var(--text-soft);
   font-size: var(--control-font-size);
@@ -940,7 +938,7 @@
   gap: var(--control-gap);
   height: var(--control-height);
   padding: 0 var(--control-button-padding-x);
-  border-radius: var(--control-radius);
+  border-radius: var(--button-radius);
   color: var(--text-soft);
   font-size: var(--control-font-size);
   font-weight: 500;
@@ -1180,7 +1178,7 @@
   align-items: flex-start;
   gap: 9px;
   padding: 10px 11px;
-  border-radius: 10px;
+  border-radius: var(--button-radius);
   color: var(--text-muted);
   text-align: left;
   transition: background var(--dur-fast), color var(--dur-fast);
@@ -1644,7 +1642,7 @@
   place-items: center;
   width: var(--control-height);
   height: var(--control-height);
-  border-radius: var(--control-radius);
+  border-radius: var(--button-radius);
   color: var(--text-muted);
   transition: background var(--dur-fast), color var(--dur-fast);
 }
@@ -1799,7 +1797,7 @@
   width: 100%;
   height: 40px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--button-radius);
   color: var(--ink);
   font-family: var(--font-ui);
   font-size: 13px;
@@ -2264,7 +2262,7 @@
   height: var(--control-height);
   min-width: 0;
   padding: 0 var(--control-padding-x);
-  border-radius: var(--control-radius);
+  border-radius: var(--button-radius);
   background: var(--a-004);
   color: var(--text-soft);
   font: inherit;
@@ -2476,7 +2474,7 @@
   height: var(--control-height);
   min-width: 0;
   padding: 0 calc(var(--control-padding-x) - 2px) 0 var(--control-padding-x);
-  border-radius: var(--control-radius);
+  border-radius: var(--button-radius);
   background: var(--a-004);
   color: var(--text-soft);
   box-shadow: inset 0 0 0 1px transparent;
@@ -3053,7 +3051,7 @@
   justify-content: center;
   height: var(--control-height);
   padding: 0 var(--control-button-padding-x);
-  border-radius: var(--control-radius);
+  border-radius: var(--button-radius);
   background: var(--settings-control-bg);
   color: var(--text-muted);
   font-size: var(--control-font-size);
@@ -3366,6 +3364,7 @@
   font-size: 11.5px;
   line-height: 1.65;
   white-space: nowrap;
+  border-radius: var(--button-radius);
   transition: color var(--dur-fast);
 }
 
@@ -3377,7 +3376,7 @@
 .settings-details-toggle:focus-visible {
   outline: none;
   box-shadow: none;
-  border-radius: 4px;
+  border-radius: var(--button-radius);
 }
 
 .settings-details {

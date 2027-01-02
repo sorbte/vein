@@ -788,7 +788,7 @@ test("desktop control scale defaults to medium and keeps compact modules on smal
       const box = el.getBoundingClientRect();
       const style = getComputedStyle(el);
       const icon = el.querySelector(".icon");
-      return { h: Math.round(box.height), w: Math.round(box.width), font: parseFloat(style.fontSize), icon: icon ? parseFloat(getComputedStyle(icon).width) : null };
+      return { h: Math.round(box.height), w: Math.round(box.width), font: parseFloat(style.fontSize), icon: icon ? parseFloat(getComputedStyle(icon).width) : null, radius: style.borderRadius };
     };
     const first = (selector) => measure(document.querySelector(selector));
     const dataSize = (selector) => document.querySelector(selector)?.getAttribute("data-size") ?? null;
@@ -820,6 +820,20 @@ test("desktop control scale defaults to medium and keeps compact modules on smal
       codeIconButton: first(".block-code-icon-btn"),
       folderButtons: Array.from(document.querySelectorAll(".folder-action-btn, .folder-new-btn")).filter(visible).slice(0, 2).map((el) => ({ size: el.getAttribute("data-size"), ...measure(el) })),
       probes,
+      rootProbes: (() => {
+        const host = document.createElement("div");
+        host.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;pointer-events:none";
+        host.innerHTML = '<button class="desktop-window-btn">p</button><span class="secret-pop-actions"><button class="page-action">p</button></span><button class="onboarding-button small">p</button><button class="settings-details-toggle">p</button>';
+        document.body.appendChild(host);
+        const radii = {
+          desktopWindow: getComputedStyle(host.querySelector(".desktop-window-btn")).borderRadius,
+          secretAction: getComputedStyle(host.querySelector(".secret-pop-actions .page-action")).borderRadius,
+          onboardingSmall: getComputedStyle(host.querySelector(".onboarding-button.small")).borderRadius,
+          settingsDetails: getComputedStyle(host.querySelector(".settings-details-toggle")).borderRadius,
+        };
+        host.remove();
+        return radii;
+      })(),
       spacing: (() => {
         const bar = css(".paper .editor-bar");
         const sheet = css(".paper .sheet");
@@ -845,25 +859,39 @@ test("desktop control scale defaults to medium and keeps compact modules on smal
   assert.equal(editor.probes.small.h, 28);
   assert.equal(editor.probes.small.font, 12);
   assert.equal(editor.probes.small.icon, 14);
+  assert.equal(editor.probes.small.radius, "8px");
   assert.equal(editor.probes.medium.h, 32);
   assert.equal(editor.probes.medium.font, 13);
   assert.equal(editor.probes.medium.icon, 16);
+  assert.equal(editor.probes.medium.radius, "8px");
   assert.equal(editor.probes.large.h, 40);
   assert.equal(editor.probes.large.font, 14);
   assert.equal(editor.probes.large.icon, 18);
+  assert.equal(editor.probes.large.radius, "8px");
   for (const control of [editor.toolButton, editor.iconButton]) {
     assert.deepEqual({ h: control.h, icon: control.icon }, { h: 32, icon: 16 });
+    assert.equal(control.radius, "8px");
   }
   assert.deepEqual({ h: editor.toolbar.h, font: editor.toolbar.font }, { h: 32, font: 13 });
   assert.deepEqual({ h: editor.modeTrack.h, font: editor.modeButton.font, hBtn: editor.modeButton.h }, { h: 32, font: 13, hBtn: 26 });
+  assert.equal(editor.modeButton.radius, "8px");
   assert.deepEqual({ h: editor.taskBox.h, icon: editor.taskBox.icon }, { h: 24, icon: 12 });
+  assert.equal(editor.taskBox.radius, "6px", "checkbox keeps its own non-button radius");
+  assert.deepEqual(editor.rootProbes, {
+    desktopWindow: "8px",
+    secretAction: "8px",
+    onboardingSmall: "8px",
+    settingsDetails: "8px",
+  }, "desktop-only and onboarding action buttons share the 8px radius");
   assert.deepEqual(
     { head: editor.codeHead, h: editor.codeTitle.h, font: editor.codeTitle.font, langH: editor.codeLang.h, langFont: editor.codeLang.font, langIcon: editor.codeLang.icon, btn: editor.codeIconButton.h, btnIcon: editor.codeIconButton.icon },
     { head: "small", h: 28, font: 12, langH: 28, langFont: 12, langIcon: 14, btn: 28, btnIcon: 14 },
   );
   for (const folderControl of editor.folderButtons) {
     assert.deepEqual({ size: folderControl.size, h: folderControl.h, icon: folderControl.icon }, { size: "small", h: 28, icon: 14 });
+    assert.equal(folderControl.radius, "8px");
   }
+  assert.equal(editor.codeIconButton.radius, "8px");
   assert.deepEqual(editor.spacing.bar, { top: "6px", right: "16px", bottom: "6px", left: "16px" });
   assert.deepEqual(editor.spacing.sheet, { top: "16px", right: "0px", bottom: "16px", left: "0px" });
   assert.equal(editor.spacing.scrollerBottom, "0px");
@@ -886,7 +914,7 @@ test("desktop control scale defaults to medium and keeps compact modules on smal
       if (!el) return null;
       const box = el.getBoundingClientRect();
       const icon = el.querySelector(".icon");
-      return { h: Math.round(box.height), font: parseFloat(getComputedStyle(el).fontSize), icon: icon ? parseFloat(getComputedStyle(icon).width) : null };
+      return { h: Math.round(box.height), font: parseFloat(getComputedStyle(el).fontSize), icon: icon ? parseFloat(getComputedStyle(icon).width) : null, radius: getComputedStyle(el).borderRadius };
     };
     return {
       action: measure(".page-action"),
@@ -930,6 +958,11 @@ test("desktop control scale defaults to medium and keeps compact modules on smal
   assert.deepEqual({ h: settings.track.h, font: settings.themeButton.font, icon: settings.themeButton.icon, btn: settings.themeButton.h }, { h: 32, font: 13, icon: 14, btn: 26 });
   assert.deepEqual({ h: settings.segmented.h, font: settings.segmented.font }, { h: 26, font: 13 });
   assert.deepEqual({ h: settings.toggle.h }, { h: 20 });
+  assert.equal(settings.action.radius, "8px");
+  assert.equal(settings.close.radius, "8px");
+  assert.equal(settings.themeButton.radius, "8px");
+  assert.equal(settings.segmented.radius, "8px");
+  assert.equal(settings.toggle.radius, "999px");
   assert.equal(settings.layout.padding, "24px");
   assert.equal(settings.layout.gap, "16px");
   assert.equal(settings.layout.headHeight, 32);
@@ -7303,7 +7336,7 @@ test("rich-text colour panel, automatic foreground and unified image-2 picker up
   await assertNoRuntimeErrors();
 });
 
-test("DSH menu density keeps menu cards at 4px, non-menu popups at 12px and bars at 4px", async () => {
+test("DSH menu density keeps menu cards at 4px, non-menu popups at 8px and bars at 4px", async () => {
   await gotoFresh();
   const result = await evaluate(`(() => {
     const cards = [
@@ -7364,6 +7397,9 @@ test("DSH menu density keeps menu cards at 4px, non-menu popups at 12px and bars
       "--popup-pad",
       "--popup-gap",
       "--date-time-wheel-gap",
+      "--button-radius",
+      "--popup-radius",
+      "--hover-bar-radius",
       "--popup-item-height",
       "--popup-item-px",
       "--popup-item-radius",
@@ -7381,6 +7417,9 @@ test("DSH menu density keeps menu cards at 4px, non-menu popups at 12px and bars
   assert.equal(result.tokens["--popup-pad"], "12px");
   assert.equal(result.tokens["--popup-gap"], "0px");
   assert.equal(result.tokens["--date-time-wheel-gap"], "2px");
+  assert.equal(result.tokens["--button-radius"], "8px");
+  assert.equal(result.tokens["--popup-radius"], "8px");
+  assert.equal(result.tokens["--hover-bar-radius"], "12px");
   assert.equal(result.tokens["--popup-item-height"], "30px");
   assert.equal(result.tokens["--popup-item-px"], "8px");
   assert.equal(result.tokens["--popup-item-radius"], "6px");
@@ -7393,8 +7432,8 @@ test("DSH menu density keeps menu cards at 4px, non-menu popups at 12px and bars
   assert.equal(result.tokens["--popup-menu-line-height"], "20px");
   assert.match(result.tokens["--popup-menu-separator-height"], /^(?:0?\.5)px$/);
   const expected = {
-    menu: { padding: "4px", radius: "12px", gap: "0px" },
-    nonmenu: { padding: "12px", radius: "12px" },
+    menu: { padding: "4px", radius: "8px", gap: "0px" },
+    nonmenu: { padding: "12px", radius: "8px" },
     modal: { padding: "24px", radius: "16px" },
     bar: { padding: "4px", radius: "12px" },
   };

@@ -7135,10 +7135,10 @@ test("rich-text colour panel, automatic foreground and unified image-2 picker up
       expanded: document.querySelector("#rtTextColorBtn")?.getAttribute("aria-expanded"),
     };
   })()`);
-  assert.equal(palette.swatches, 80);
+  assert.equal(palette.swatches, 40);
   assert.equal(palette.resets, 1);
   assert.equal(palette.padding, "12px");
-  assert.equal(palette.radius, "12px");
+  assert.equal(palette.radius, "8px");
   assert.equal(palette.withinViewport, true);
   assert.equal(palette.expanded, "true");
   assert.ok(palette.width >= 250 && palette.width <= 260, `picker width ${palette.width}`);
@@ -7178,11 +7178,11 @@ test("rich-text colour panel, automatic foreground and unified image-2 picker up
   await waitFor(`Boolean(document.querySelector("#rtBgColorPop .rt-cp"))`, { label: "background panel" });
   assert.equal(
     await evaluate(`document.querySelectorAll("#rtBgColorPop .rt-cp-presets .rt-cp-swatch").length`),
-    80,
+    40,
   );
-  await evaluate(`document.querySelector('#rtBgColorPop .rt-cp-presets .rt-cp-swatch[data-rt-color-value="#fbf7e6"]').click()`);
+  await evaluate(`document.querySelector('#rtBgColorPop .rt-cp-presets .rt-cp-swatch[data-rt-color-value="#fef3e6"]').click()`);
   await waitFor(
-    `Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.backgroundColor === "rgb(251, 247, 230)")`,
+    `Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.backgroundColor === "rgb(254, 243, 230)")`,
     { label: "background preset applies live" },
   );
   await keydown(null, "Escape");
@@ -7203,12 +7203,12 @@ test("rich-text colour panel, automatic foreground and unified image-2 picker up
       model: window.VeinRichText.core.activeNote().blocks[0].html?.slice(0, 240) || "",
     };
   })()`);
-  assert.equal(colored.background, "rgb(251, 247, 230)", JSON.stringify(colored));
+  assert.equal(colored.background, "rgb(254, 243, 230)", JSON.stringify(colored));
   assert.equal(colored.auto, false, "an explicit blue foreground must not be replaced by automatic dark ink");
   assert.equal(colored.text, "这一页把");
   assert.equal(colored.computedColor, "rgb(0, 82, 217)");
-  assert.equal(colored.computedBackground, "rgb(251, 247, 230)");
-  assert.ok(colored.model.includes("background-color: rgb(251, 247, 230)"), colored.model);
+  assert.equal(colored.computedBackground, "rgb(254, 243, 230)");
+  assert.ok(colored.model.includes("background-color: rgb(254, 243, 230)"), colored.model);
 
   // A fresh highlight without a custom text colour gets readable dark ink.
   await gotoFresh();
@@ -7218,9 +7218,9 @@ test("rich-text colour panel, automatic foreground and unified image-2 picker up
   await waitFor(`!document.getElementById("rtBgColorBtn")?.disabled`, { label: "background color enabled on fresh page" });
   await evaluate(`document.querySelector("#rtBgColorBtn").click()`);
   await waitFor(`Boolean(document.querySelector("#rtBgColorPop .rt-cp"))`, { label: "background panel on fresh page" });
-  await evaluate(`document.querySelector('#rtBgColorPop .rt-cp-presets .rt-cp-swatch[data-rt-color-value="#fbf7e6"]').click()`);
+  await evaluate(`document.querySelector('#rtBgColorPop .rt-cp-presets .rt-cp-swatch[data-rt-color-value="#fef3e6"]').click()`);
   await waitFor(
-    `Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.backgroundColor === "rgb(251, 247, 230)")`,
+    `Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.backgroundColor === "rgb(254, 243, 230)")`,
     { label: "background picked on fresh page" },
   );
   await keydown(null, "Escape");
@@ -7242,11 +7242,11 @@ test("rich-text colour panel, automatic foreground and unified image-2 picker up
       model: window.VeinRichText.core.activeNote().blocks[0].html?.slice(0, 260) || "",
     };
   })()`);
-  assert.equal(colored.background, "rgb(251, 247, 230)", JSON.stringify(colored));
+  assert.equal(colored.background, "rgb(254, 243, 230)", JSON.stringify(colored));
   assert.equal(colored.autoAnywhere, true);
   assert.equal(colored.computedColor, "rgb(23, 24, 26)");
   assert.ok(colored.model.includes("rt-auto-color"), JSON.stringify(colored));
-  assert.ok(colored.model.includes("background-color: rgb(251, 247, 230)"), colored.model);
+  assert.ok(colored.model.includes("background-color: rgb(254, 243, 230)"), colored.model);
 
   // Unified panel: live HEX / RGB input, invalid feedback, recent-colour pin,
   // and one Escape closes the whole panel returning focus to the editor.
@@ -7266,7 +7266,10 @@ test("rich-text colour panel, automatic foreground and unified image-2 picker up
     return {
       inputs: popover.querySelectorAll("input").length,
       hasInput: Boolean(popover.querySelector("[data-rt-cp-input]")),
-      hasRgbSelect: popover.querySelector("[data-rt-cp-format]")?.value === "hex",
+      nativeSelects: popover.querySelectorAll("select").length,
+      formatText: popover.querySelector("[data-rt-cp-format-value]")?.textContent?.trim(),
+      formatLabel: popover.querySelector("[data-rt-cp-format-trigger]")?.getAttribute("aria-label"),
+      menuHidden: popover.querySelector("[data-rt-cp-format-menu]")?.hidden,
       sliders: Array.from(popover.querySelectorAll("[role=slider]")).map((slider) => slider.getAttribute("aria-label")),
       recentAdd: Boolean(popover.querySelector("[data-rt-cp-add]")),
       recentCount: popover.querySelectorAll("[data-rt-cp-recent] .rt-cp-swatch").length,
@@ -7278,9 +7281,12 @@ test("rich-text colour panel, automatic foreground and unified image-2 picker up
       nodeConnected: Boolean(node),
     };
   })()`);
-  assert.equal(picker.inputs, 1);
+  assert.equal(picker.inputs, 4, "HEX input plus the three RGB channel fields exist in the rendered panel");
   assert.equal(picker.hasInput, true);
-  assert.equal(picker.hasRgbSelect, true);
+  assert.equal(picker.nativeSelects, 0, "format choice is self-drawn, not a native select");
+  assert.equal(picker.formatText, "HEX");
+  assert.equal(picker.formatLabel, "颜色格式：HEX");
+  assert.equal(picker.menuHidden, true);
   assert.deepEqual(picker.sliders, ["饱和度与明度", "色相"]);
   assert.equal(picker.recentAdd, true);
   assert.equal(picker.recentCount, 0);
@@ -7308,17 +7314,28 @@ test("rich-text colour panel, automatic foreground and unified image-2 picker up
   await setInput("#rtTextColorPop [data-rt-cp-input]", "0EA5E9");
   await sleep(80);
   await evaluate(`(() => {
-    const format = document.querySelector("#rtTextColorPop [data-rt-cp-format]");
-    format.value = "rgb";
-    format.dispatchEvent(new Event("change", { bubbles: true }));
+    document.querySelector("#rtTextColorPop [data-rt-cp-format-trigger]").click();
+    document.querySelector('#rtTextColorPop [data-rt-cp-format-option="rgb"]').click();
   })()`);
-  assert.equal(await evaluate(`document.querySelector("#rtTextColorPop [data-rt-cp-input]")?.value`), "14, 165, 233");
-  await setInput("#rtTextColorPop [data-rt-cp-input]", "300, 0, 0");
+  await waitFor(`document.querySelector("#rtTextColorPop [data-rt-cp-format-value]")?.textContent?.trim() === "RGB"`, { label: "format menu switches to RGB" });
   await sleep(80);
-  assert.equal(await evaluate(`document.querySelector("#rtTextColorPop [data-rt-cp-input]")?.getAttribute("aria-invalid")`), "true");
-  await setInput("#rtTextColorPop [data-rt-cp-input]", "14, 165, 233");
+  assert.deepEqual(
+    await evaluate(`Array.from(document.querySelectorAll("#rtTextColorPop [data-rt-cp-rgb-field]")).map((field) => field.value)`),
+    ["14", "165", "233"],
+  );
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector("#rtTextColorPop [data-rt-cp-input]")).display`), "none");
+  await setInput('#rtTextColorPop [data-rt-cp-rgb-field="r"]', "300");
   await sleep(80);
-  assert.equal(await evaluate(`document.querySelector("#rtTextColorPop [data-rt-cp-input]")?.getAttribute("aria-invalid")`), null);
+  assert.equal(await evaluate(`document.querySelector('#rtTextColorPop [data-rt-cp-rgb-field="r"]')?.getAttribute("aria-invalid")`), "true");
+  assert.equal(await evaluate(`document.querySelector('#rtTextColorPop [data-rt-cp-rgb-field="g"]')?.getAttribute("aria-invalid")`), null);
+  assert.equal(
+    await evaluate(`Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.color === "rgb(14, 165, 233)")`),
+    true,
+    "an out-of-range RGB channel leaves the last valid colour applied",
+  );
+  await setInput('#rtTextColorPop [data-rt-cp-rgb-field="r"]', "14");
+  await sleep(80);
+  assert.equal(await evaluate(`document.querySelector('#rtTextColorPop [data-rt-cp-rgb-field="r"]')?.getAttribute("aria-invalid")`), null);
   const customModel = await evaluate(`window.VeinRichText.core.activeNote().blocks[0].html?.slice(0, 200) || ""`);
   assert.ok(customModel.includes("color: rgb(14, 165, 233)"), customModel);
   await evaluate(`document.querySelector("#rtTextColorPop [data-rt-cp-add]").click()`);
@@ -7746,6 +7763,263 @@ test("menu and select rows use the 30px DSH rhythm with Vein radii, fonts and 4p
   await assertNoRuntimeErrors();
 });
 
+test("HEX/RGB format picker uses a positioned Vein listbox with pointer, keyboard and shared persistence", async () => {
+  await gotoFresh();
+  await enterEdit();
+  await sleep(220);
+  await evaluate(`(() => { try { localStorage.removeItem("vein.rt.colorFormat.v1"); } catch {} })()`);
+  await selectLeadPrefix(4);
+  await waitFor(`!document.getElementById("rtTextColorBtn")?.disabled`, { label: "text colour trigger enabled for format menu" });
+  const colorTrigger = await rect("#rtTextColorBtn");
+  await movePointer(colorTrigger.cx, colorTrigger.cy, 2);
+  await clickPoint(colorTrigger.cx, colorTrigger.cy);
+  await waitFor(`Boolean(document.querySelector("#rtTextColorPop .rt-cp"))`, { label: "colour panel for self-drawn format menu" });
+  await sleep(120);
+  const initial = await evaluate(`(() => {
+    const popover = document.querySelector("#rtTextColorPop");
+    const trigger = popover.querySelector("[data-rt-cp-format-trigger]");
+    const menu = popover.querySelector("[data-rt-cp-format-menu]");
+    return {
+      nativeSelects: popover.querySelectorAll("select").length,
+      tagName: trigger?.tagName,
+      triggerWidth: Math.round(trigger?.getBoundingClientRect().width ?? 0),
+      triggerHeight: Math.round(trigger?.getBoundingClientRect().height ?? 0),
+      triggerRadius: trigger ? getComputedStyle(trigger).borderRadius : "",
+      formatText: trigger?.querySelector("[data-rt-cp-format-value]")?.textContent?.trim(),
+      label: trigger?.getAttribute("aria-label"),
+      haspopup: trigger?.getAttribute("aria-haspopup"),
+      expanded: trigger?.getAttribute("aria-expanded"),
+      controls: trigger?.getAttribute("aria-controls"),
+      menuId: menu?.id,
+      menuHidden: menu?.hidden,
+      menuRole: menu?.getAttribute("role"),
+      optionCount: menu?.querySelectorAll('[role="option"]').length,
+    };
+  })()`);
+  assert.equal(initial.nativeSelects, 0, "the picker must not rely on a native select popup");
+  assert.equal(initial.tagName, "BUTTON");
+  assert.deepEqual({ w: initial.triggerWidth, h: initial.triggerHeight, radius: initial.triggerRadius }, { w: 73, h: 28, radius: "8px" });
+  assert.equal(initial.formatText, "HEX");
+  assert.equal(initial.label, "颜色格式：HEX");
+  assert.equal(initial.haspopup, "listbox");
+  assert.equal(initial.expanded, "false");
+  assert.equal(initial.menuId, initial.controls);
+  assert.equal(initial.menuHidden, true);
+  assert.equal(initial.menuRole, "listbox");
+  assert.equal(initial.optionCount, 2);
+
+  const formatTrigger = await rect("#rtTextColorPop [data-rt-cp-format-trigger]");
+  const hexField = await rect("#rtTextColorPop [data-rt-cp-input]");
+  assert.deepEqual({ w: Math.round(hexField.width), h: Math.round(hexField.height) }, { w: 155, h: 28 });
+  await movePointer(formatTrigger.cx, formatTrigger.cy, 2);
+  await clickPoint(formatTrigger.cx, formatTrigger.cy);
+  await waitFor(`!document.querySelector("#rtTextColorPop [data-rt-cp-format-menu]")?.hidden`, { label: "self-drawn format menu opens" });
+  await sleep(120);
+  const opened = await evaluate(`(() => {
+    const popover = document.querySelector("#rtTextColorPop");
+    const trigger = popover.querySelector("[data-rt-cp-format-trigger]");
+    const menu = popover.querySelector("[data-rt-cp-format-menu]");
+    const triggerBox = trigger.getBoundingClientRect();
+    const menuBox = menu.getBoundingClientRect();
+    const popoverBox = popover.getBoundingClientRect();
+    const menuStyle = getComputedStyle(menu);
+    const options = Array.from(menu.querySelectorAll('[role="option"]')).map((option) => {
+      const style = getComputedStyle(option);
+      const box = option.getBoundingClientRect();
+      return {
+        key: option.getAttribute("data-rt-cp-format-option"),
+        text: option.textContent.trim(),
+        selected: option.getAttribute("aria-selected"),
+        height: Math.round(box.height),
+        padding: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft],
+        radius: style.borderRadius,
+        fontSize: style.fontSize,
+        fontWeight: style.fontWeight,
+        lineHeight: style.lineHeight,
+      };
+    });
+    return {
+      expanded: trigger.getAttribute("aria-expanded"),
+      triggerBox: { left: triggerBox.left, right: triggerBox.right, bottom: triggerBox.bottom },
+      menuBox: { left: menuBox.left, top: menuBox.top, right: menuBox.right, bottom: menuBox.bottom, width: menuBox.width, height: menuBox.height },
+      popoverBox: { left: popoverBox.left, top: popoverBox.top, right: popoverBox.right, bottom: popoverBox.bottom },
+      menuRadius: menuStyle.borderRadius,
+      menuPadding: menuStyle.padding,
+      menuZ: menuStyle.zIndex,
+      menuBackground: menuStyle.backgroundColor,
+      options,
+      activeOption: document.activeElement?.getAttribute("data-rt-cp-format-option"),
+    };
+  })()`);
+  assert.equal(opened.expanded, "true");
+  assert.ok(Math.abs(opened.menuBox.left - opened.triggerBox.left) <= 1, JSON.stringify(opened));
+  assert.ok(Math.abs(opened.menuBox.top - opened.triggerBox.bottom - 4) <= 1, JSON.stringify(opened));
+  assert.equal(Math.round(opened.menuBox.width), 104);
+  assert.equal(Math.round(opened.menuBox.height), 72);
+  assert.ok(opened.menuBox.left >= opened.popoverBox.left && opened.menuBox.right <= opened.popoverBox.right);
+  assert.ok(opened.menuBox.top >= opened.popoverBox.top && opened.menuBox.bottom <= opened.popoverBox.bottom);
+  assert.equal(opened.menuRadius, "8px");
+  assert.equal(opened.menuPadding, "4px");
+  assert.equal(opened.menuZ, "20");
+  assert.notEqual(opened.menuBackground, "rgba(0, 0, 0, 0)");
+  assert.equal(opened.activeOption, "hex");
+  assert.deepEqual(opened.options.map((option) => [option.key, option.text, option.selected]), [
+    ["hex", "HEX", "true"],
+    ["rgb", "RGB", "false"],
+  ]);
+  for (const option of opened.options) {
+    assert.equal(option.height, 30, JSON.stringify(option));
+    assert.deepEqual(option.padding, ["4px", "8px", "4px", "8px"], JSON.stringify(option));
+    assert.equal(option.radius, "6px", JSON.stringify(option));
+    assert.equal(option.fontSize, "13px", JSON.stringify(option));
+    assert.equal(option.lineHeight, "20px", JSON.stringify(option));
+  }
+  assert.equal(opened.options[0].fontWeight, "500");
+  assert.equal(opened.options[1].fontWeight, "400");
+
+  const rgbOption = await rect('#rtTextColorPop [data-rt-cp-format-option="rgb"]');
+  await movePointer(rgbOption.cx, rgbOption.cy, 2);
+  await clickPoint(rgbOption.cx, rgbOption.cy);
+  await waitFor(`document.querySelector("#rtTextColorPop [data-rt-cp-format-value]")?.textContent?.trim() === "RGB"`, { label: "RGB option selects through the self-drawn menu" });
+  await waitFor(`document.querySelector("#rtTextColorPop [data-rt-cp-format-menu]")?.hidden === true`, { label: "format menu closes after choosing RGB" });
+  await sleep(120);
+  const selected = await evaluate(`(() => {
+    const popover = document.querySelector("#rtTextColorPop");
+    const trigger = popover.querySelector("[data-rt-cp-format-trigger]");
+    const group = popover.querySelector("[data-rt-cp-rgb]");
+    return {
+      label: trigger.getAttribute("aria-label"),
+      expanded: trigger.getAttribute("aria-expanded"),
+      menuHidden: popover.querySelector("[data-rt-cp-format-menu]").hidden,
+      rgbDisplay: getComputedStyle(group).display,
+      rgbHidden: group.hidden,
+      hexDisplay: getComputedStyle(popover.querySelector("[data-rt-cp-input]")).display,
+      activeField: document.activeElement?.getAttribute("data-rt-cp-rgb-field"),
+      fields: Array.from(group.querySelectorAll("[data-rt-cp-rgb-field]")).map((field) => field.value),
+      storage: localStorage.getItem("vein.rt.colorFormat.v1"),
+      nativeSelects: popover.querySelectorAll("select").length,
+    };
+  })()`);
+  assert.equal(selected.label, "颜色格式：RGB");
+  assert.equal(selected.expanded, "false");
+  assert.equal(selected.menuHidden, true);
+  assert.equal(selected.rgbHidden, false);
+  assert.equal(selected.rgbDisplay, "flex");
+  assert.equal(selected.hexDisplay, "none");
+  assert.equal(selected.activeField, "r");
+  assert.equal(selected.storage, "rgb");
+  assert.equal(selected.nativeSelects, 0);
+  assert.equal(selected.fields.length, 3);
+  assert.ok(selected.fields.every((field) => /^\d{1,3}$/.test(field)), JSON.stringify(selected));
+  const rgbGroup = await rect("#rtTextColorPop [data-rt-cp-rgb]");
+  assert.deepEqual({ w: Math.round(rgbGroup.width), h: Math.round(rgbGroup.height) }, { w: 155, h: 28 }, "RGB channels share the HEX field footprint");
+
+  // Real CDP typing through applyColor: each live update must leave focus on the
+  // channel being edited, and invalid input must restore the last valid value.
+  for (const [field, text] of [["r", "10"], ["g", "20"], ["b", "30"]]) {
+    await evaluate(`(() => { const el = document.querySelector('#rtTextColorPop [data-rt-cp-rgb-field="${field}"]'); el.focus(); el.select(); })()`);
+    await send("Input.insertText", { text });
+    await waitFor(`document.activeElement?.getAttribute?.("data-rt-cp-rgb-field") === "${field}"`, { label: `live RGB typing keeps focus on ${field}` });
+  }
+  await waitFor(
+    `Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.color === "rgb(10, 20, 30)")`,
+    { label: "real RGB typing applies the colour live without losing the selection" },
+  );
+  await evaluate(`(() => { const el = document.querySelector('#rtTextColorPop [data-rt-cp-rgb-field="r"]'); el.focus(); el.select(); })()`);
+  await send("Input.insertText", { text: "256" });
+  await waitFor(`document.querySelector('#rtTextColorPop [data-rt-cp-rgb-field="r"]')?.getAttribute("aria-invalid") === "true"`, { label: "out-of-range RGB marks only the active field invalid" });
+  assert.equal(await evaluate(`document.activeElement?.getAttribute?.("data-rt-cp-rgb-field")`), "r");
+  assert.equal(
+    await evaluate(`Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.color === "rgb(10, 20, 30)")`),
+    true,
+    "invalid raw RGB typing does not replace the applied colour",
+  );
+  await evaluate(`document.querySelector('#rtTextColorPop [data-rt-cp-rgb-field="r"]')?.blur()`);
+  await waitFor(
+    `(() => { const el = document.querySelector('#rtTextColorPop [data-rt-cp-rgb-field="r"]'); return el?.value === "10" && !el.hasAttribute("aria-invalid"); })()`,
+    { label: "invalid RGB restores the last valid value on blur" },
+  );
+
+  await evaluate(`document.querySelector('#rtTextColorPop .rt-cp-presets .rt-cp-swatch[data-rt-color-value="#e34d59"]').click()`);
+  await waitFor(
+    `Array.from(document.querySelectorAll("#blocks .doc-lede span")).some((span) => span.style.color === "rgb(227, 77, 89)")`,
+    { label: "RGB format still applies presets live" },
+  );
+  await waitFor(
+    `Array.from(document.querySelectorAll("#rtTextColorPop [data-rt-cp-rgb-field]")).map((field) => field.value).join(",") === "227,77,89"`,
+    { label: "RGB fields follow a preset colour" },
+  );
+  assert.equal(await evaluate(`Boolean(document.querySelector("#rtTextColorPop .rt-cp"))`), true);
+
+  await evaluate(`document.querySelector("#rtTextColorPop [data-rt-cp-format-trigger]").focus()`);
+  await keydown("#rtTextColorPop [data-rt-cp-format-trigger]", "ArrowDown");
+  await waitFor(`!document.querySelector("#rtTextColorPop [data-rt-cp-format-menu]")?.hidden`, { label: "keyboard opens format menu" });
+  await sleep(80);
+  assert.equal(await evaluate(`document.activeElement?.getAttribute("data-rt-cp-format-option")`), "rgb");
+  await keydown(null, "ArrowUp");
+  await sleep(80);
+  assert.equal(await evaluate(`document.activeElement?.getAttribute("data-rt-cp-format-option")`), "hex");
+  await keydown(null, "Enter");
+  await waitFor(`document.querySelector("#rtTextColorPop [data-rt-cp-format-value]")?.textContent?.trim() === "HEX"`, { label: "keyboard selects HEX" });
+  await waitFor(`document.querySelector("#rtTextColorPop [data-rt-cp-format-menu]")?.hidden === true`, { label: "format menu closes after keyboard selection" });
+  await sleep(100);
+  assert.equal(await evaluate(`document.activeElement?.matches?.("[data-rt-cp-input]") === true`), true);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector("#rtTextColorPop [data-rt-cp-rgb]")).display`), "none");
+  assert.equal(await evaluate(`localStorage.getItem("vein.rt.colorFormat.v1")`), "hex");
+
+  await evaluate(`document.querySelector("#rtTextColorPop [data-rt-cp-format-trigger]").click()`);
+  await waitFor(`!document.querySelector("#rtTextColorPop [data-rt-cp-format-menu]")?.hidden`, { label: "menu opens before Escape" });
+  await sleep(80);
+  await keydown(null, "Escape");
+  await waitFor(`document.querySelector("#rtTextColorPop [data-rt-cp-format-menu]")?.hidden === true`, { label: "Escape closes only the format menu" });
+  await sleep(100);
+  assert.equal(await evaluate(`Boolean(document.querySelector("#rtTextColorPop"))`), true, "Escape in the format menu leaves the colour panel open");
+  assert.equal(await evaluate(`document.activeElement?.hasAttribute("data-rt-cp-format-trigger")`), true);
+  assert.equal(await evaluate(`document.querySelector("#rtTextColorPop [data-rt-cp-format-trigger]")?.getAttribute("aria-expanded")`), "false");
+
+  await clickPoint(formatTrigger.cx, formatTrigger.cy);
+  await waitFor(`!document.querySelector("#rtTextColorPop [data-rt-cp-format-menu]")?.hidden`, { label: "menu opens before inside click" });
+  const recentTitle = await rect("#rtTextColorPop .rt-cp-section-title");
+  await movePointer(recentTitle.cx, recentTitle.cy, 2);
+  await clickPoint(recentTitle.cx, recentTitle.cy);
+  await waitFor(`document.querySelector("#rtTextColorPop [data-rt-cp-format-menu]")?.hidden === true`, { label: "click inside the panel dismisses only the format menu" });
+  assert.equal(await evaluate(`Boolean(document.querySelector("#rtTextColorPop .rt-cp"))`), true);
+
+  assert.equal(await evaluate(`document.querySelector("#rtTextColorPop [data-rt-cp-format-menu]")?.id`), initial.menuId);
+  await keydown("#rtTextColorPop [data-rt-cp-format-trigger]", "Escape");
+  await waitFor(`!document.querySelector("#rtTextColorPop")`, { label: "whole colour panel closes from the trigger" });
+  await sleep(100);
+  assert.equal(await evaluate(`Boolean(document.activeElement?.closest?.("#blocks .doc-lede"))`), true);
+
+  await selectLeadPrefix(4);
+  await waitFor(`!document.getElementById("rtBgColorBtn")?.disabled`, { label: "background colour trigger enabled for shared format" });
+  const bgTrigger = await rect("#rtBgColorBtn");
+  await movePointer(bgTrigger.cx, bgTrigger.cy, 2);
+  await clickPoint(bgTrigger.cx, bgTrigger.cy);
+  await waitFor(`Boolean(document.querySelector("#rtBgColorPop .rt-cp"))`, { label: "background colour panel for shared format" });
+  await sleep(120);
+  const shared = await evaluate(`(() => {
+    const popover = document.querySelector("#rtBgColorPop");
+    return {
+      format: popover.querySelector("[data-rt-cp-format-value]")?.textContent?.trim(),
+      label: popover.querySelector("[data-rt-cp-format-trigger]")?.getAttribute("aria-label"),
+      menuId: popover.querySelector("[data-rt-cp-format-menu]")?.id,
+      controls: popover.querySelector("[data-rt-cp-format-trigger]")?.getAttribute("aria-controls"),
+      nativeSelects: popover.querySelectorAll("select").length,
+      presets: popover.querySelectorAll(".rt-cp-presets .rt-cp-swatch").length,
+    };
+  })()`);
+  assert.equal(shared.format, "HEX");
+  assert.equal(shared.label, "颜色格式：HEX");
+  assert.notEqual(shared.menuId, initial.menuId, "each colour panel owns a unique format-menu id");
+  assert.equal(shared.controls, shared.menuId);
+  assert.equal(shared.nativeSelects, 0);
+  assert.equal(shared.presets, 40);
+  await keydown("#rtBgColorPop [data-rt-cp-format-trigger]", "Escape");
+  await waitFor(`!document.querySelector("#rtBgColorPop")`, { label: "background colour panel closes" });
+  await assertNoRuntimeErrors();
+});
+
 test("one slow colour drag records a single undo step and recent colours persist safely", async () => {
   await gotoFresh();
   await enterEdit();
@@ -7842,13 +8116,21 @@ test("one slow colour drag records a single undo step and recent colours persist
     const popover = document.querySelector("#rtTextColorPop");
     return {
       recents: Array.from(popover.querySelectorAll("[data-rt-cp-recent] .rt-cp-swatch")).map((node) => node.getAttribute("data-rt-color-value")),
-      format: popover.querySelector("[data-rt-cp-format]")?.value,
-      input: popover.querySelector("[data-rt-cp-input]")?.value || "",
+      format: popover.querySelector("[data-rt-cp-format-value]")?.textContent?.trim(),
+      rgbFields: Array.from(popover.querySelectorAll("[data-rt-cp-rgb-field]")).map((field) => field.value),
+      inputHidden: popover.querySelector("[data-rt-cp-input]")?.hidden,
+      nativeSelects: popover.querySelectorAll("select").length,
     };
   })()`);
   assert.deepEqual(persisted.recents, [dragState.input.toLowerCase()]);
-  assert.equal(persisted.format, "rgb");
-  assert.match(persisted.input, /^\d{1,3}, \d{1,3}, \d{1,3}$/);
+  assert.equal(persisted.format, "RGB");
+  assert.equal(persisted.inputHidden, true);
+  assert.equal(persisted.nativeSelects, 0);
+  assert.equal(persisted.rgbFields.length, 3);
+  assert.ok(
+    persisted.rgbFields.every((value) => /^\d{1,3}$/.test(value) && Number(value) >= 0 && Number(value) <= 255),
+    JSON.stringify(persisted.rgbFields),
+  );
   await evaluate(`(() => {
     try {
       localStorage.setItem("vein.rt.recentColors.v1", "{broken json");
@@ -7868,11 +8150,11 @@ test("one slow colour drag records a single undo step and recent colours persist
     const popover = document.querySelector("#rtTextColorPop");
     return {
       recentCount: popover.querySelectorAll("[data-rt-cp-recent] .rt-cp-swatch").length,
-      format: popover.querySelector("[data-rt-cp-format]")?.value,
+      format: popover.querySelector("[data-rt-cp-format-value]")?.textContent?.trim(),
     };
   })()`);
   assert.equal(fallback.recentCount, 0);
-  assert.equal(fallback.format, "hex");
+  assert.equal(fallback.format, "HEX");
   await assertNoRuntimeErrors();
 });
 

@@ -9,10 +9,6 @@ import { t } from "../i18n/core.ts";
     ["#fdecee", "#f9d7d9", "#f8b9be", "#f78d94", "#f36d78", "#e34d59", "#c9353f", "#b11f26", "#951114", "#680506"],
     ["#fef3e6", "#f9e0c7", "#f7c797", "#f2995f", "#ed7b2f", "#d35a21", "#ba431b", "#9e3610", "#842b0b", "#5a1907"],
     ["#e8f8f2", "#bcebdc", "#85dbbe", "#48c79c", "#00a870", "#078d5c", "#067945", "#056334", "#044f2a", "#033017"],
-    ["#fbf7e6", "#f9edc6", "#f9e098", "#f9ce59", "#f0b600", "#df9f00", "#c58400", "#a76a00", "#895200", "#6a3c00"],
-    ["#e7f5fb", "#c9eaf6", "#a0ddf4", "#68caed", "#2bb0db", "#0096c2", "#007eab", "#00648d", "#004d71", "#003855"],
-    ["#f4effc", "#e6dcfc", "#d7c5ff", "#bfa6ff", "#a282ff", "#8668fd", "#6e54e1", "#573ec0", "#432c9d", "#321c77"],
-    ["#f7f8fa", "#eceef1", "#dcdfe4", "#c8ccd2", "#afb4bc", "#8d939c", "#6e747e", "#51565f", "#363a42", "#1b1d22"],
   ];
   const PRESETS = PRESET_ROWS.flat();
   const RECENT_LIMIT = 10;
@@ -108,6 +104,7 @@ import { t } from "../i18n/core.ts";
     let activePanel = null;
     let pinnedByUs = false;
     let lastHue = 212;
+    let formatMenuSeq = 0;
 
     function getFormat() {
       return storage.get(FORMAT_KEY) === "rgb" ? "rgb" : "hex";
@@ -177,14 +174,22 @@ import { t } from "../i18n/core.ts";
             `<span class="rt-cp-hue-track" aria-hidden="true"></span>` +
             `<span class="rt-cp-hue-thumb" data-rt-cp-hue-thumb aria-hidden="true"></span>` +
           `</div>` +
-          `<div class="rt-cp-format-row">` +
-            `<label class="rt-cp-format-wrap">` +
-              `<select class="rt-cp-format" data-rt-cp-format aria-label="${t("颜色格式")}">` +
-                `<option value="hex">HEX</option>` +
-                `<option value="rgb">RGB</option>` +
-              `</select>${CARET_SVG}` +
-            `</label>` +
-            `<input class="rt-cp-input" data-rt-cp-input type="text" maxlength="18" autocomplete="off" spellcheck="false" aria-label="${inputLabel}">` +
+          `<div class="rt-cp-format-row" data-rt-cp-format-row>` +
+            `<div class="rt-cp-format-wrap">` +
+              `<button class="rt-cp-format rt-cp-format-trigger" type="button" data-rt-cp-format-trigger aria-haspopup="listbox" aria-expanded="false" aria-controls="${panel.formatMenuId}" aria-label="${t("颜色格式")}：${panel.format === "rgb" ? "RGB" : "HEX"}">` +
+                `<span class="rt-cp-format-value" data-rt-cp-format-value>${panel.format === "rgb" ? "RGB" : "HEX"}</span>${CARET_SVG}` +
+              `</button>` +
+              `<div class="rt-cp-format-menu" id="${panel.formatMenuId}" data-rt-cp-format-menu role="listbox" aria-label="${t("颜色格式")}" hidden>` +
+                `<button class="rt-cp-format-option" type="button" role="option" data-rt-cp-format-option="hex" aria-selected="${panel.format === "hex" ? "true" : "false"}" tabindex="-1"><span class="rt-cp-format-option-label">HEX</span>${CHECK_SVG}</button>` +
+                `<button class="rt-cp-format-option" type="button" role="option" data-rt-cp-format-option="rgb" aria-selected="${panel.format === "rgb" ? "true" : "false"}" tabindex="-1"><span class="rt-cp-format-option-label">RGB</span>${CHECK_SVG}</button>` +
+              `</div>` +
+            `</div>` +
+            `<input class="rt-cp-input" data-rt-cp-input type="text" maxlength="18" autocomplete="off" spellcheck="false" aria-label="${t("十六进制颜色值")}">` +
+            `<div class="rt-cp-rgb" data-rt-cp-rgb role="group" aria-label="${t("RGB 颜色值")}" hidden>` +
+              `<input class="rt-cp-rgb-field" data-rt-cp-rgb-field="r" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" spellcheck="false" aria-label="${t("红")}">` +
+              `<input class="rt-cp-rgb-field" data-rt-cp-rgb-field="g" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" spellcheck="false" aria-label="${t("绿")}">` +
+              `<input class="rt-cp-rgb-field" data-rt-cp-rgb-field="b" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" spellcheck="false" aria-label="${t("蓝")}">` +
+            `</div>` +
           `</div>` +
           `<div class="rt-cp-section">` +
             `<div class="rt-cp-section-head">` +
@@ -211,6 +216,92 @@ import { t } from "../i18n/core.ts";
     function formatInputValue(panel) {
       const [r, g, b] = hsvToRgb(panel.hsv.h, panel.hsv.s, panel.hsv.v).map((n) => Math.round(n));
       return panel.format === "rgb" ? `${r}, ${g}, ${b}` : rgbToHex([r, g, b]);
+    }
+
+    function currentRgb(panel) {
+      return hsvToRgb(panel.hsv.h, panel.hsv.s, panel.hsv.v).map((n) => clamp(Math.round(n), 0, 255));
+    }
+
+    function formatOptions(panel) {
+      return panel.root ? Array.from(panel.root.querySelectorAll("[data-rt-cp-format-option]")) : [];
+    }
+
+    function syncFormatControl(panel) {
+      if (!panel.root) return;
+      const trigger = panel.root.querySelector("[data-rt-cp-format-trigger]");
+      const menu = panel.root.querySelector("[data-rt-cp-format-menu]");
+      if (trigger) {
+        trigger.setAttribute("aria-expanded", String(Boolean(panel.formatMenuOpen)));
+        const formatLabel = panel.format === "rgb" ? "RGB" : "HEX";
+        trigger.setAttribute("aria-label", `${t("颜色格式")}：${formatLabel}`);
+        const value = trigger.querySelector("[data-rt-cp-format-value]");
+        if (value) value.textContent = formatLabel;
+      }
+      if (menu) menu.hidden = !panel.formatMenuOpen;
+      for (const option of formatOptions(panel)) {
+        const selected = option.dataset.rtCpFormatOption === panel.format;
+        option.setAttribute("aria-selected", String(selected));
+        if (!panel.formatMenuOpen) option.tabIndex = selected ? 0 : -1;
+      }
+    }
+
+    function focusFormatOption(panel, option) {
+      if (!option) return;
+      for (const item of formatOptions(panel)) item.tabIndex = item === option ? 0 : -1;
+      option.focus({ preventScroll: true });
+    }
+
+    function openFormatMenu(panel, { focus = "selected" } = {}) {
+      if (!panel.root) return;
+      panel.formatMenuOpen = true;
+      syncFormatControl(panel);
+      const options = formatOptions(panel);
+      if (!options.length) return;
+      let target = options.find((option) => option.dataset.rtCpFormatOption === panel.format) || options[0];
+      if (focus === "first") target = options[0];
+      else if (focus === "last") target = options[options.length - 1];
+      focusFormatOption(panel, target);
+    }
+
+    function closeFormatMenu(panel, { restoreFocus = false } = {}) {
+      if (!panel.root) return;
+      panel.formatMenuOpen = false;
+      syncFormatControl(panel);
+      if (restoreFocus) panel.root.querySelector("[data-rt-cp-format-trigger]")?.focus({ preventScroll: true });
+    }
+
+    function moveFormatFocus(panel, key) {
+      const options = formatOptions(panel);
+      if (!options.length) return false;
+      const doc = panel.root.ownerDocument;
+      const current = options.indexOf(doc.activeElement);
+      let next = current < 0 ? 0 : current;
+      if (key === "ArrowDown") next = current < 0 ? 0 : (current + 1) % options.length;
+      else if (key === "ArrowUp") next = current < 0 ? options.length - 1 : (current - 1 + options.length) % options.length;
+      else if (key === "Home") next = 0;
+      else if (key === "End") next = options.length - 1;
+      else return false;
+      focusFormatOption(panel, options[next]);
+      return true;
+    }
+
+    function focusActiveField(panel) {
+      if (!panel.root) return;
+      const target = panel.format === "rgb"
+        ? panel.root.querySelector("[data-rt-cp-rgb-field]")
+        : panel.root.querySelector("[data-rt-cp-input]");
+      if (!target) return;
+      target.focus({ preventScroll: true });
+      if (typeof target.select === "function") target.select();
+    }
+
+    function chooseFormat(panel, value) {
+      const next = value === "rgb" ? "rgb" : "hex";
+      panel.format = next;
+      panel.formatMenuOpen = false;
+      storage.set(FORMAT_KEY, next);
+      renderVisual(panel);
+      focusActiveField(panel);
     }
 
     function initPresetRoving(panel) {
@@ -278,21 +369,64 @@ import { t } from "../i18n/core.ts";
         const tRatio = clamp(hsv.h, 0, 360) / 360;
         thumb.style.left = `calc(${(tRatio * 100).toFixed(3)}% + ${(8 - 16 * tRatio).toFixed(2)}px)`;
       }
-      const formatSelect = panel.root.querySelector("[data-rt-cp-format]");
-      if (formatSelect && formatSelect.value !== panel.format) formatSelect.value = panel.format;
+      syncFormatControl(panel);
+      const formatRow = panel.root.querySelector("[data-rt-cp-format-row]");
+      if (formatRow) formatRow.dataset.format = panel.format;
       const input = panel.root.querySelector("[data-rt-cp-input]");
-      if (input && !skipInput) {
+      if (input) input.hidden = panel.format === "rgb";
+      if (input && !skipInput && panel.format === "hex") {
         input.value = formatInputValue(panel);
         input.removeAttribute("aria-invalid");
       }
-      if (input) input.setAttribute("aria-label", panel.format === "rgb" ? t("RGB 颜色值") : t("十六进制颜色值"));
+      const rgb = panel.root.querySelector("[data-rt-cp-rgb]");
+      if (rgb) {
+        rgb.hidden = panel.format !== "rgb";
+        if (!skipInput && panel.format === "rgb") {
+          const channels = currentRgb(panel);
+          const fields = rgb.querySelectorAll("[data-rt-cp-rgb-field]");
+          fields.forEach((field, index) => {
+            field.value = String(channels[index]);
+            field.removeAttribute("aria-invalid");
+          });
+        }
+      }
+      if (input) input.setAttribute("aria-label", t("十六进制颜色值"));
       syncChecked(panel);
     }
 
     function applyLive(panel, { skipInput = false } = {}) {
       panel.isDefault = false;
       renderVisual(panel, { skipInput });
-      deps.applyLiveColor?.(panel.prop, panel.currentHex);
+      // Applying a colour to a text range can refocus the editor and fire a
+      // blur on the field being typed in. Keep the picker's focus and caret
+      // where the user is editing, and ignore that internal blur as a commit.
+      const doc = panel.root?.ownerDocument;
+      const active = doc?.activeElement;
+      const restoreFocus = Boolean(active && panel.root?.contains(active));
+      let selection = null;
+      if (restoreFocus) {
+        try {
+          if (typeof active.selectionStart === "number" && typeof active.selectionEnd === "number") {
+            selection = [active.selectionStart, active.selectionEnd, active.selectionDirection || "none"];
+          }
+        } catch (_error) {
+          selection = null;
+        }
+      }
+      panel.applyingLive = true;
+      try {
+        deps.applyLiveColor?.(panel.prop, panel.currentHex);
+      } finally {
+        panel.applyingLive = false;
+        if (restoreFocus && active.isConnected && doc.activeElement !== active) {
+          active.focus({ preventScroll: true });
+          if (selection) {
+            try {
+              active.setSelectionRange(selection[0], selection[1], selection[2]);
+            } catch (_error) {}
+          }
+        }
+      }
     }
 
     function scheduleRecentRecord(panel, delay = 450) {
@@ -399,8 +533,10 @@ import { t } from "../i18n/core.ts";
             recentItems.forEach((el) => { el.tabIndex = el === target ? 0 : -1; });
             target.focus({ preventScroll: true });
           } else {
-            const input = panel.root.querySelector("[data-rt-cp-input]");
-            input?.focus({ preventScroll: true });
+            const target = panel.format === "rgb"
+              ? panel.root.querySelector("[data-rt-cp-rgb-field]")
+              : panel.root.querySelector("[data-rt-cp-input]");
+            target?.focus({ preventScroll: true });
           }
           return true;
         }
@@ -478,22 +614,88 @@ import { t } from "../i18n/core.ts";
         scheduleRecentRecord(panel);
       });
 
-      on(root.querySelector("[data-rt-cp-format]"), "change", (event) => {
-        panel.format = event.target.value === "rgb" ? "rgb" : "hex";
-        storage.set(FORMAT_KEY, panel.format);
-        renderVisual(panel);
+      const formatTrigger = root.querySelector("[data-rt-cp-format-trigger]");
+      const formatMenu = root.querySelector("[data-rt-cp-format-menu]");
+      const formatMenuKeys = ["Enter", " ", "Spacebar", "ArrowDown", "ArrowUp"];
+      const formatOptionFromEvent = (event) => {
+        const target = event.target instanceof global.Element ? event.target : null;
+        return target ? target.closest("[data-rt-cp-format-option]") : null;
+      };
+      on(formatTrigger, "click", (event) => {
+        event.preventDefault();
+        if (panel.formatMenuOpen) closeFormatMenu(panel, { restoreFocus: true });
+        else openFormatMenu(panel, { focus: "selected" });
       });
+      on(formatTrigger, "keydown", (event) => {
+        const key = event.key;
+        if (!panel.formatMenuOpen) {
+          if (key === "Escape" || key === "Tab") return;
+          if (!formatMenuKeys.includes(key)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          openFormatMenu(panel, { focus: key === "ArrowUp" ? "last" : "selected" });
+          return;
+        }
+        if (key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          closeFormatMenu(panel, { restoreFocus: true });
+          return;
+        }
+        if (key === "Tab") {
+          closeFormatMenu(panel);
+          return;
+        }
+        if (!formatMenuKeys.includes(key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        openFormatMenu(panel, { focus: key === "ArrowUp" ? "last" : "selected" });
+      });
+      on(formatMenu, "click", (event) => {
+        const option = formatOptionFromEvent(event);
+        if (!option) return;
+        event.preventDefault();
+        chooseFormat(panel, option.dataset.rtCpFormatOption);
+      });
+      on(formatMenu, "keydown", (event) => {
+        const option = formatOptionFromEvent(event);
+        if (!option) return;
+        const key = event.key;
+        if (key === "Tab") {
+          closeFormatMenu(panel);
+          return;
+        }
+        if (key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          closeFormatMenu(panel, { restoreFocus: true });
+          return;
+        }
+        if (key === "Enter" || key === " " || key === "Spacebar") {
+          event.preventDefault();
+          event.stopPropagation();
+          chooseFormat(panel, option.dataset.rtCpFormatOption);
+          return;
+        }
+        if (["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) {
+          event.preventDefault();
+          event.stopPropagation();
+          moveFormatFocus(panel, key);
+        }
+      });
+      on(root.ownerDocument, "pointerdown", (event) => {
+        if (!panel.formatMenuOpen) return;
+        const target = event.target instanceof global.Element ? event.target : null;
+        if (target && target.closest(".rt-cp-format-wrap") && root.contains(target)) return;
+        closeFormatMenu(panel);
+      }, true);
 
       const input = root.querySelector("[data-rt-cp-input]");
       on(input, "input", () => {
+        if (panel.format !== "hex") return;
         const raw = input.value;
-        let rgb = null;
-        if (panel.format === "hex") {
-          const clean = cleanHex(raw);
-          if (clean) rgb = hexToRgb(clean);
-        } else {
-          rgb = parseRgbText(raw);
-        }
+        const clean = cleanHex(raw);
+        const rgb = clean ? hexToRgb(clean) : null;
         if (!rgb) {
           input.setAttribute("aria-invalid", "true");
           return;
@@ -507,6 +709,7 @@ import { t } from "../i18n/core.ts";
         scheduleRecentRecord(panel, 600);
       });
       on(input, "blur", () => {
+        if (panel.applyingLive) return;
         renderVisual(panel);
         if (panel.root?.offsetParent !== null) commitRecentNow(panel);
       });
@@ -518,6 +721,40 @@ import { t } from "../i18n/core.ts";
             commitRecentNow(panel);
           }
         }
+      });
+
+      const rgbFields = Array.from(root.querySelectorAll("[data-rt-cp-rgb-field]"));
+      rgbFields.forEach((field, index) => {
+        on(field, "input", () => {
+          if (panel.format !== "rgb") return;
+          const raw = field.value;
+          if (!/^\d{1,3}$/.test(raw) || Number(raw) > 255) {
+            field.setAttribute("aria-invalid", "true");
+            return;
+          }
+          field.removeAttribute("aria-invalid");
+          const channels = currentRgb(panel);
+          channels[index] = Number(raw);
+          const next = rgbToHsv(channels[0], channels[1], channels[2]);
+          if (next.s === 0) next.h = panel.hsv.h;
+          else lastHue = next.h;
+          panel.hsv = next;
+          applyLive(panel, { skipInput: true });
+          scheduleRecentRecord(panel, 600);
+        });
+        on(field, "blur", () => {
+          if (panel.applyingLive) return;
+          renderVisual(panel);
+          if (panel.root?.offsetParent !== null) commitRecentNow(panel);
+        });
+        on(field, "keydown", (event) => {
+          if (event.key !== "Enter") return;
+          event.preventDefault();
+          if (!rgbFields.some((item) => item.getAttribute("aria-invalid") === "true")) {
+            renderVisual(panel);
+            commitRecentNow(panel);
+          }
+        });
       });
 
       on(root.querySelector("[data-rt-cp-add]"), "click", (event) => {
@@ -607,12 +844,14 @@ import { t } from "../i18n/core.ts";
         currentHex: "",
         root: null,
         recentTimer: null,
+        applyingLive: false,
+        formatMenuId: "rt-cp-format-menu-" + (++formatMenuSeq),
+        formatMenuOpen: false,
         cleanups: [],
         options: { ...options, prop },
       };
       container.innerHTML = markup(panel);
       panel.root = container.querySelector("[data-rt-cp-root]");
-      panel.root.querySelector("[data-rt-cp-format]").value = panel.format;
       container.setAttribute("role", "dialog");
       container.setAttribute("aria-label", prop === "color" ? t("字体颜色") : t("背景颜色"));
       container.__rtCpPanel = panel;
@@ -654,6 +893,7 @@ import { t } from "../i18n/core.ts";
 
     function close() {
       for (const panel of Array.from(panels)) {
+        if (panel.formatMenuOpen) closeFormatMenu(panel);
         if (panel.recentTimer) { clearTimeout(panel.recentTimer); panel.recentTimer = null; }
       }
       if (pinnedByUs) {
@@ -727,9 +967,10 @@ import { t } from "../i18n/core.ts";
     const prop = popover.id === "rtBgColorPop" ? "background" : "color";
     engine.renderPanel(host, prop, { activate: true });
     const input = host.querySelector("[data-rt-cp-input]");
-    if (input) {
-      input.focus({ preventScroll: true });
-      input.select();
+    const target = input && !input.hidden ? input : host.querySelector("[data-rt-cp-rgb-field]");
+    if (target) {
+      target.focus({ preventScroll: true });
+      target.select?.();
     }
     return true;
   }

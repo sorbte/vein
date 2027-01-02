@@ -8382,14 +8382,18 @@ test("one slow colour drag records a single undo step and recent colours persist
     persisted.rgbFields.every((value) => /^\d{1,3}$/.test(value) && Number(value) >= 0 && Number(value) <= 255),
     JSON.stringify(persisted.rgbFields),
   );
+  await keydown(null, "Escape");
+  await waitFor(`!document.querySelector("#rtTextColorPop")`, { label: "colour panel closes before corruption reload" });
+  await sleep(120);
+  // Corrupt storage only after the panel has closed: closing while a picker
+  // field is focused blurs that field, which legitimately records the current
+  // colour and would overwrite an earlier corrupt value on slower runners.
   await evaluate(`(() => {
     try {
       localStorage.setItem("vein.rt.recentColors.v1", "{broken json");
       localStorage.setItem("vein.rt.colorFormat.v1", "bogus");
     } catch {}
   })()`);
-  await keydown(null, "Escape");
-  await waitFor(`!document.querySelector("#rtTextColorPop")`, { label: "colour panel closes before corruption reload" });
   await gotoFresh();
   await enterEdit();
   await sleep(220);

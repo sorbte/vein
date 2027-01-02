@@ -2,7 +2,7 @@
 
 本文件只记录用户可感知的变化，每版按「新增 / 修复 / 破坏性变化」列出结果；实现细节和验证过程留在对应代码提交中。项目当前只发布预览版，实际可用版本、下载资产与校验值以 [GitHub Releases](https://github.com/sorbte/vein/releases) 和 [release/preview.json](release/preview.json) 为准。
 
-## 0.4.0-preview.8 — 2027-01-02（本地预览，尚未公开发布）
+## 0.4.0-preview.8 — 2027-01-02（预览版）
 
 ### 新增
 

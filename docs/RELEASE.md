@@ -18,7 +18,7 @@
 - 发布命名使用英文：GitHub Release 标题为 `Vein <version> · Preview`，桌面资产名为 `vein-<version>-...`，独立 CLI 资产名为 `vein-cli-<version>-...`；Release 始终标记为 **Pre-release**，不能改名或重新标记为正式版/Latest。
 - 版本递增不代表发布授权：不得自动打 tag、发布 Release 或推送未经授权的提交。
 
-**当前状态：** [release/preview.json](../release/preview.json) 指向 `0.4.0-preview.8`（在 preview.7 的 DSH 两类弹层间距基础上：取色面板移除原生格式选择器，改用自绘 HEX/RGB 下拉、RGB 三个独立数值框与蓝 / 红 / 橙 / 绿 4 行 40 色预设；弹层外框与各尺寸动作按钮统一 8px 圆角；标签页改为一页内 pointer 托起、源空槽与条件落点线；这是 0.4.0 当前目标线的新本地预览交付，并作为本次 GitHub Pre-release 的发布版本）。`0.1.0`、`0.2.0` 与 `0.3.0` 预览线已因首次公开发布而关闭；`0.3.1` 是未公开发布、已被 `0.4.0` 取代的修订预览线。`0.4.0` 为当前目标线，历史版本与标签不重编号；实际可用资产、发布状态与校验值以 GitHub Actions 和 Releases 为准。
+**当前状态：** [release/preview.json](../release/preview.json) 指向 `0.4.0-preview.8`（在 preview.7 的 DSH 两类弹层间距基础上：取色面板移除原生格式选择器，改用自绘 HEX/RGB 下拉、RGB 三个独立数值框与蓝 / 红 / 橙 / 绿 4 行 40 色预设；弹层外框与各尺寸动作按钮统一 8px 圆角；标签页改为页内 pointer 托起、源空槽与条件落点线）。该版本对应的 tag `v0.4.0-preview.8` 指向提交 `d5fc8ac`；main CI run `53232954045` 与发布工作流 run `53234099410` 均已成功，三平台桌面安装包、三平台 CLI 包与校验清单已上传到 [GitHub Pre-release v0.4.0-preview.8](https://github.com/sorbte/vein/releases/tag/v0.4.0-preview.8)，重新下载 6 个发布资产核对的 SHA-256 与 `SHA256SUMS.txt` 全部一致（2027-01-02）。`0.1.0`、`0.2.0` 与 `0.3.0` 预览线已因首次公开发布而关闭，`0.3.1` 是未公开发布、已被 `0.4.0` 取代的修订预览线；`0.4.0` 为当前目标线，当前最新公开预览版为 0.4.0-preview.8，历史版本与标签不重编号，实际可用资产以 GitHub Releases 为准。
 
 ## 2. 预览版发布流水线
 
